@@ -175,6 +175,8 @@ fun ProfileScreen(
     var storeScope by remember { mutableStateOf(StoreScope.All) }
     /** A seller action picked from the wallet; Coin sellers opens on it and backs out to the wallet. */
     var walletSeller by remember { mutableStateOf<SellerEntry?>(null) }
+    /** Which program My Rewards opens on: "live" (the default) or "game". */
+    var rewardsMode by remember { mutableStateOf("live") }
     LaunchedEffect(signedIn?.user?.id) { StoreShelfStore.ensure(signedIn?.user?.id ?: 0L) }
     /** A grid cell opened full-screen. */
     var viewing by remember { mutableStateOf<PostData?>(null) }
@@ -308,7 +310,15 @@ fun ProfileScreen(
             "moderation" -> route = ProfileRoute.Moderation
             "find_friends" -> route = ProfileRoute.FindFriends
             "live" -> route = ProfileRoute.MyLive
-            "rewards" -> route = ProfileRoute.MyRewards
+            "rewards" -> {
+                rewardsMode = "live"
+                route = ProfileRoute.MyRewards
+            }
+            // The rank card on the profile: same screen, game tab.
+            "game_rank" -> {
+                rewardsMode = "game"
+                route = ProfileRoute.MyRewards
+            }
             "face" -> route = ProfileRoute.Face
         }
     }
@@ -562,11 +572,15 @@ fun ProfileScreen(
             ProfileRoute.MyLive -> MyLiveScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
-                onRewards = { route = ProfileRoute.MyRewards },
+                onRewards = {
+                    rewardsMode = "live"
+                    route = ProfileRoute.MyRewards
+                },
             )
             ProfileRoute.MyRewards -> MyRewardsScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
+                initialMode = rewardsMode,
             )
             ProfileRoute.Recharge -> RechargeScreen(
                 copy = copy,
@@ -988,8 +1002,9 @@ private fun ProfileHeader(
 
             // Game winning level and progress to the next one. Draws nothing
             // until an operator configures a ladder, so this adds no row for
-            // accounts on a console that does not run the feature.
-            GameRankPane(copy, Modifier.padding(top = rdp(10)))
+            // accounts on a console that does not run the feature. Tapping it
+            // opens the full ladder and reward history in My Rewards.
+            GameRankPane(copy, Modifier.padding(top = rdp(10)), onOpen = { onQuick("game_rank") })
 
             Box(
                 modifier = Modifier

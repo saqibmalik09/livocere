@@ -1,6 +1,8 @@
 package app.xani.feature.gamerank
 
 import android.os.SystemClock
+import app.xani.core.net.ApiResponse
+import app.xani.core.net.GameRankClaimResult
 import app.xani.core.net.GameRankOverview
 import app.xani.core.net.Xani
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +46,18 @@ object GameRankGate {
 
     /** True once we know this account has a ladder or a reward to show. */
     suspend fun visible(): Boolean = load()?.visible == true
+
+    /**
+     * Claim every open reward and refresh the cached standing, so the profile
+     * pane and the rewards pane agree the moment either one claims. The
+     * server keys the payout on [clientId], so a retry credits once; the
+     * caller keeps one key per attempt and mints a new one on success.
+     */
+    suspend fun claim(clientId: String): ApiResponse<GameRankClaimResult> {
+        val r = Xani.gameRank.claim(clientId)
+        if (r.ok) load(force = true)
+        return r
+    }
 
     fun reset() {
         _overview.value = null

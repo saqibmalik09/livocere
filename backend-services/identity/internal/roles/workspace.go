@@ -165,15 +165,14 @@ func (s *Service) recruitOptions(a Actor, m store.Membership, actions WorkspaceA
 		if !actions.Assign && !viaCode {
 			return
 		}
-		// Inline approval must match the server: the role's policy must allow
-		// "approve now", and the caller must be an eligible approver (for
-		// "platform" mode only platform-reach approvers count). Never offer a
-		// checkbox the server would silently ignore.
-		approveNow := r.Policy.Approval.AutoApprove && actions.Assign && actions.Approve
-		if r.Policy.Approval.Mode == "platform" {
-			approveNow = r.Policy.Approval.AutoApprove && actions.Assign &&
-				a.Grants != nil && a.Grants.Platform("requests.approve")
-		}
+		// Inline approval must match the server (see Assign): the role's policy
+		// must allow "approve now" and the caller must be a platform-reach
+		// approver, in every approval mode. Never offer a checkbox the server
+		// would silently ignore — and app builds already in the wild draw that
+		// checkbox from this flag alone, so false here takes it off their
+		// add-member form too.
+		approveNow := r.Policy.Approval.AutoApprove && actions.Assign &&
+			a.Grants != nil && a.Grants.Platform("requests.approve")
 		out = append(out, RecruitOption{
 			Role: s.roleBrief(r.ID), FormFields: len(r.Form),
 			CanAssign: actions.Assign, ApproveNow: approveNow, ViaCode: viaCode,

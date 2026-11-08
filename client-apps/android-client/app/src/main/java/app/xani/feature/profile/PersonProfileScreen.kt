@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -119,8 +120,16 @@ fun PersonProfileScreen(
     var pictureOpen by remember(userId) { mutableStateOf(false) }
     /** 0 posts grid, 1 gifting record. */
     var tab by remember(userId) { mutableIntStateOf(0) }
+    /** The account id was just put on the clipboard; shows the same strip the owner's profile uses. */
+    var copied by remember(userId) { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { slide.animateTo(0f, tween(260, easing = FastOutSlowInEasing)) }
+
+    LaunchedEffect(copied) {
+        if (!copied) return@LaunchedEffect
+        kotlinx.coroutines.delay(1800)
+        copied = false
+    }
 
     // The read that both paints the header and counts the visit.
     LaunchedEffect(userId) {
@@ -299,6 +308,16 @@ fun PersonProfileScreen(
                             Type.Caption,
                             color = ProfileTokens.Sub,
                             modifier = Modifier.padding(top = rdp(4)),
+                        )
+                        // The account number, copyable — the same pill and the
+                        // same one tap as on the owner's own profile, so the id
+                        // people trade (support, gifting, invites) is never
+                        // something they have to read off the screen.
+                        CopyableUserId(
+                            copy = copy,
+                            userId = userId,
+                            onCopied = { copied = true },
+                            modifier = Modifier.padding(top = rdp(6)),
                         )
                         RoleTitlesMark(person?.roleTitles.orEmpty(), dark = false)
 
@@ -502,6 +521,20 @@ fun PersonProfileScreen(
 
         if (pictureOpen) {
             PicturePane(person = person, onClose = { pictureOpen = false })
+        }
+
+        if (copied) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = rdp(24))
+                    .clip(RoundedCornerShape(rdp(20)))
+                    .background(Color(0xE6111111))
+                    .padding(horizontal = rdp(16), vertical = rdp(8)),
+            ) {
+                XaniText(copy.t(Copy.ProfileCopied), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+            }
         }
     }
 }

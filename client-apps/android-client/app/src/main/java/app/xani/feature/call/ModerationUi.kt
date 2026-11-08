@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.xani.core.isolate.runFeature
@@ -53,6 +54,7 @@ import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.inbox.EmojiPickSheet
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.inbox.QuickReactions
+import app.xani.feature.profile.CopyableUserId
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.LevelMark
@@ -138,8 +140,36 @@ internal fun LiveUserSheet(
                 if (user.badgeUrl.isNotEmpty()) NameBadge(user.badgeUrl, user.badgeMime, rdp(18))
                 if (targetMod) ModTag()
             }
-            if (user.username.isNotBlank()) {
-                XaniText("@${user.username}", Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
+            // Handle and account number share one line: this card is what a
+            // tap on any name or seat opens in both audio and video rooms, and
+            // the host's copy of it already runs close to the bottom of a
+            // small screen, so the id earns its place without a new row. The
+            // pill's own tick is the confirmation — a room has no toast lane,
+            // and gifts own the rest of the screen.
+            Row(
+                Modifier.padding(top = rdp(4)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+            ) {
+                if (user.username.isNotBlank()) {
+                    XaniText(
+                        "@${user.username}",
+                        Type.Caption,
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSizeOverride = 12f,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                CopyableUserId(
+                    copy = copy,
+                    userId = user.id,
+                    onCopied = {},
+                    background = Color.White.copy(alpha = 0.08f),
+                    labelColor = Color.White.copy(alpha = 0.7f),
+                    iconColor = Color.White.copy(alpha = 0.55f),
+                )
             }
             RoleTitlesMark(person?.roleTitles.orEmpty())
 

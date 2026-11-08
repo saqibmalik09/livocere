@@ -918,6 +918,8 @@ class Copy(private val lang: String) {
         const val ProfileStatusTitle = "profile.status_title"
         const val ProfileCopied = "profile.copied"
         const val ProfileUserId = "profile.user_id"
+        /** Spoken label on the account-id copy control. */
+        const val ProfileCopyId = "profile.copy_id"
         const val ProfileUsernameLocked = "profile.username_locked"
         const val ProfileUsernameAgainIn = "profile.username_again_in"
         const val ProfileUsernameAvailable = "profile.username_available"
@@ -1662,6 +1664,27 @@ class Copy(private val lang: String) {
         const val GameRankBoardLevel = "gamerank.board_level"
         const val GameRankBoardLevelNamed = "gamerank.board_level_named"
         const val GameRankBoardEarned = "gamerank.board_earned"
+
+        // Game ranking inside My Rewards: the ladder, the claim card and the
+        // list of rewards the ladder (or the team) already granted.
+        const val GameRankTab = "gamerank.tab"
+        const val GameRankOff = "gamerank.off"
+        const val GameRankWins = "gamerank.wins"
+        const val GameRankClaimable = "gamerank.claimable"
+        const val GameRankClaimNeeded = "gamerank.claim_needed"
+        const val GameRankDirect = "gamerank.direct"
+        const val GameRankLadder = "gamerank.ladder"
+        const val GameRankLadderNeed = "gamerank.ladder_need"
+        const val GameRankStatusLocked = "gamerank.status.locked"
+        const val GameRankStatusReached = "gamerank.status.reached"
+        const val GameRankStatusClaimable = "gamerank.status.claimable"
+        const val GameRankStatusClaimed = "gamerank.status.claimed"
+        const val GameRankStatusPaid = "gamerank.status.paid"
+        const val GameRankStatusExpired = "gamerank.status.expired"
+        const val GameRankHistory = "gamerank.history"
+        const val GameRankHistoryEmpty = "gamerank.history_empty"
+        const val GameRankFromLevel = "gamerank.from_level"
+        const val GameRankFromAdmin = "gamerank.from_admin"
 
         const val TeamTitle = "team.title"
         const val TeamLoadFailed = "team.load_failed"
@@ -2578,6 +2601,7 @@ private val En = mapOf(
     Copy.ProfileStatusTitle to "Status",
     Copy.ProfileCopied to "Copied to clipboard",
     Copy.ProfileUserId to "ID {n}",
+    Copy.ProfileCopyId to "Copy ID",
     Copy.ProfileUsernameLocked to "Username can be changed once every {n} days",
     Copy.ProfileUsernameAgainIn to "You can change your username again in {n} days",
     Copy.ProfileUsernameAvailable to "@{u} is available",
@@ -3332,6 +3356,24 @@ private val En = mapOf(
     Copy.GameRankBoardLevel to "Lv {l}",
     Copy.GameRankBoardLevelNamed to "Lv {l} · {t}",
     Copy.GameRankBoardEarned to "{n} earned",
+    Copy.GameRankTab to "Game levels",
+    Copy.GameRankOff to "Game ranking is not running yet.",
+    Copy.GameRankWins to "{n} wins",
+    Copy.GameRankClaimable to "Ready to claim",
+    Copy.GameRankClaimNeeded to "Reach a level, then claim your reward here.",
+    Copy.GameRankDirect to "Level rewards are added to your wallet automatically.",
+    Copy.GameRankLadder to "Levels",
+    Copy.GameRankLadderNeed to "Win {n}",
+    Copy.GameRankStatusLocked to "Locked",
+    Copy.GameRankStatusReached to "Reached",
+    Copy.GameRankStatusClaimable to "To claim",
+    Copy.GameRankStatusClaimed to "Claimed",
+    Copy.GameRankStatusPaid to "Added",
+    Copy.GameRankStatusExpired to "Expired",
+    Copy.GameRankHistory to "Ranking rewards",
+    Copy.GameRankHistoryEmpty to "No rewards yet. Win more in games to reach a level.",
+    Copy.GameRankFromLevel to "Level {l} reward",
+    Copy.GameRankFromAdmin to "Granted by the team",
 )
 
 private val Zh = mapOf(
@@ -3375,6 +3417,9 @@ private val Zh = mapOf(
     Copy.ProfileStatus to "活在当下",
     Copy.ProfileBio to "创作者 · 舞者 · 追梦人",
     Copy.ProfileSave to "保存",
+    Copy.ProfileCopied to "已复制到剪贴板",
+    Copy.ProfileUserId to "ID {n}",
+    Copy.ProfileCopyId to "复制 ID",
     Copy.FeatureUnavailable to "该功能暂时不可用。",
     Copy.LiveStickerSentLine to "给 {to} 发了一个贴纸",
     Copy.YouHandle to "@you_{wordmark}",
@@ -3402,6 +3447,24 @@ private val Zh = mapOf(
     Copy.GameRankBoardLevel to "Lv {l}",
     Copy.GameRankBoardLevelNamed to "Lv {l} · {t}",
     Copy.GameRankBoardEarned to "已获得 {n}",
+    Copy.GameRankTab to "游戏等级",
+    Copy.GameRankOff to "游戏排名尚未开启。",
+    Copy.GameRankWins to "{n} 次获胜",
+    Copy.GameRankClaimable to "可领取",
+    Copy.GameRankClaimNeeded to "达到等级后在此领取奖励。",
+    Copy.GameRankDirect to "等级奖励会自动加入你的钱包。",
+    Copy.GameRankLadder to "等级",
+    Copy.GameRankLadderNeed to "赢得 {n}",
+    Copy.GameRankStatusLocked to "未解锁",
+    Copy.GameRankStatusReached to "已达成",
+    Copy.GameRankStatusClaimable to "待领取",
+    Copy.GameRankStatusClaimed to "已领取",
+    Copy.GameRankStatusPaid to "已到账",
+    Copy.GameRankStatusExpired to "已过期",
+    Copy.GameRankHistory to "排名奖励",
+    Copy.GameRankHistoryEmpty to "暂无奖励。在游戏中赢得更多即可达到等级。",
+    Copy.GameRankFromLevel to "等级 {l} 奖励",
+    Copy.GameRankFromAdmin to "由团队发放",
 )
 
 private val Ar = mapOf(
@@ -3504,6 +3567,8 @@ private val Ar = mapOf(
     Copy.ProfileGenderPreferNot to "أفضل عدم الذكر",
     Copy.ProfileWhatsOnMind to "بماذا تفكر؟",
     Copy.ProfileCopied to "تم النسخ",
+    Copy.ProfileUserId to "المعرف {n}",
+    Copy.ProfileCopyId to "نسخ المعرف",
     Copy.ProfileUsernameLocked to "يمكن تغيير اسم المستخدم مرة كل {n} يومًا",
     Copy.ProfileUsernameAgainIn to "يمكنك تغيير اسم المستخدم بعد {n} يومًا",
     Copy.ProfileUsernameAvailable to "@{u} متاح",
@@ -4113,6 +4178,24 @@ private val Ar = mapOf(
     Copy.GameRankBoardLevel to "مستوى {l}",
     Copy.GameRankBoardLevelNamed to "مستوى {l} · {t}",
     Copy.GameRankBoardEarned to "ربح {n}",
+    Copy.GameRankTab to "مستويات الألعاب",
+    Copy.GameRankOff to "تصنيف الألعاب غير مفعّل بعد.",
+    Copy.GameRankWins to "{n} فوز",
+    Copy.GameRankClaimable to "جاهز للاستلام",
+    Copy.GameRankClaimNeeded to "اوصل إلى مستوى ثم استلم مكافأتك من هنا.",
+    Copy.GameRankDirect to "تُضاف مكافآت المستويات إلى محفظتك تلقائيًا.",
+    Copy.GameRankLadder to "المستويات",
+    Copy.GameRankLadderNeed to "اربح {n}",
+    Copy.GameRankStatusLocked to "مقفل",
+    Copy.GameRankStatusReached to "تم الوصول",
+    Copy.GameRankStatusClaimable to "للاستلام",
+    Copy.GameRankStatusClaimed to "تم الاستلام",
+    Copy.GameRankStatusPaid to "أُضيف",
+    Copy.GameRankStatusExpired to "منتهي",
+    Copy.GameRankHistory to "مكافآت التصنيف",
+    Copy.GameRankHistoryEmpty to "لا مكافآت بعد. اربح أكثر في الألعاب للوصول إلى مستوى.",
+    Copy.GameRankFromLevel to "مكافأة المستوى {l}",
+    Copy.GameRankFromAdmin to "ممنوحة من الفريق",
 )
 
 private val Bn = mapOf(
@@ -4215,6 +4298,8 @@ private val Bn = mapOf(
     Copy.ProfileGenderPreferNot to "বলতে চাই না",
     Copy.ProfileWhatsOnMind to "কী ভাবছেন?",
     Copy.ProfileCopied to "কপি হয়েছে",
+    Copy.ProfileUserId to "আইডি {n}",
+    Copy.ProfileCopyId to "আইডি কপি করুন",
     Copy.ProfileUsernameLocked to "ইউজারনেম প্রতি {n} দিনে একবার বদলানো যায়",
     Copy.ProfileUsernameAgainIn to "ইউজারনেম আবার বদলাতে {n} দিন বাকি",
     Copy.ProfileUsernameAvailable to "@{u} খালি আছে",
@@ -4824,6 +4909,24 @@ private val Bn = mapOf(
     Copy.GameRankBoardLevel to "লেভেল {l}",
     Copy.GameRankBoardLevelNamed to "লেভেল {l} · {t}",
     Copy.GameRankBoardEarned to "{n} পেয়েছেন",
+    Copy.GameRankTab to "গেম লেভেল",
+    Copy.GameRankOff to "গেম র‍্যাঙ্কিং এখনও চালু হয়নি।",
+    Copy.GameRankWins to "{n} বার জয়",
+    Copy.GameRankClaimable to "ক্লেইমের জন্য প্রস্তুত",
+    Copy.GameRankClaimNeeded to "একটি লেভেলে পৌঁছে এখান থেকে পুরস্কার ক্লেইম করুন।",
+    Copy.GameRankDirect to "লেভেলের পুরস্কার স্বয়ংক্রিয়ভাবে ওয়ালেটে যোগ হয়।",
+    Copy.GameRankLadder to "লেভেল",
+    Copy.GameRankLadderNeed to "{n} জিতুন",
+    Copy.GameRankStatusLocked to "লক",
+    Copy.GameRankStatusReached to "পৌঁছেছেন",
+    Copy.GameRankStatusClaimable to "ক্লেইম করুন",
+    Copy.GameRankStatusClaimed to "ক্লেইম হয়েছে",
+    Copy.GameRankStatusPaid to "যোগ হয়েছে",
+    Copy.GameRankStatusExpired to "মেয়াদ শেষ",
+    Copy.GameRankHistory to "র‍্যাঙ্কিং পুরস্কার",
+    Copy.GameRankHistoryEmpty to "এখনও কোনো পুরস্কার নেই। লেভেলে পৌঁছাতে গেমে আরও জিতুন।",
+    Copy.GameRankFromLevel to "লেভেল {l} পুরস্কার",
+    Copy.GameRankFromAdmin to "টিম থেকে দেওয়া",
 )
 
 private val Fil = mapOf(
@@ -4927,6 +5030,8 @@ private val Fil = mapOf(
     Copy.ProfileGenderPreferNot to "Ayaw sabihin",
     Copy.ProfileWhatsOnMind to "Ano ang iniisip mo?",
     Copy.ProfileCopied to "Nakopya",
+    Copy.ProfileUserId to "ID {n}",
+    Copy.ProfileCopyId to "Kopyahin ang ID",
     Copy.ProfileUsernameLocked to "Maaaring palitan ang username isang beses bawat {n} araw",
     Copy.ProfileUsernameAgainIn to "Maaari mong palitan ang username pagkalipas ng {n} araw",
     Copy.ProfileUsernameAvailable to "Available ang @{u}",
@@ -5533,6 +5638,24 @@ private val Fil = mapOf(
     Copy.GameRankBoardLevel to "Lv {l}",
     Copy.GameRankBoardLevelNamed to "Lv {l} · {t}",
     Copy.GameRankBoardEarned to "{n} nakuha",
+    Copy.GameRankTab to "Game levels",
+    Copy.GameRankOff to "Hindi pa tumatakbo ang game ranking.",
+    Copy.GameRankWins to "{n} panalo",
+    Copy.GameRankClaimable to "Puwede nang i-claim",
+    Copy.GameRankClaimNeeded to "Abutin ang isang level, i-claim ang reward dito.",
+    Copy.GameRankDirect to "Awtomatikong idinadagdag sa wallet ang mga reward ng level.",
+    Copy.GameRankLadder to "Mga level",
+    Copy.GameRankLadderNeed to "Manalo ng {n}",
+    Copy.GameRankStatusLocked to "Naka-lock",
+    Copy.GameRankStatusReached to "Naabot na",
+    Copy.GameRankStatusClaimable to "I-claim",
+    Copy.GameRankStatusClaimed to "Na-claim",
+    Copy.GameRankStatusPaid to "Naidagdag",
+    Copy.GameRankStatusExpired to "Expired",
+    Copy.GameRankHistory to "Mga reward sa ranking",
+    Copy.GameRankHistoryEmpty to "Wala pang reward. Manalo pa sa games para umabot sa level.",
+    Copy.GameRankFromLevel to "Reward sa Level {l}",
+    Copy.GameRankFromAdmin to "Binigay ng team",
 )
 
 private val Ru = mapOf(
@@ -5576,6 +5699,9 @@ private val Ru = mapOf(
     Copy.ProfileStatus to "Живу моментом",
     Copy.ProfileBio to "Автор · Танцор · Мечтатель",
     Copy.ProfileSave to "Сохранить",
+    Copy.ProfileCopied to "Скопировано в буфер обмена",
+    Copy.ProfileUserId to "ID {n}",
+    Copy.ProfileCopyId to "Копировать ID",
     Copy.FeatureUnavailable to "Раздел временно недоступен.",
     Copy.LiveStickerSentLine to "отправил(а) стикер {to}",
     Copy.YouHandle to "@you_{wordmark}",
@@ -5594,6 +5720,24 @@ private val Ru = mapOf(
     Copy.GameRankBoardLevel to "Ур. {l}",
     Copy.GameRankBoardLevelNamed to "Ур. {l} · {t}",
     Copy.GameRankBoardEarned to "получено {n}",
+    Copy.GameRankTab to "Игровые уровни",
+    Copy.GameRankOff to "Игровой рейтинг пока не запущен.",
+    Copy.GameRankWins to "{n} побед",
+    Copy.GameRankClaimable to "Можно получить",
+    Copy.GameRankClaimNeeded to "Достигните уровня и получите награду здесь.",
+    Copy.GameRankDirect to "Награды за уровни зачисляются в кошелёк автоматически.",
+    Copy.GameRankLadder to "Уровни",
+    Copy.GameRankLadderNeed to "Выиграть {n}",
+    Copy.GameRankStatusLocked to "Закрыт",
+    Copy.GameRankStatusReached to "Достигнут",
+    Copy.GameRankStatusClaimable to "К получению",
+    Copy.GameRankStatusClaimed to "Получено",
+    Copy.GameRankStatusPaid to "Зачислено",
+    Copy.GameRankStatusExpired to "Истекло",
+    Copy.GameRankHistory to "Награды рейтинга",
+    Copy.GameRankHistoryEmpty to "Наград пока нет. Выигрывайте больше в играх, чтобы получить уровень.",
+    Copy.GameRankFromLevel to "Награда за уровень {l}",
+    Copy.GameRankFromAdmin to "Начислено командой",
 )
 
 private val Ur = mapOf(
@@ -5637,6 +5781,9 @@ private val Ur = mapOf(
     Copy.ProfileStatus to "لمحے میں جی رہا ہوں",
     Copy.ProfileBio to "کریٹر · ڈانسر · خواب دیکھنے والا",
     Copy.ProfileSave to "محفوظ",
+    Copy.ProfileCopied to "کلپ بورڈ پر کاپی ہو گیا",
+    Copy.ProfileUserId to "آئی ڈی {n}",
+    Copy.ProfileCopyId to "آئی ڈی کاپی کریں",
     Copy.FeatureUnavailable to "یہ حصہ عارضی طور پر دستیاب نہیں۔",
     Copy.LiveStickerSentLine to "نے {to} کو ایک اسٹیکر بھیجا",
     Copy.YouHandle to "@you_{wordmark}",
@@ -5664,6 +5811,24 @@ private val Ur = mapOf(
     Copy.GameRankBoardLevel to "لیول {l}",
     Copy.GameRankBoardLevelNamed to "لیول {l} · {t}",
     Copy.GameRankBoardEarned to "{n} ملے",
+    Copy.GameRankTab to "گیم لیولز",
+    Copy.GameRankOff to "گیم رینکنگ ابھی شروع نہیں ہوئی۔",
+    Copy.GameRankWins to "{n} جیتیں",
+    Copy.GameRankClaimable to "حاصل کرنے کے لیے تیار",
+    Copy.GameRankClaimNeeded to "کوئی لیول حاصل کریں، پھر یہاں انعام لیں۔",
+    Copy.GameRankDirect to "لیول کے انعامات خود بخود والیٹ میں شامل ہوتے ہیں۔",
+    Copy.GameRankLadder to "لیولز",
+    Copy.GameRankLadderNeed to "{n} جیتیں",
+    Copy.GameRankStatusLocked to "بند",
+    Copy.GameRankStatusReached to "حاصل شدہ",
+    Copy.GameRankStatusClaimable to "حاصل کریں",
+    Copy.GameRankStatusClaimed to "حاصل ہو گیا",
+    Copy.GameRankStatusPaid to "شامل ہو گیا",
+    Copy.GameRankStatusExpired to "مدت ختم",
+    Copy.GameRankHistory to "رینکنگ انعامات",
+    Copy.GameRankHistoryEmpty to "ابھی کوئی انعام نہیں۔ لیول کے لیے گیمز میں مزید جیتیں۔",
+    Copy.GameRankFromLevel to "لیول {l} کا انعام",
+    Copy.GameRankFromAdmin to "ٹیم کی طرف سے",
 )
 
 private val Hi = mapOf(
@@ -5707,6 +5872,9 @@ private val Hi = mapOf(
     Copy.ProfileStatus to "पल में जी रहा हूँ",
     Copy.ProfileBio to "क्रिएटर · डांसर · सपने देखने वाला",
     Copy.ProfileSave to "सेव",
+    Copy.ProfileCopied to "क्लिपबोर्ड पर कॉपी हो गया",
+    Copy.ProfileUserId to "आईडी {n}",
+    Copy.ProfileCopyId to "आईडी कॉपी करें",
     Copy.FeatureUnavailable to "यह भाग अभी उपलब्ध नहीं है।",
     Copy.LiveStickerSentLine to "ने {to} को एक स्टिकर भेजा",
     Copy.YouHandle to "@you_{wordmark}",
@@ -5734,6 +5902,24 @@ private val Hi = mapOf(
     Copy.GameRankBoardLevel to "लेवल {l}",
     Copy.GameRankBoardLevelNamed to "लेवल {l} · {t}",
     Copy.GameRankBoardEarned to "{n} मिले",
+    Copy.GameRankTab to "गेम लेवल",
+    Copy.GameRankOff to "गेम रैंकिंग अभी शुरू नहीं हुई है।",
+    Copy.GameRankWins to "{n} जीत",
+    Copy.GameRankClaimable to "लेने के लिए तैयार",
+    Copy.GameRankClaimNeeded to "कोई लेवल पाएँ, फिर यहाँ इनाम लें।",
+    Copy.GameRankDirect to "लेवल के इनाम अपने आप वॉलेट में जुड़ जाते हैं।",
+    Copy.GameRankLadder to "लेवल",
+    Copy.GameRankLadderNeed to "{n} जीतें",
+    Copy.GameRankStatusLocked to "बंद",
+    Copy.GameRankStatusReached to "पा लिया",
+    Copy.GameRankStatusClaimable to "लेना है",
+    Copy.GameRankStatusClaimed to "ले लिया",
+    Copy.GameRankStatusPaid to "जुड़ गया",
+    Copy.GameRankStatusExpired to "समय समाप्त",
+    Copy.GameRankHistory to "रैंकिंग इनाम",
+    Copy.GameRankHistoryEmpty to "अभी कोई इनाम नहीं। लेवल पाने के लिए गेम्स में और जीतें।",
+    Copy.GameRankFromLevel to "लेवल {l} का इनाम",
+    Copy.GameRankFromAdmin to "टीम की ओर से",
 )
 
 private val Fr = mapOf(
@@ -5780,6 +5966,9 @@ private val Fr = mapOf(
     Copy.ProfileStatus to "Je vis l’instant",
     Copy.ProfileBio to "Créateur · Danseur · Rêveur",
     Copy.ProfileSave to "Enregistrer",
+    Copy.ProfileCopied to "Copié dans le presse-papiers",
+    Copy.ProfileUserId to "ID {n}",
+    Copy.ProfileCopyId to "Copier l’ID",
     Copy.FeatureUnavailable to "Cette section est temporairement indisponible.",
     Copy.LiveStickerSentLine to "a envoyé un sticker à {to}",
     Copy.YouHandle to "@you_{wordmark}",
@@ -5807,6 +5996,24 @@ private val Fr = mapOf(
     Copy.GameRankBoardLevel to "Niv. {l}",
     Copy.GameRankBoardLevelNamed to "Niv. {l} · {t}",
     Copy.GameRankBoardEarned to "{n} gagnés",
+    Copy.GameRankTab to "Niveaux de jeu",
+    Copy.GameRankOff to "Le classement des jeux n'est pas encore actif.",
+    Copy.GameRankWins to "{n} victoires",
+    Copy.GameRankClaimable to "Prêt à récupérer",
+    Copy.GameRankClaimNeeded to "Atteignez un niveau, puis récupérez votre récompense ici.",
+    Copy.GameRankDirect to "Les récompenses de niveau sont ajoutées automatiquement à votre portefeuille.",
+    Copy.GameRankLadder to "Niveaux",
+    Copy.GameRankLadderNeed to "Gagner {n}",
+    Copy.GameRankStatusLocked to "Verrouillé",
+    Copy.GameRankStatusReached to "Atteint",
+    Copy.GameRankStatusClaimable to "À récupérer",
+    Copy.GameRankStatusClaimed to "Récupéré",
+    Copy.GameRankStatusPaid to "Ajouté",
+    Copy.GameRankStatusExpired to "Expiré",
+    Copy.GameRankHistory to "Récompenses du classement",
+    Copy.GameRankHistoryEmpty to "Aucune récompense pour l'instant. Gagnez plus dans les jeux pour atteindre un niveau.",
+    Copy.GameRankFromLevel to "Récompense du niveau {l}",
+    Copy.GameRankFromAdmin to "Attribuée par l'équipe",
 )
 
 private val Nl = mapOf(
@@ -5850,6 +6057,9 @@ private val Nl = mapOf(
     Copy.ProfileStatus to "Leef het moment",
     Copy.ProfileBio to "Maker · Danser · Dromer",
     Copy.ProfileSave to "Bewaar",
+    Copy.ProfileCopied to "Gekopieerd naar klembord",
+    Copy.ProfileUserId to "ID {n}",
+    Copy.ProfileCopyId to "ID kopiëren",
     Copy.FeatureUnavailable to "Dit onderdeel is tijdelijk niet beschikbaar.",
     Copy.LiveStickerSentLine to "stuurde {to} een sticker",
     Copy.YouHandle to "@you_{wordmark}",
@@ -5871,4 +6081,22 @@ private val Nl = mapOf(
     Copy.GameRankBoardLevel to "Niv. {l}",
     Copy.GameRankBoardLevelNamed to "Niv. {l} · {t}",
     Copy.GameRankBoardEarned to "{n} verdiend",
+    Copy.GameRankTab to "Spelniveaus",
+    Copy.GameRankOff to "Spelklassering loopt nog niet.",
+    Copy.GameRankWins to "{n} keer gewonnen",
+    Copy.GameRankClaimable to "Klaar om op te halen",
+    Copy.GameRankClaimNeeded to "Bereik een niveau en haal je beloning hier op.",
+    Copy.GameRankDirect to "Niveaubeloningen worden automatisch aan je wallet toegevoegd.",
+    Copy.GameRankLadder to "Niveaus",
+    Copy.GameRankLadderNeed to "Win {n}",
+    Copy.GameRankStatusLocked to "Vergrendeld",
+    Copy.GameRankStatusReached to "Bereikt",
+    Copy.GameRankStatusClaimable to "Ophalen",
+    Copy.GameRankStatusClaimed to "Opgehaald",
+    Copy.GameRankStatusPaid to "Toegevoegd",
+    Copy.GameRankStatusExpired to "Verlopen",
+    Copy.GameRankHistory to "Klasseringsbeloningen",
+    Copy.GameRankHistoryEmpty to "Nog geen beloningen. Win meer in games om een niveau te bereiken.",
+    Copy.GameRankFromLevel to "Beloning niveau {l}",
+    Copy.GameRankFromAdmin to "Gegeven door het team",
 )

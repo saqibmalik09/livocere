@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.net.GameRankOverview
 import app.xani.core.net.Xani
+import app.xani.feature.profile.ProfileIco
 import app.xani.feature.profile.ProfileTokens
 import app.xani.i18n.Copy
 import app.xani.ui.components.Spinner
@@ -43,9 +45,12 @@ import java.util.UUID
  * with no levels adds no pixels and no layout shift here. The read is the
  * shared [GameRankGate] cache, so opening the profile twice costs one request
  * a minute, and that same read is what grades the player's level server-side.
+ *
+ * [onOpen], when given, makes the card open the full ladder and reward
+ * history (the game tab of My Rewards); without it the card is not tappable.
  */
 @Composable
-fun GameRankPane(copy: Copy, modifier: Modifier = Modifier) {
+fun GameRankPane(copy: Copy, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     var rank by remember { mutableStateOf(GameRankGate.overview.value) }
     var claiming by remember { mutableStateOf(false) }
@@ -63,7 +68,7 @@ fun GameRankPane(copy: Copy, modifier: Modifier = Modifier) {
         if (claiming) return
         claiming = true
         scope.launch {
-            val r = Xani.gameRank.claim(clientId)
+            val r = GameRankGate.claim(clientId)
             claiming = false
             val got = r.value
             if (got == null) {
@@ -71,10 +76,11 @@ fun GameRankPane(copy: Copy, modifier: Modifier = Modifier) {
                 return@launch
             }
             // A new key for the next claim; the old one stays spent, so a
-            // double tap on a slow network cannot pay twice.
+            // double tap on a slow network cannot pay twice. The gate has
+            // already refreshed, so this reads the new standing for free.
             clientId = UUID.randomUUID().toString()
             message = copy.t(Copy.GameRankClaimed, "n" to fmtWinnings(got.amount))
-            GameRankGate.load(force = true)?.let { rank = it }
+            GameRankGate.overview.value?.let { rank = it }
         }
     }
 
@@ -83,6 +89,7 @@ fun GameRankPane(copy: Copy, modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(rdp(16)))
             .background(ProfileTokens.Bg2)
+            .then(if (onOpen != null) Modifier.pressable(onClick = onOpen) else Modifier)
             .padding(rdp(14)),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -117,6 +124,10 @@ fun GameRankPane(copy: Copy, modifier: Modifier = Modifier) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (onOpen != null) {
+                Spacer(Modifier.width(rdp(4)))
+                ProfileIco.Chevron(ProfileTokens.Muted, rdp(16))
             }
         }
 

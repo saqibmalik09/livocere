@@ -237,13 +237,20 @@ func (s *Service) Assign(ctx context.Context, a Actor, in AssignInput) (RequestV
 			return RequestView{}, err
 		}
 	}
-	// "Approve now" only counts when the role's policy allows it; otherwise
-	// the request opens pending no matter who asks, and an approver decides
-	// it as a separate, audited step.
+	// "Approve now" only counts when the role's policy allows it AND the
+	// caller is a platform-reach approver (the dashboard administrator).
+	// An upline placing someone in their own subtree always opens a pending
+	// request: create-and-approve in one call put a downline into a role
+	// without that person ever accepting. Refused here, not in the UI, because
+	// app builds already in the wild still send approve_now=true — the field
+	// stays in the contract, it is simply not honoured for them, and they get
+	// the pending request back, which is the correct outcome.
+	inlineApprove := in.ApproveNow && role.Policy.Approval.AutoApprove &&
+		a.Grants != nil && a.Grants.Platform("requests.approve")
 	return s.openPlacement(ctx, a, placement{
 		kind: store.RequestAssign, subjectID: in.SubjectUserID, role: role, parentID: parentID, codeID: codeID,
 		note: in.Note, form: formData, idem: in.IdempotencyKey,
-		tryInline: in.ApproveNow && role.Policy.Approval.AutoApprove,
+		tryInline: inlineApprove,
 	})
 }
 

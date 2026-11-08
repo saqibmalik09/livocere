@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -28,8 +31,12 @@ import app.xani.ui.theme.rdp
 
 /**
  * Account id with a copy control. Support and ops ask for this number; putting
- * it next to the handle (profile + drawer) means it is one tap away and never
- * needs a separate screen.
+ * it next to the handle (own profile, drawer, somebody else's profile, and the
+ * card a live room opens on a name) means it is one tap away and never needs a
+ * separate screen.
+ *
+ * The three colours are parameters because the live room draws this on a dark
+ * sheet; the defaults are the light profile tokens the first callers use.
  */
 @Composable
 internal fun CopyableUserId(
@@ -37,7 +44,11 @@ internal fun CopyableUserId(
     userId: Long,
     onCopied: () -> Unit,
     modifier: Modifier = Modifier,
+    background: Color = ProfileTokens.Bg2,
+    labelColor: Color = ProfileTokens.Sub,
+    iconColor: Color = ProfileTokens.Muted,
 ) {
+    // An unknown account has nothing worth copying — draw no control at all.
     if (userId <= 0L) return
     val context = LocalContext.current
     val idText = userId.toString()
@@ -53,11 +64,18 @@ internal fun CopyableUserId(
         flash = true
         onCopied()
     }
+    // Screen readers get the action and the number; the pill's own text is
+    // swallowed by the merged click node, so it has to be said here.
+    val label = copy.t(Copy.ProfileCopyId) + ": " + idText
     Row(
         modifier = modifier
+            // The whole pill is the target; 32dp keeps it thumb-sized even
+            // though the id line itself is only caption-tall.
+            .heightIn(min = rdp(32))
             .clip(RoundedCornerShape(rdp(10)))
-            .background(ProfileTokens.Bg2)
+            .background(background)
             .pressable(onClick = ::copyId)
+            .semantics { contentDescription = label }
             .padding(start = rdp(10), end = rdp(6), top = rdp(4), bottom = rdp(4)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(rdp(4)),
@@ -65,7 +83,7 @@ internal fun CopyableUserId(
         XaniText(
             copy.t(Copy.ProfileUserId, "n" to idText),
             Type.Caption,
-            color = ProfileTokens.Sub,
+            color = labelColor,
             fontSizeOverride = 12f,
             maxLines = 1,
         )
@@ -74,7 +92,7 @@ internal fun CopyableUserId(
             contentAlignment = Alignment.Center,
         ) {
             if (flash) ProfileIco.Check(Color(0xFF22C55E), rdp(14))
-            else ProfileIco.CopyLink(ProfileTokens.Muted, rdp(14))
+            else ProfileIco.CopyLink(iconColor, rdp(14))
         }
     }
 }

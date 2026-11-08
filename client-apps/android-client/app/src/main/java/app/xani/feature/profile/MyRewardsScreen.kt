@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import app.xani.core.isolate.runFeature
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.RewardAmounts
 import app.xani.core.net.RewardCalendar
@@ -52,6 +53,8 @@ import app.xani.feature.create.fmtShort
 import app.xani.feature.create.limitKind
 import app.xani.feature.create.notEligibleWhy
 import app.xani.feature.create.roleMatches
+import app.xani.feature.gamerank.GameRankGate
+import app.xani.feature.gamerank.GameRankRewardsPane
 import app.xani.i18n.Copy
 import app.xani.ui.components.Spinner
 import app.xani.ui.components.XaniText
@@ -78,10 +81,20 @@ import java.util.UUID
 internal fun MyRewardsScreen(
     copy: Copy,
     onBack: () -> Unit,
+    initialMode: String = "live",
 ) {
-    // Two programs share this screen: live-time rewards and creator (post
-    // gift) rewards. The switch below flips panes; the live half is untouched.
-    var mode by remember { mutableStateOf("live") }
+    // Three programs share this screen: live-time rewards, creator (post
+    // gift) rewards and the game winning ladder. The switch below flips
+    // panes; the live half is untouched. [initialMode] lets a caller land on
+    // one of them — the profile's rank card opens straight on "game".
+    var mode by remember { mutableStateOf(initialMode) }
+    // The game tab only exists for accounts with a ladder or a reward to
+    // show, decided by the same cached read the profile card uses, so a
+    // console with no levels configured leaves this screen as it was.
+    var gameOn by remember {
+        mutableStateOf(initialMode == "game" || GameRankGate.overview.value?.visible == true)
+    }
+    LaunchedEffect(Unit) { gameOn = gameOn || runFeature(false) { GameRankGate.visible() } }
     var range by remember { mutableStateOf("today") }
     var filter by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf(RewardSummary.Empty) }
@@ -272,11 +285,16 @@ internal fun MyRewardsScreen(
                 if (loading) Spinner(rdp(18), ProfileTokens.Accent)
             }
 
-            // Live-time rewards | Creator rewards
+            // Live-time rewards | Creator rewards | Game levels
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = rdp(16)).clip(RoundedCornerShape(rdp(14))).background(ProfileTokens.Bg2).padding(rdp(3)),
             ) {
-                listOf("live" to Copy.CreatorTabLive, "creator" to Copy.CreatorTabCreator).forEach { (k, label) ->
+                val tabs = buildList {
+                    add("live" to Copy.CreatorTabLive)
+                    add("creator" to Copy.CreatorTabCreator)
+                    if (gameOn) add("game" to Copy.GameRankTab)
+                }
+                tabs.forEach { (k, label) ->
                     val on = mode == k
                     Box(
                         Modifier.weight(1f).clip(RoundedCornerShape(rdp(11)))
@@ -293,6 +311,8 @@ internal fun MyRewardsScreen(
 
             if (mode == "creator") {
                 CreatorRewardsPane(copy)
+            } else if (mode == "game") {
+                GameRankRewardsPane(copy)
             } else {
 
             // Today / Week / Month / All
