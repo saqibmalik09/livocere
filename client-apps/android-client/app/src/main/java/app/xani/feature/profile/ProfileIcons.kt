@@ -37,6 +37,20 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /** Settings cog — the header button that opens the account menu drawer. */
+    @Composable
+    fun Gear(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D(
+                "M13.8 3l.5 2.2 1.9.8 1.9-1.2 2.1 2.1-1.2 1.9.8 1.9 2.2.5v3.6l-2.2.5-.8 1.9 1.2 1.9-2.1 2.1-1.9-1.2-1.9.8-.5 2.2h-3.6l-.5-2.2-1.9-.8-1.9 1.2-2.1-2.1 1.2-1.9-.8-1.9L3 13.8v-3.6l2.2-.5.8-1.9-1.2-1.9 2.1-2.1 1.9 1.2 1.9-.8.5-2.2z",
+                stroke(tint, 1.7f),
+            ),
+            VShape.Circle(12f, 12f, 3.4f, stroke(tint, 1.7f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     @Composable
     fun Share(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         shapes = listOf(
