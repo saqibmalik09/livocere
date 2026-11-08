@@ -92,8 +92,12 @@ data class GameRankOverview(
     val claimable: List<GameRankReward>,
     val levels: List<GameRankLevel>,
 ) {
-    /** True once a ladder exists, i.e. there is something to show at all. */
-    val configured: Boolean get() = levels.isNotEmpty()
+    /**
+     * True once there is something to show: a configured ladder, or a reward
+     * an operator granted by hand (which a player must be able to claim even
+     * with no ladder running).
+     */
+    val visible: Boolean get() = levels.isNotEmpty() || claimableTotal > 0L || rewardsTotal > 0L
 
     /**
      * How far along the current rung the player is, 0f..1f. Measured between

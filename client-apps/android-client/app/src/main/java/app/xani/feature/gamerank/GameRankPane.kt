@@ -1,7 +1,6 @@
 package app.xani.feature.gamerank
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -58,7 +57,7 @@ fun GameRankPane(copy: Copy, modifier: Modifier = Modifier) {
     }
 
     val me = rank
-    if (me == null || !me.configured) return
+    if (me == null || !me.visible) return
 
     fun claim() {
         if (claiming) return
@@ -102,47 +101,54 @@ fun GameRankPane(copy: Copy, modifier: Modifier = Modifier) {
                     maxLines = 1,
                 )
             }
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(rdp(10)))
-                    .background(ProfileTokens.AccentSoft)
-                    .padding(horizontal = rdp(10), vertical = rdp(4)),
-            ) {
-                XaniText(
-                    levelLabel(copy, me),
-                    Type.LabelBold,
-                    color = ProfileTokens.AccentDeep,
-                    fontSizeOverride = 12f,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (me.levels.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(10)))
+                        .background(ProfileTokens.AccentSoft)
+                        .padding(horizontal = rdp(10), vertical = rdp(4)),
+                ) {
+                    XaniText(
+                        levelLabel(copy, me),
+                        Type.LabelBold,
+                        color = ProfileTokens.AccentDeep,
+                        fontSizeOverride = 12f,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
-        Spacer(Modifier.height(rdp(10)))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(rdp(6))
-                .clip(RoundedCornerShape(rdp(4)))
-                .background(ProfileTokens.Border),
-        ) {
+        // The bar only means something against a ladder. With no levels
+        // configured this pane exists purely to claim a reward an operator
+        // granted by hand, so there is nothing to climb and nothing to draw.
+        if (me.levels.isNotEmpty()) {
+            Spacer(Modifier.height(rdp(10)))
             Box(
                 Modifier
-                    .fillMaxWidth(me.progress)
+                    .fillMaxWidth()
                     .height(rdp(6))
                     .clip(RoundedCornerShape(rdp(4)))
-                    .background(ProfileTokens.Accent),
+                    .background(ProfileTokens.Border),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(me.progress)
+                        .height(rdp(6))
+                        .clip(RoundedCornerShape(rdp(4)))
+                        .background(ProfileTokens.Accent),
+                )
+            }
+            Spacer(Modifier.height(rdp(6)))
+            XaniText(
+                remainingLabel(copy, me),
+                Type.Caption,
+                color = ProfileTokens.Sub,
+                fontSizeOverride = 11f,
+                maxLines = 2,
             )
         }
-        Spacer(Modifier.height(rdp(6)))
-        XaniText(
-            remainingLabel(copy, me),
-            Type.Caption,
-            color = ProfileTokens.Sub,
-            fontSizeOverride = 11f,
-            maxLines = 2,
-        )
 
         if (me.rewardsTotal > 0L) {
             Spacer(Modifier.height(rdp(4)))

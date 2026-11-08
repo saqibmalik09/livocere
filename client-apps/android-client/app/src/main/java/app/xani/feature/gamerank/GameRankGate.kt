@@ -42,8 +42,8 @@ object GameRankGate {
         got
     }
 
-    /** True once we know this account has a ladder to show. */
-    suspend fun visible(): Boolean = load()?.configured == true
+    /** True once we know this account has a ladder or a reward to show. */
+    suspend fun visible(): Boolean = load()?.visible == true
 
     fun reset() {
         _overview.value = null

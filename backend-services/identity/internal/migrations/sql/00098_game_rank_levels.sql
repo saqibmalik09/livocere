@@ -1,4 +1,4 @@
-﻿-- +goose Up
+-- +goose Up
 -- Game winning ranking: admin-configured levels on how much a player has
 -- WON in games (wallet_entries kind = 7, the same credits game_user_daily
 -- already projects). Reaching a level grants one reward, delivered through

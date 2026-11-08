@@ -1,4 +1,4 @@
-﻿package store
+package store
 
 import (
 	"context"
@@ -281,17 +281,17 @@ func (s *Store) GameRankActiveSince(ctx context.Context, since time.Time, afterU
 
 // GameRankReward is one granted reward.
 type GameRankReward struct {
-	ID           int64      `json:"id,string"`
-	UserID       int64      `json:"user_id,string"`
-	LevelID      int64      `json:"level_id,string"`
-	LevelNo      int        `json:"level_no"`
-	Title        string     `json:"title"`
-	Source       string     `json:"source"`
-	RewardKind   string     `json:"reward_kind"`
-	BaseWinnings int64      `json:"base_winnings"`
-	Amount       int64      `json:"amount"`
-	Currency     string     `json:"currency"`
-	Status       string     `json:"status"`
+	ID           int64  `json:"id,string"`
+	UserID       int64  `json:"user_id,string"`
+	LevelID      int64  `json:"level_id,string"`
+	LevelNo      int    `json:"level_no"`
+	Title        string `json:"title"`
+	Source       string `json:"source"`
+	RewardKind   string `json:"reward_kind"`
+	BaseWinnings int64  `json:"base_winnings"`
+	Amount       int64  `json:"amount"`
+	Currency     string `json:"currency"`
+	Status       string `json:"status"`
 	// IdemKey is the exactly-once key and, for a credit that happens without
 	// a user claim (direct or auto-claim), the wallet ref.
 	IdemKey   string     `json:"-"`

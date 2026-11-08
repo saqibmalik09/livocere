@@ -48,27 +48,32 @@ type Overview struct {
 // sweeper has not reached yet — one read, no extra round trip on the game
 // hot path.
 func (s *Service) Overview(ctx context.Context, userID int64) (Overview, error) {
-	s.MaybeEvaluate(ctx, userID)
-
 	ladder, err := s.Ladder(ctx)
 	if err != nil {
 		return Overview{}, err
 	}
+	// No ladder configured: grading has nothing to decide and the level reads
+	// are pointless, so a console that does not run this feature costs two
+	// indexed reads — enough to still show a reward granted by hand.
+	byLevel := map[int64]store.GameRankReward{}
+	if len(ladder) > 0 {
+		s.MaybeEvaluate(ctx, userID)
+		// One query for every grant this player holds; the ladder is capped
+		// at maxLevels, so this is a bounded read, not a per-level lookup.
+		grants, err := s.st.ListGameRankRewards(ctx, store.GameRankRewardQuery{
+			UserID: userID, Source: store.GameRankSourceLevel, Limit: maxLevels,
+		})
+		if err != nil {
+			return Overview{}, err
+		}
+		byLevel = make(map[int64]store.GameRankReward, len(grants))
+		for _, g := range grants {
+			byLevel[g.LevelID] = g
+		}
+	}
 	progress, err := s.st.GetGameRankProgress(ctx, userID)
 	if err != nil {
 		return Overview{}, err
-	}
-	// One query for every grant this player holds; the ladder is capped at
-	// maxLevels, so this is a bounded read, not a per-level lookup.
-	grants, err := s.st.ListGameRankRewards(ctx, store.GameRankRewardQuery{
-		UserID: userID, Source: store.GameRankSourceLevel, Limit: maxLevels,
-	})
-	if err != nil {
-		return Overview{}, err
-	}
-	byLevel := make(map[int64]store.GameRankReward, len(grants))
-	for _, g := range grants {
-		byLevel[g.LevelID] = g
 	}
 	out := Overview{
 		Standing: StandingOf(ladder, progress.Winnings),
