@@ -65,9 +65,12 @@ import kotlin.math.max
  * Role commission for the signed-in user. Only programs whose "who earns"
  * roles they hold appear. Amounts, levels and remaining-to-next are the
  * server's; the phone only paints them.
+ *
+ * [embedded] draws it as a tab of My roles: no system-bar padding, a slim
+ * header, and back is only taken while a program is open over the picker.
  */
 @Composable
-internal fun CommissionScreen(copy: Copy, onBack: () -> Unit) {
+internal fun CommissionScreen(copy: Copy, onBack: () -> Unit, embedded: Boolean = false) {
     var me by remember { mutableStateOf(CommissionGate.overview.value) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
@@ -88,31 +91,35 @@ internal fun CommissionScreen(copy: Copy, onBack: () -> Unit) {
     val programs = me?.programs.orEmpty()
     val program = programs.find { it.programId == picked }
     DisposableEffect(Unit) { onDispose { CommissionGate.clearHosts() } }
-    BackHandler {
+    val canPop = program != null && programs.size > 1
+    BackHandler(enabled = !embedded || canPop) {
         when {
-            program != null && programs.size > 1 -> picked = null
+            canPop -> picked = null
             else -> onBack()
         }
     }
 
     Box(Modifier.fillMaxSize().background(ProfileTokens.Bg)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        val shell = if (embedded) Modifier.fillMaxSize() else Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+        Column(shell) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = rdp(20), vertical = rdp(14)),
+                Modifier.fillMaxWidth().padding(horizontal = rdp(if (embedded) 16 else 20), vertical = rdp(if (embedded) 10 else 14)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier.size(rdp(32)).clip(CircleShape).background(ProfileTokens.Bg2).pressable(onClick = {
-                        if (program != null && programs.size > 1) picked = null else onBack()
-                    }),
-                    contentAlignment = Alignment.Center,
-                ) { ProfileIco.Back(ProfileTokens.Text, rdp(18)) }
-                Spacer(Modifier.width(rdp(12)))
+                if (!embedded || canPop) {
+                    Box(
+                        Modifier.size(rdp(32)).clip(CircleShape).background(ProfileTokens.Bg2).pressable(onClick = {
+                            if (canPop) picked = null else onBack()
+                        }),
+                        contentAlignment = Alignment.Center,
+                    ) { ProfileIco.Back(ProfileTokens.Text, rdp(18)) }
+                    Spacer(Modifier.width(rdp(12)))
+                }
                 XaniText(
                     program?.label ?: copy.t(Copy.CommissionTitle),
                     Type.H2,
                     color = ProfileTokens.Text,
-                    fontSizeOverride = 18f,
+                    fontSizeOverride = if (embedded) 16f else 18f,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),

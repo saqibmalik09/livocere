@@ -59,6 +59,7 @@ internal fun BalanceScreen(
     onHistory: () -> Unit,
     onTransfer: () -> Unit = {},
     onExchange: () -> Unit = {},
+    onSeller: (SellerEntry) -> Unit = {},
 ) {
     var home by remember { mutableStateOf<RechargeHomeData?>(null) }
     var recent by remember { mutableStateOf<List<RechargeRequestData>>(emptyList()) }
@@ -193,6 +194,8 @@ internal fun BalanceScreen(
                     XaniText(copy.t(Copy.BalanceRecent), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.padding(start = rdp(4), bottom = rdp(8)))
                     recent.forEach { r -> RechargeRequestRow(copy, r) }
                 }
+
+                WalletSellersSection(copy, onPick = onSeller)
             }
         }
     }

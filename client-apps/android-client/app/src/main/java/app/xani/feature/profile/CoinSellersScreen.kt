@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,22 +69,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+internal enum class SellerAction { Request, Payroll, Dispute }
+
+/** One seller action started outside [CoinSellersScreen], with the list it was picked from. */
+internal data class SellerEntry(val action: SellerAction, val seller: PublicSellerData, val list: SellerListData)
+
 /**
  * The user side of coin sellers: the browsable list (whose fields and actions
  * follow the console's request mode), a request to one seller with an
  * optional / required payment screenshot, my requests with their status, and
  * my disputes with their chat threads.
+ *
+ * [entry] opens straight into one seller's form (picked from the wallet);
+ * backing out of that form returns to the caller instead of this list.
  */
 @Composable
-internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit, payrollOnly: Boolean = false) {
+internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit, payrollOnly: Boolean = false, entry: SellerEntry? = null) {
     var tab by rememberSaveable(payrollOnly) { mutableStateOf(0) }
-    var list by remember { mutableStateOf<SellerListData?>(null) }
+    var list by remember { mutableStateOf(entry?.list) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var listKey by remember { mutableStateOf(0) }
-    var requestFor by remember { mutableStateOf<PublicSellerData?>(null) }
-    var payrollFor by remember { mutableStateOf<PublicSellerData?>(null) }
-    var disputeFor by remember { mutableStateOf<PublicSellerData?>(null) }
+    var requestFor by remember { mutableStateOf(entry?.takeIf { it.action == SellerAction.Request }?.seller) }
+    var payrollFor by remember { mutableStateOf(entry?.takeIf { it.action == SellerAction.Payroll }?.seller) }
+    var disputeFor by remember { mutableStateOf(entry?.takeIf { it.action == SellerAction.Dispute }?.seller) }
+    var direct by remember { mutableStateOf(entry != null) }
     var disputeId by rememberSaveable { mutableStateOf(0L) }
     var payrollId by rememberSaveable { mutableStateOf(0L) }
     var banner by remember { mutableStateOf("") }
@@ -107,8 +117,9 @@ internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit, payrollOnly: Bool
     if (reqSeller != null && list != null) {
         SellerRequestForm(
             copy = copy, seller = reqSeller, list = list!!,
-            onBack = { requestFor = null },
+            onBack = { if (direct) onBack() else requestFor = null },
             onDone = {
+                direct = false
                 requestFor = null
                 banner = copy.t(Copy.SellerRequestDone)
                 tab = 1
@@ -120,8 +131,9 @@ internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit, payrollOnly: Bool
     if (paySeller != null && list != null) {
         SellerPayrollForm(
             copy = copy, seller = paySeller, list = list!!,
-            onBack = { payrollFor = null },
+            onBack = { if (direct) onBack() else payrollFor = null },
             onDone = {
+                direct = false
                 payrollFor = null
                 banner = copy.t(Copy.SellerPayrollDone)
                 tab = if (payrollOnly) 1 else 3
@@ -133,8 +145,9 @@ internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit, payrollOnly: Bool
     if (dispSeller != null) {
         SellerDisputeForm(
             copy = copy, sellerId = dispSeller.userId, sellerUsername = dispSeller.username,
-            onBack = { disputeFor = null },
+            onBack = { if (direct) onBack() else disputeFor = null },
             onDone = { id ->
+                direct = false
                 disputeFor = null
                 disputeId = id
             },
@@ -225,7 +238,6 @@ private fun SellersListTab(
     onPayroll: (PublicSellerData) -> Unit,
     onDispute: (PublicSellerData) -> Unit,
 ) {
-    val uriHandler = LocalUriHandler.current
     val sellers = if (payrollOnly) list?.sellers.orEmpty().filter { it.payrollEnabled } else list?.sellers.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rdp(32))) {
         if (list != null && !list.enabled) {
@@ -257,64 +269,111 @@ private fun SellersListTab(
         }
         if (list != null) {
             items(sellers, key = { it.userId }) { s ->
-                Column(
-                    Modifier.padding(horizontal = rdp(16), vertical = rdp(5)).fillMaxWidth()
-                        .clip(RoundedCornerShape(rdp(14))).background(ProfileTokens.Bg2).padding(rdp(12)),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        PersonAvatar(s.userId, s.fullName.ifEmpty { s.username }, s.avatarUrl, rdp(44))
-                        Spacer(Modifier.width(rdp(10)))
-                        Column(Modifier.weight(1f)) {
-                            XaniText(s.fullName.ifEmpty { "@${s.username}" }, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            XaniText(
-                                "@${s.username} · #${s.userId}" + if (s.sentCount > 0) " · ${copy.t(Copy.SellerSends, "n" to s.sentCount.toString())}" else "",
-                                Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 10f,
-                            )
-                        }
-                    }
-                    if (s.whatsapp.isNotEmpty() || s.accountNo.isNotEmpty()) {
-                        Spacer(Modifier.height(rdp(8)))
-                        Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
-                            if (s.whatsapp.isNotEmpty()) {
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(rdp(8))).background(ProfileTokens.Ok.copy(alpha = 0.10f))
-                                        .pressable(onClick = { uriHandler.openUri("https://wa.me/${s.whatsapp.filter { it.isDigit() }}") })
-                                        .padding(horizontal = rdp(10), vertical = rdp(5)),
-                                ) { XaniText("${copy.t(Copy.SellerContactWhatsapp)} ${s.whatsapp}", Type.Micro, color = ProfileTokens.Ok, fontSizeOverride = 11f) }
-                            }
-                            if (s.accountNo.isNotEmpty()) {
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(rdp(8))).background(ProfileTokens.Bg3)
-                                        .padding(horizontal = rdp(10), vertical = rdp(5)),
-                                ) { XaniText("${copy.t(Copy.SellerAccountNo)}: ${s.accountNo}", Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f) }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(rdp(10)))
-                    Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
-                        if (!payrollOnly && list.canRequest) {
-                            Box(
-                                Modifier.weight(1f).clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Accent)
-                                    .pressable(onClick = { onRequest(s) }).padding(vertical = rdp(10)),
-                                contentAlignment = Alignment.Center,
-                            ) { XaniText(copy.t(Copy.SellerRequestBtn), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
-                        }
-                        if (s.payrollEnabled) {
-                            Box(
-                                Modifier.weight(1f).clip(RoundedCornerShape(rdp(10))).background(if (payrollOnly) ProfileTokens.Accent else ProfileTokens.Text)
-                                    .pressable(onClick = { onPayroll(s) }).padding(vertical = rdp(10)),
-                                contentAlignment = Alignment.Center,
-                            ) { XaniText(copy.t(Copy.SellerPayrollBtn), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
-                        }
-                        if (!payrollOnly) {
-                            Box(
-                                Modifier.clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Bg3)
-                                    .pressable(onClick = { onDispute(s) }).padding(horizontal = rdp(12), vertical = rdp(10)),
-                                contentAlignment = Alignment.Center,
-                            ) { XaniText(copy.t(Copy.SellerDispute), Type.LabelBold, color = ProfileTokens.Sub, fontSizeOverride = 12f) }
-                        }
-                    }
+                SellerCard(
+                    copy, s, canRequest = list.canRequest, payrollOnly = payrollOnly,
+                    onRequest = onRequest, onPayroll = onPayroll, onDispute = onDispute,
+                    modifier = Modifier.padding(horizontal = rdp(16), vertical = rdp(5)),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Every coin seller, under the wallet's own tiles. Same cards and actions as
+ * the drawer's "Buy from a seller" list; hidden while sellers are switched
+ * off or there are none.
+ */
+@Composable
+internal fun WalletSellersSection(copy: Copy, onPick: (SellerEntry) -> Unit) {
+    var list by remember { mutableStateOf<SellerListData?>(null) }
+    LaunchedEffect(Unit) { list = Xani.sellers.list().value }
+    val got = list ?: return
+    if (!got.enabled || got.sellers.isEmpty()) return
+    Column(Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(rdp(20)))
+        XaniText(copy.t(Copy.SellerListTitle), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.padding(start = rdp(4), bottom = rdp(8)))
+        got.sellers.forEach { s ->
+            key(s.userId) {
+                SellerCard(
+                    copy, s, canRequest = got.canRequest, payrollOnly = false,
+                    onRequest = { onPick(SellerEntry(SellerAction.Request, it, got)) },
+                    onPayroll = { onPick(SellerEntry(SellerAction.Payroll, it, got)) },
+                    onDispute = { onPick(SellerEntry(SellerAction.Dispute, it, got)) },
+                    modifier = Modifier.padding(vertical = rdp(5)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SellerCard(
+    copy: Copy,
+    s: PublicSellerData,
+    canRequest: Boolean,
+    payrollOnly: Boolean,
+    onRequest: (PublicSellerData) -> Unit,
+    onPayroll: (PublicSellerData) -> Unit,
+    onDispute: (PublicSellerData) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val uriHandler = LocalUriHandler.current
+    Column(
+        modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(14))).background(ProfileTokens.Bg2).padding(rdp(12)),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PersonAvatar(s.userId, s.fullName.ifEmpty { s.username }, s.avatarUrl, rdp(44))
+            Spacer(Modifier.width(rdp(10)))
+            Column(Modifier.weight(1f)) {
+                XaniText(s.fullName.ifEmpty { "@${s.username}" }, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                XaniText(
+                    "@${s.username} · #${s.userId}" + if (s.sentCount > 0) " · ${copy.t(Copy.SellerSends, "n" to s.sentCount.toString())}" else "",
+                    Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 10f,
+                )
+            }
+        }
+        if (s.whatsapp.isNotEmpty() || s.accountNo.isNotEmpty()) {
+            Spacer(Modifier.height(rdp(8)))
+            Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+                if (s.whatsapp.isNotEmpty()) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(rdp(8))).background(ProfileTokens.Ok.copy(alpha = 0.10f))
+                            .pressable(onClick = { uriHandler.openUri("https://wa.me/${s.whatsapp.filter { it.isDigit() }}") })
+                            .padding(horizontal = rdp(10), vertical = rdp(5)),
+                    ) { XaniText("${copy.t(Copy.SellerContactWhatsapp)} ${s.whatsapp}", Type.Micro, color = ProfileTokens.Ok, fontSizeOverride = 11f) }
                 }
+                if (s.accountNo.isNotEmpty()) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(rdp(8))).background(ProfileTokens.Bg3)
+                            .padding(horizontal = rdp(10), vertical = rdp(5)),
+                    ) { XaniText("${copy.t(Copy.SellerAccountNo)}: ${s.accountNo}", Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f) }
+                }
+            }
+        }
+        Spacer(Modifier.height(rdp(10)))
+        Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+            if (!payrollOnly && canRequest) {
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Accent)
+                        .pressable(onClick = { onRequest(s) }).padding(vertical = rdp(10)),
+                    contentAlignment = Alignment.Center,
+                ) { XaniText(copy.t(Copy.SellerRequestBtn), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
+            }
+            if (s.payrollEnabled) {
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(rdp(10))).background(if (payrollOnly) ProfileTokens.Accent else ProfileTokens.Text)
+                        .pressable(onClick = { onPayroll(s) }).padding(vertical = rdp(10)),
+                    contentAlignment = Alignment.Center,
+                ) { XaniText(copy.t(Copy.SellerPayrollBtn), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
+            }
+            if (!payrollOnly) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Bg3)
+                        .pressable(onClick = { onDispute(s) }).padding(horizontal = rdp(12), vertical = rdp(10)),
+                    contentAlignment = Alignment.Center,
+                ) { XaniText(copy.t(Copy.SellerDispute), Type.LabelBold, color = ProfileTokens.Sub, fontSizeOverride = 12f) }
             }
         }
     }

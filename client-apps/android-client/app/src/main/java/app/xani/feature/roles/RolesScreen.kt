@@ -6,6 +6,8 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +65,8 @@ import app.xani.core.net.RoleRequestStatus
 import app.xani.core.net.WorkspaceData
 import app.xani.core.net.WorkspaceMembershipData
 import app.xani.core.net.Xani
+import app.xani.feature.commission.CommissionGate
+import app.xani.feature.commission.CommissionScreen
 import app.xani.feature.profile.ProfileIco
 import app.xani.feature.profile.ProfileTokens
 import app.xani.feature.social.PersonAvatar
@@ -77,7 +81,7 @@ import app.xani.ui.theme.rdp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class RolesTab { Mine, Requests, Approvals }
+private enum class RolesTab { Mine, Requests, Approvals, Commission }
 
 /**
  * The account's place in the organisation: roles held (with upline and
@@ -110,6 +114,10 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
     LaunchedEffect(canApprove) {
         if (canApprove) pendingCount = runFeature(0) { Xani.roles.inboxCount().value ?: 0 }
     }
+    // Commission lives here as a tab, only for roles matched by a console
+    // program; the gate's cached read decides without a second request.
+    var commissionOn by remember { mutableStateOf(CommissionGate.overview.value?.programs?.isNotEmpty() == true) }
+    LaunchedEffect(Unit) { commissionOn = runFeature(commissionOn) { CommissionGate.visible() } }
     // A push or notice tap while this screen is already open.
     val routed by RolesRouter.pending.collectAsState()
     LaunchedEffect(routed) {
@@ -140,18 +148,27 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
                 }
                 XaniText(copy.t(Copy.RolesTitle), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 17f)
             }
+            // Four tabs do not fit evenly on a 360dp phone: they scroll at
+            // their natural width instead of clipping their labels.
+            val crowded = canApprove && commissionOn
             Row(
-                Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(16), vertical = rdp(8)),
+                Modifier.fillMaxWidth().background(Color.White)
+                    .then(if (crowded) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                    .padding(horizontal = rdp(16), vertical = rdp(8)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
-                TabChip(Modifier.weight(1f), copy.t(Copy.RolesTabMine), tab == RolesTab.Mine) { tab = RolesTab.Mine }
-                TabChip(Modifier.weight(1f), copy.t(Copy.RolesTabRequests), tab == RolesTab.Requests) { tab = RolesTab.Requests }
+                val chip = if (crowded) Modifier else Modifier.weight(1f)
+                TabChip(chip, copy.t(Copy.RolesTabMine), tab == RolesTab.Mine) { tab = RolesTab.Mine }
+                TabChip(chip, copy.t(Copy.RolesTabRequests), tab == RolesTab.Requests) { tab = RolesTab.Requests }
                 if (canApprove) {
                     TabChip(
-                        Modifier.weight(1f),
+                        chip,
                         copy.t(Copy.RolesTabApprovals) + if (pendingCount > 0) " · $pendingCount" else "",
                         tab == RolesTab.Approvals,
                     ) { tab = RolesTab.Approvals }
+                }
+                if (commissionOn) {
+                    TabChip(chip, copy.t(Copy.CommissionTitle), tab == RolesTab.Commission) { tab = RolesTab.Commission }
                 }
             }
             Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.Hairline))
@@ -169,6 +186,7 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
                     load = { Xani.roles.inbox(RoleRequestStatus.PENDING, it) },
                     onOpen = { openRequestId = it.id },
                 )
+                RolesTab.Commission -> CommissionScreen(copy, onBack = onBack, embedded = true)
             }
         }
 

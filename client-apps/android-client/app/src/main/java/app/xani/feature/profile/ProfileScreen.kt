@@ -172,6 +172,8 @@ fun ProfileScreen(
     // revalidated on every profile open and after every purchase / activation.
     val shelf by StoreShelfStore.state.collectAsState()
     var storeScope by remember { mutableStateOf(StoreScope.All) }
+    /** A seller action picked from the wallet; Coin sellers opens on it and backs out to the wallet. */
+    var walletSeller by remember { mutableStateOf<SellerEntry?>(null) }
     LaunchedEffect(signedIn?.user?.id) { StoreShelfStore.ensure(signedIn?.user?.id ?: 0L) }
     /** A grid cell opened full-screen. */
     var viewing by remember { mutableStateOf<PostData?>(null) }
@@ -551,6 +553,10 @@ fun ProfileScreen(
                 onHistory = { route = ProfileRoute.Transactions },
                 onTransfer = { route = ProfileRoute.Transfer },
                 onExchange = { route = ProfileRoute.Exchange },
+                onSeller = { picked ->
+                    walletSeller = picked
+                    route = ProfileRoute.CoinSellers
+                },
             )
             ProfileRoute.MyLive -> MyLiveScreen(
                 copy = copy,
@@ -583,7 +589,11 @@ fun ProfileScreen(
             )
             ProfileRoute.CoinSellers -> CoinSellersScreen(
                 copy = copy,
-                onBack = { route = ProfileRoute.Home },
+                onBack = {
+                    route = if (walletSeller != null) ProfileRoute.Balance else ProfileRoute.Home
+                    walletSeller = null
+                },
+                entry = walletSeller,
             )
             ProfileRoute.SellerPayroll -> CoinSellersScreen(
                 copy = copy,
