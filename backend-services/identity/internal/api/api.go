@@ -20,6 +20,7 @@ import (
 	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/creator"
 	"xani.dev/identity/internal/face"
+	"xani.dev/identity/internal/gamerank"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/gifting"
 	gstore "xani.dev/identity/internal/gifting/store"
@@ -60,6 +61,7 @@ type handlers struct {
 	gifting  *gifting.Service     // nil: gifting routes answer 503
 	creator  *creator.Service     // nil: creator-rewards routes answer 503
 	comm     *commission.Service  // nil: commission routes answer 503
+	grank    *gamerank.Service    // nil: game-ranking routes answer 503
 	paid     *paidcontact.Service // nil: paid chat & calls routes answer 503
 	gstore   *gstore.Store
 	store    *store.Store
@@ -105,6 +107,7 @@ type Deps struct {
 	Gifting     *gifting.Service
 	Creator     *creator.Service
 	Commission  *commission.Service
+	GameRank    *gamerank.Service
 	PaidContact *paidcontact.Service
 	Store       *store.Store
 	Hub         *live.Hub
@@ -129,6 +132,7 @@ func New(d Deps) http.Handler {
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
 		push:     d.Push,
 		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, creator: d.Creator, comm: d.Commission, paid: d.PaidContact,
+		grank:    d.GameRank,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
 	}
@@ -906,6 +910,21 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/commission/periods/{id}/hosts", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionPeriodHosts)))
 	get("/v1/admin/commission/programs/{id}/live", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionLive)))
 	get("/v1/admin/commission/programs/{id}/live/{user_id}/hosts", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionLiveHosts)))
+
+	// ─── game winning ranking (levels on game winnings, reward per level) ─────
+	get("/v1/me/game-rank", readLimit, h.authed(h.myGameRank))
+	get("/v1/me/game-rank/rewards", readLimit, h.authed(h.myGameRankRewards))
+	post("/v1/me/game-rank/claim", loginLimit, h.authed(h.myGameRankClaim))
+	// gamerank.manage is the dedicated grant; withdraw/settings admins reach
+	// the same console, matching how the commission console is gated.
+	gameRankAdmin := []string{permGameRank, permWithdrawals, "admin.manage_settings"}
+	get("/v1/admin/game-rank/levels", readLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankLevels)))
+	post("/v1/admin/game-rank/levels", loginLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankLevelCreate)))
+	put("/v1/admin/game-rank/levels/{id}", loginLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankLevelUpdate)))
+	del("/v1/admin/game-rank/levels/{id}", loginLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankLevelDelete)))
+	get("/v1/admin/game-rank/progress", readLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankProgress)))
+	get("/v1/admin/game-rank/rewards", readLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankRewards)))
+	post("/v1/admin/game-rank/grants", loginLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankGrant)))
 
 	// ─── paid chat & calls (sender pays receiver per message / call / minute) ──
 	get("/v1/me/paid-contact", readLimit, h.authed(h.myPaidContact))

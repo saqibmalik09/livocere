@@ -40,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -616,7 +615,7 @@ private fun StepButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
 /**
  * Host is seat 0 at the top-left. Guests follow in order, left → right,
  * then the next row — 6 across when the cell stays ≥ 52 dp, otherwise 5.
- * Empty seats are dashed boxes a viewer taps to sit. The grid scrolls
+ * Empty seats are dashed rings a viewer taps to sit. The grid scrolls
  * inside the leftover height so 45 seats never shove chat off screen.
  */
 @Composable
@@ -719,8 +718,9 @@ private fun audioColumns(maxWidth: Dp, gap: Dp): Int {
 }
 
 /**
- * One seat box. Taken: avatar centred, 💎 + coins top-right, name under,
- * mic bottom-left. Empty: dashed border, the seat number and a "+".
+ * One audio seat. Outer shape is a circle — empty: dashed ring with "+"
+ * (or a lock); taken: avatar in a rimmed circle, 💎 + coins on the rim,
+ * name under, mic bottom-left. Seat 0 keeps the host rim/badge.
  */
 @Composable
 private fun SeatBox(
@@ -730,97 +730,141 @@ private fun SeatBox(
     copy: Copy,
     light: Boolean,
     speaking: Boolean = false,
-    /** Held by the host/a moderator: the empty box shows a padlock. */
+    /** Held by the host/a moderator: the empty ring shows a padlock. */
     locked: Boolean = false,
     onTap: () -> Unit,
 ) {
-    val corner = rdp(14)
     val ink = if (light) Color(0xFF1E1B3A) else Color.White
     val sub = if (light) Color(0xFF1E1B3A).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.55f)
+    val ring = size * 0.72f
+    val host = seat == 0
+    val rim = when {
+        host -> Accent.copy(alpha = if (light) 0.85f else 0.9f)
+        light -> Color(0xFF1E1B3A).copy(alpha = 0.14f)
+        else -> Color.White.copy(alpha = 0.22f)
+    }
     if (member == null) {
-        val dash = if (light) Color(0xFF7C3AED).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.35f)
-        Box(
+        val dash = if (light) Color(0xFF1E1B3A).copy(alpha = 0.32f) else Color.White.copy(alpha = 0.34f)
+        Column(
             Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(corner))
-                .background(if (light) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.05f))
-                .drawBehind {
-                    drawRoundRect(
-                        color = dash,
-                        cornerRadius = CornerRadius(corner.toPx()),
-                        style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))),
-                    )
-                }
                 .pressable(pressedScale = 0.94f, onClick = onTap),
-            contentAlignment = Alignment.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(size * 0.42f).clip(CircleShape).background(if (light) Color(0xFF7C3AED).copy(alpha = 0.12f) else Color.White.copy(alpha = 0.08f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // The padlock is the whole message: this seat is held.
-                    if (locked) XaniText("🔒", Type.LabelBold, color = sub, fontSizeOverride = 13f)
-                    else XaniText("+", Type.LabelBold, color = sub, fontSizeOverride = 18f)
-                }
-                Spacer(Modifier.height(rdp(4)))
-                XaniText(
-                    if (seat == 0) copy.t(Copy.LivePeopleHost) else "$seat",
-                    Type.Micro,
-                    color = sub,
-                    fontSizeOverride = 9f,
-                )
+            Box(
+                Modifier
+                    .size(ring)
+                    .background(
+                        if (light) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.06f),
+                        CircleShape,
+                    )
+                    .drawBehind {
+                        val stroke = 1.5.dp.toPx()
+                        drawCircle(
+                            color = dash,
+                            radius = (this.size.minDimension / 2f) - stroke / 2f,
+                            style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f))),
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                // The padlock is the whole message: this seat is held.
+                if (locked) XaniText("🔒", Type.LabelBold, color = sub, fontSizeOverride = 14f)
+                else XaniText("+", Type.LabelBold, color = sub, fontSizeOverride = 20f)
             }
+            Spacer(Modifier.height(rdp(5)))
+            XaniText(
+                if (host) copy.t(Copy.LivePeopleHost) else "$seat",
+                Type.Micro,
+                color = sub,
+                fontSizeOverride = 9f,
+            )
         }
         return
     }
     val p = member.user
     val name = p.fullName.ifBlank { p.username }.ifBlank { "…" }
-    Box(
+    Column(
         Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(corner))
-            .background(if (light) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.08f))
-            .border(1.dp, if (seat == 0) Accent.copy(alpha = 0.8f) else (if (light) Color(0xFFDDD6FE) else Color.White.copy(alpha = 0.14f)), RoundedCornerShape(corner))
             .pressable(pressedScale = 0.95f, onClick = onTap),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Column(Modifier.fillMaxSize().padding(top = size * 0.16f, start = rdp(3), end = rdp(3)), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(contentAlignment = Alignment.Center) {
-                if (speaking) SpeakingWaves(Modifier.matchParentSize())
-                PersonAvatar(p.id, name, p.avatarUrl, size * 0.56f, frameUrl = p.frameUrl, frameMime = p.frameMime)
-            }
-            Spacer(Modifier.height(rdp(3)))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(2))) {
-                XaniText(name, Type.Micro, color = ink, fontSizeOverride = if (size >= rdp(60)) 10f else 8.5f, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                LevelMark(if (seat == 0) p.receiverLevel else p.senderLevel, rdp(if (size >= rdp(60)) 11 else 9))
-            }
-        }
-        // 💎 received, top-right inside the box.
-        Row(
-            Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = rdp(3), end = rdp(3))
-                .clip(RoundedCornerShape(rdp(8)))
-                .background(Color.Black.copy(alpha = if (light) 0.35f else 0.45f))
-                .padding(horizontal = rdp(4), vertical = rdp(1)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            XaniText("💎", Type.Micro, fontSizeOverride = 7f)
-            XaniText(formatCoins(member.displayDiamonds), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
-        }
-        // Mic, bottom-left.
-        Box(Modifier.align(Alignment.BottomStart).padding(rdp(3))) {
-            MicMark(muted = member.muted, size = rdp(if (size >= rdp(60)) 10 else 8))
-        }
-        if (seat == 0) {
+        Box(Modifier.size(ring), contentAlignment = Alignment.Center) {
+            if (speaking) SpeakingWaves(Modifier.matchParentSize())
             Box(
                 Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(rdp(3))
-                    .clip(RoundedCornerShape(rdp(6)))
-                    .background(Accent)
+                    .fillMaxSize()
+                    .padding(rdp(2))
+                    .clip(CircleShape)
+                    .background(if (light) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.08f))
+                    .border(1.25.dp, rim, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                PersonAvatar(
+                    p.id,
+                    name,
+                    p.avatarUrl,
+                    ring - rdp(4),
+                    frameUrl = p.frameUrl,
+                    frameMime = p.frameMime,
+                )
+            }
+            // 💎 received, perched on the rim.
+            Row(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = rdp(1), end = rdp(0))
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .background(Color.Black.copy(alpha = if (light) 0.4f else 0.55f))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(rdp(8)))
                     .padding(horizontal = rdp(4), vertical = rdp(1)),
-            ) { XaniText(copy.t(Copy.LivePeopleHost), Type.Micro, color = Color.White, fontSizeOverride = 7f) }
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                XaniText("💎", Type.Micro, fontSizeOverride = 7f)
+                XaniText(formatCoins(member.displayDiamonds), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
+            }
+            // Mic, bottom-left on the rim.
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(rdp(1))
+                    .size(rdp(if (size >= rdp(60)) 16 else 14))
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                MicMark(muted = member.muted, size = rdp(if (size >= rdp(60)) 9 else 8))
+            }
+            if (host) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = rdp(0))
+                        .clip(RoundedCornerShape(rdp(6)))
+                        .background(Accent)
+                        .padding(horizontal = rdp(5), vertical = rdp(1)),
+                ) { XaniText(copy.t(Copy.LivePeopleHost), Type.Micro, color = Color.White, fontSizeOverride = 7f) }
+            }
+        }
+        Spacer(Modifier.height(rdp(4)))
+        Row(
+            Modifier.padding(horizontal = rdp(2)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(2)),
+        ) {
+            XaniText(
+                name,
+                Type.Micro,
+                color = ink,
+                fontSizeOverride = if (size >= rdp(60)) 10f else 8.5f,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            LevelMark(if (host) p.receiverLevel else p.senderLevel, rdp(if (size >= rdp(60)) 11 else 9))
         }
     }
 }

@@ -103,6 +103,15 @@ const NAV: NavEntry[] = [
     ],
   },
   {
+    // Its own entry, not a child of Levels or Money: this ladder is keyed on
+    // game winnings and pays its own rewards, separate from the gifting
+    // level ladders above.
+    kind: 'link',
+    to: '/game-ranking',
+    label: 'Game ranking',
+    anyOf: ['gamerank.manage', 'gamerank.view', 'admin.manage_settings'],
+  },
+  {
     kind: 'group',
     id: 'payouts',
     label: 'Money',

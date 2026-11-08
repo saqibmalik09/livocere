@@ -63,6 +63,7 @@ import app.xani.core.net.Xani
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
+import app.xani.feature.gamerank.GameRankPane
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.main.LocalFeedBottomReserve
@@ -984,6 +985,11 @@ private fun ProfileHeader(
                     ProfileIco.Diamond(Color.White, rdp(20))
                 }
             }
+
+            // Game winning level and progress to the next one. Draws nothing
+            // until an operator configures a ladder, so this adds no row for
+            // accounts on a console that does not run the feature.
+            GameRankPane(copy, Modifier.padding(top = rdp(10)))
 
             Box(
                 modifier = Modifier

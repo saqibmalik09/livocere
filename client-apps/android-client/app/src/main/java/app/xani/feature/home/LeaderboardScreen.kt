@@ -79,6 +79,22 @@ private fun rankColor(rank: Int) = when (rank) {
     else -> LbBronze
 }
 
+/**
+ * The gamers board's extra line: the winning-ranking level the server graded,
+ * plus the reward value it has paid. Null on every other board, and on this
+ * one until a ladder is configured, so no row grows a blank line.
+ */
+private fun lbRankLine(copy: Copy, row: LeaderboardRowData): String? {
+    if (row.level <= 0) return null
+    val level = if (row.levelTitle.isNotBlank()) {
+        copy.t(Copy.GameRankBoardLevelNamed, "l" to row.level.toString(), "t" to row.levelTitle)
+    } else {
+        copy.t(Copy.GameRankBoardLevel, "l" to row.level.toString())
+    }
+    if (row.rewardsTotal <= 0L) return level
+    return level + " · " + copy.t(Copy.GameRankBoardEarned, "n" to lbAmount(row.rewardsTotal))
+}
+
 /** 1 234 567 → "1.2M": totals stay readable at any scale. */
 private fun lbAmount(n: Long): String = when {
     n >= 1_000_000_000L -> "%.1fB".format(n / 1_000_000_000.0)
@@ -321,6 +337,9 @@ private fun LbPodiumSlot(
                 Type.Label, color = LbDim, fontSizeOverride = 10f,
             )
         }
+        lbRankLine(copy, row)?.let {
+            XaniText(it, Type.Label, color = LbDim, fontSizeOverride = 10f, maxLines = 1)
+        }
         if (isAgency) {
             XaniText(
                 copy.t(Copy.LbMembers, "n" to row.members.toString()),
@@ -376,6 +395,9 @@ private fun LbRow(
                     copy.t(Copy.LbViews, "n" to lbAmount(row.views)),
                     Type.Label, color = LbDim, fontSizeOverride = 11f,
                 )
+            }
+            lbRankLine(copy, row)?.let {
+                XaniText(it, Type.Label, color = LbDim, fontSizeOverride = 11f, maxLines = 1)
             }
         }
         XaniText("$unit ${lbAmount(row.total)}", Type.LabelBold, color = Color.White, fontSizeOverride = 13f)

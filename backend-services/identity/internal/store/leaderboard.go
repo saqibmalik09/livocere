@@ -23,6 +23,14 @@ type LeaderboardRow struct {
 	Total int64 `json:"total"`
 	// Creators only: lifetime views across their live posts.
 	Views int64 `json:"views,omitempty"`
+	// Gamers only: lifetime game winnings (the metric the winning-ranking
+	// ladder is keyed on) and the reward value the ladder has granted them.
+	// Level / LevelTitle are filled by the API layer from the live ladder,
+	// never recomputed on a client.
+	Winnings     int64  `json:"winnings,omitempty"`
+	RewardsTotal int64  `json:"rewards_total,omitempty"`
+	Level        int    `json:"level,omitempty"`
+	LevelTitle   string `json:"level_title,omitempty"`
 	// Agencies only.
 	Members  int64  `json:"members,omitempty"`
 	JoinCode string `json:"join_code,omitempty"`
@@ -213,7 +221,10 @@ func (s *Store) TopAgencies(ctx context.Context, from time.Time, limit int) ([]L
 
 // TopGamers ranks users by coins credited as game wins (wallet kind 7) in
 // the period, from game_user_daily — never wallet_entries. Same 15-row cap
-// and period windows as the gift boards.
+// and period windows as the gift boards. Each row also carries the player's
+// lifetime winnings and granted reward value from game_rank_progress, read
+// as one indexed lookup per row after the board is already cut to 15, so the
+// winning-ranking level can be shown without a second request.
 func (s *Store) TopGamers(ctx context.Context, from time.Time, limit int) ([]LeaderboardRow, error) {
 	dayCond := ""
 	args := []any{limit}
@@ -231,10 +242,12 @@ func (s *Store) TopGamers(ctx context.Context, from time.Time, limit int) ([]Lea
 		    ORDER BY 2 DESC
 		    LIMIT $1
 		)
-		SELECT t.user_id, t.total, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,'')
+		SELECT t.user_id, t.total, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,''),
+		       coalesce(g.winnings, 0), coalesce(g.rewards_total, 0)
 		FROM top t
 		JOIN users u ON u.id = t.user_id
 		LEFT JOIN profiles p ON p.user_id = t.user_id
+		LEFT JOIN game_rank_progress g ON g.user_id = t.user_id
 		ORDER BY t.total DESC, t.user_id`, args...)
 	if err != nil {
 		return nil, err
@@ -243,7 +256,8 @@ func (s *Store) TopGamers(ctx context.Context, from time.Time, limit int) ([]Lea
 	out := make([]LeaderboardRow, 0, limit)
 	for rows.Next() {
 		var r LeaderboardRow
-		if err := rows.Scan(&r.UserID, &r.Total, &r.Username, &r.FullName, &r.AvatarURL); err != nil {
+		if err := rows.Scan(&r.UserID, &r.Total, &r.Username, &r.FullName, &r.AvatarURL,
+			&r.Winnings, &r.RewardsTotal); err != nil {
 			return nil, err
 		}
 		r.Rank = len(out) + 1

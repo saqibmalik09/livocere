@@ -68,6 +68,11 @@ const (
 	// WalletCreatorBonus is a creator-rewards milestone bonus (reaching X
 	// views / likes / comments / gift value on posts). Ref "cbonus:{reward_id}".
 	WalletCreatorBonus int16 = 27
+	// WalletGameRankReward is a game-winning-ranking reward: reaching a level
+	// on cumulative game winnings, or a console grant. Refs
+	// "grank:{user}:{level}" / "grankadm:{admin}:{client_id}" for a credit
+	// that needs no claim, "grclaim:{user}:{idem}" when the player claims.
+	WalletGameRankReward int16 = 28
 )
 
 // Balance is the wallet row clients render.
@@ -148,8 +153,9 @@ func (s *Store) ApplyEntryTx(ctx context.Context, db DB, e WalletEntry) (Balance
 	}
 	q := applyEntrySQL
 	if e.Kind == WalletGameWin {
-		// Same insert as every other kind, plus the Top Gamers daily row, in
-		// one statement so a retried Wave credit cannot double-count ranking.
+		// Same insert as every other kind, plus the Top Gamers daily row and
+		// the ranking-ladder lifetime total, in one statement so a retried
+		// Wave credit cannot double-count either projection.
 		q = applyGameWinSQL
 	}
 	var b Balance
@@ -187,9 +193,11 @@ const applyEntrySQL = `WITH ins AS (
 		 WHERE u.id = $2 AND NOT EXISTS (SELECT 1 FROM ins)
 		 LIMIT 1`
 
-// applyGameWinSQL is applyEntrySQL plus an upsert of game_user_daily from the
-// same INSERT … RETURNING set: empty ins (duplicate ref) writes nothing to
-// the projection. Other wallet kinds never touch that table.
+// applyGameWinSQL is applyEntrySQL plus upserts of game_user_daily (the Top
+// Gamers board) and game_rank_progress (the winning-ranking ladder's lifetime
+// total) from the same INSERT … RETURNING set: an empty ins (duplicate ref)
+// writes nothing to either projection. Other wallet kinds never touch those
+// tables, and neither upsert adds a round trip to the credit.
 const applyGameWinSQL = `WITH ins AS (
 		     INSERT INTO wallet_entries (id, user_id, kind, coins, diamonds, beans, ref, peer_id, actor_id, note)
 		     VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8::bigint, 0), nullif($9::bigint, 0), $10)
@@ -215,9 +223,19 @@ const applyGameWinSQL = `WITH ins AS (
 		         wins = game_user_daily.wins + EXCLUDED.wins,
 		         updated_at = now()
 		     RETURNING user_id
+		 ), prog AS (
+		     INSERT INTO game_rank_progress (user_id, winnings, wins)
+		     SELECT user_id, coins, 1
+		     FROM ins
+		     WHERE coins > 0
+		     ON CONFLICT (user_id) DO UPDATE SET
+		         winnings = game_rank_progress.winnings + EXCLUDED.winnings,
+		         wins = game_rank_progress.wins + EXCLUDED.wins,
+		         updated_at = now()
+		     RETURNING user_id
 		 )
 		 SELECT m.coins, m.diamonds, m.beans, m.rev, true
-		 FROM moved m, (SELECT count(*) FROM proj) _p
+		 FROM moved m, (SELECT count(*) FROM proj) _p, (SELECT count(*) FROM prog) _g
 		 UNION ALL
 		 SELECT coalesce(w.coins,0), coalesce(w.diamonds,0), coalesce(w.beans,0),
 		        coalesce(w.rev,0), false

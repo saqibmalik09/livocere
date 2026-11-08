@@ -31,6 +31,7 @@ import (
 	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/creator"
 	"xani.dev/identity/internal/face"
+	"xani.dev/identity/internal/gamerank"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/gifting"
 	gstore "xani.dev/identity/internal/gifting/store"
@@ -455,6 +456,16 @@ func serve() error {
 	creatorSvc := creator.New(creator.Deps{Store: st, Settings: cache, IDs: ids.Next})
 	go creatorSvc.Run(workersCtx)
 
+	// Game winning ranking: levels on cumulative game winnings, one reward
+	// per level, paid the way commission pays a period. Grading is throttled
+	// on-demand plus a bounded sweeper, and every grant is keyed in the
+	// database, so the two paths can overlap without ever paying twice.
+	gameRankSvc := gamerank.New(gamerank.Deps{
+		Store: st, IDs: ids.Next, Time: timeSvc, Wallets: profiles,
+		Notifier: &rewards.HubNotifier{Store: st, Hub: hub, FCM: pushes, IDs: ids.Next},
+	})
+	go gameRankSvc.Run(workersCtx)
+
 	// Find friends: privacy-preserving contact matching (hashes only). The
 	// one-time backfill of existing accounts' own-number hashes runs in the
 	// background so phones registered before this deploy become discoverable
@@ -475,6 +486,7 @@ func serve() error {
 			Gifting:        giftSvc,
 			Creator:        creatorSvc,
 			Commission:     commissionSvc,
+			GameRank:       gameRankSvc,
 			PaidContact:    paidSvc,
 			Contacts:       contactsSvc,
 			Legacy:         legacySvc,

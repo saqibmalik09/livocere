@@ -105,6 +105,13 @@ func (h *handlers) leaderboard(w http.ResponseWriter, r *http.Request, _ princip
 			e.at = time.Now()
 		}
 	}
+	if kind == "gamers" && h.grank != nil {
+		// Stamp the winning-ranking level on each row from the in-memory
+		// ladder (no query, 15 rows). Done at serve time, under the same
+		// lock the rows are written under, so a threshold edit shows up
+		// without waiting out the board's TTL.
+		h.grank.DecorateBoard(r.Context(), e.rows)
+	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
 		"kind":           kind,
 		"period":         period,

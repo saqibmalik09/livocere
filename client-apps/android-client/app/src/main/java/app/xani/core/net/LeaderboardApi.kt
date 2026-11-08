@@ -27,6 +27,15 @@ data class LeaderboardRowData(
     /** Agencies only: referral code + the role it grants, for the Join button. */
     val joinCode: String,
     val joinRole: String,
+    /**
+     * Gamers only: the winning-ranking level the server graded from these
+     * lifetime winnings, and the reward value already granted. 0 / blank on
+     * every other board, and on this one until a level is configured.
+     */
+    val winnings: Long = 0L,
+    val rewardsTotal: Long = 0L,
+    val level: Int = 0,
+    val levelTitle: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LeaderboardRowData(
@@ -35,6 +44,8 @@ data class LeaderboardRowData(
             avatarUrl = json.str("avatar_url"), total = json.long("total"),
             views = json.long("views"), members = json.long("members"),
             joinCode = json.str("join_code"), joinRole = json.str("join_role"),
+            winnings = json.long("winnings"), rewardsTotal = json.long("rewards_total"),
+            level = json.int("level"), levelTitle = json.str("level_title"),
         )
     }
 }
