@@ -49,7 +49,7 @@ function formatConfigValue(v: unknown): string {
   }
 }
 
-type BrandImage = 'favicon' | 'logo' | 'avatar' | 'welcome' | 'gamewin'
+type BrandImage = 'favicon' | 'logo' | 'avatar' | 'welcome' | 'gamewin' | 'giftsend'
 
 const selectStyle: CSSProperties = {
   height: 36,
@@ -82,6 +82,13 @@ type Branding = {
   /** Sprite image keys an SVGA frame composites the two pictures into. */
   game_win_avatar_key?: string
   game_win_game_key?: string
+  /** Live-room normal-gift strip: always an SVGA, never a still. */
+  gift_send_banner_key?: string
+  gift_send_banner_active?: boolean
+  /** Sprite image keys that strip composites its three pictures into. */
+  gift_send_gift_key?: string
+  gift_send_receiver_key?: string
+  gift_send_sender_key?: string
   referral_code_length: number
   max_accounts_per_device: number
   username_change_days: number
@@ -246,6 +253,13 @@ function SettingsBranding() {
   const [gameWinAvatarSlot, setGameWinAvatarSlot] = useState('')
   const [gameWinGameSlot, setGameWinGameSlot] = useState('')
   const [gameWinSprites, setGameWinSprites] = useState<SvgaSpriteKey[]>([])
+  const [giftSendKey, setGiftSendKey] = useState('')
+  const [giftSendActive, setGiftSendActive] = useState(false)
+  const [giftSendBusy, setGiftSendBusy] = useState(false)
+  const [giftSendGiftSlot, setGiftSendGiftSlot] = useState('')
+  const [giftSendReceiverSlot, setGiftSendReceiverSlot] = useState('')
+  const [giftSendSenderSlot, setGiftSendSenderSlot] = useState('')
+  const [giftSendSprites, setGiftSendSprites] = useState<SvgaSpriteKey[]>([])
   const [androidPackage, setAndroidPackage] = useState('')
   const [androidCerts, setAndroidCerts] = useState('')
   const [appLinkScheme, setAppLinkScheme] = useState('')
@@ -254,6 +268,7 @@ function SettingsBranding() {
   const avatarRef = useRef<HTMLInputElement>(null)
   const welcomeRef = useRef<HTMLInputElement>(null)
   const gameWinRef = useRef<HTMLInputElement>(null)
+  const giftSendRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     const r = await get<Branding>('/v1/admin/settings')
@@ -276,6 +291,11 @@ function SettingsBranding() {
     setGameWinShowName(r.data.game_win_show_name !== false)
     setGameWinAvatarSlot(r.data.game_win_avatar_key || '')
     setGameWinGameSlot(r.data.game_win_game_key || '')
+    setGiftSendKey(r.data.gift_send_banner_key || '')
+    setGiftSendActive(!!r.data.gift_send_banner_active)
+    setGiftSendGiftSlot(r.data.gift_send_gift_key || '')
+    setGiftSendReceiverSlot(r.data.gift_send_receiver_key || '')
+    setGiftSendSenderSlot(r.data.gift_send_sender_key || '')
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
     setAppLinkScheme(r.data.app_link_scheme || '')
@@ -306,6 +326,26 @@ function SettingsBranding() {
       setGameWinSprites([])
     }
   }, [gameWinUrl, gameWinIsSvga])
+
+  const giftSendUrl = mediaUrl(mediaBase, giftSendKey)
+
+  // Same decode-the-real-file rule as the win frame: the three dropdowns can
+  // only offer sprite keys this artwork actually contains.
+  useEffect(() => {
+    if (!giftSendUrl) return
+    let live = true
+    let loaded: SvgaSpriteKey[] = []
+    void loadSvgaKeys(giftSendUrl).then((keys) => {
+      loaded = keys
+      if (live) setGiftSendSprites(keys)
+      else releaseSvgaKeys(keys)
+    })
+    return () => {
+      live = false
+      releaseSvgaKeys(loaded)
+      setGiftSendSprites([])
+    }
+  }, [giftSendUrl])
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
@@ -341,12 +381,14 @@ function SettingsBranding() {
     avatar: 'Default profile',
     welcome: 'Welcome toast',
     gamewin: 'Game win toast',
+    giftsend: 'Gift strip',
   }
   const setImageKey = (kind: BrandImage, key: string) => {
     if (kind === 'favicon') setFaviconKey(key)
     else if (kind === 'logo') setLogoKey(key)
     else if (kind === 'welcome') setWelcomeKey(key)
     else if (kind === 'gamewin') setGameWinKey(key)
+    else if (kind === 'giftsend') setGiftSendKey(key)
     else setAvatarKey(key)
   }
 
@@ -354,6 +396,7 @@ function SettingsBranding() {
     if (!file) return
     if (kind === 'welcome') setWelcomeBusy(true)
     else if (kind === 'gamewin') setGameWinBusy(true)
+    else if (kind === 'giftsend') setGiftSendBusy(true)
     else setBusy(true)
     setError('')
     setOk('')
@@ -365,6 +408,7 @@ function SettingsBranding() {
     )
     if (kind === 'welcome') setWelcomeBusy(false)
     else if (kind === 'gamewin') setGameWinBusy(false)
+    else if (kind === 'giftsend') setGiftSendBusy(false)
     else setBusy(false)
     if (!r.ok) {
       setError(r.message)
@@ -378,6 +422,12 @@ function SettingsBranding() {
       setGameWinAvatarSlot(r.data.game_win_avatar_key || '')
       setGameWinGameSlot(r.data.game_win_game_key || '')
     }
+    if (kind === 'giftsend') {
+      setGiftSendActive(!!r.data.gift_send_banner_active)
+      setGiftSendGiftSlot(r.data.gift_send_gift_key || '')
+      setGiftSendReceiverSlot(r.data.gift_send_receiver_key || '')
+      setGiftSendSenderSlot(r.data.gift_send_sender_key || '')
+    }
     await refreshConfig()
     setOk(`${imageLabel[kind]} updated.`)
   }
@@ -385,6 +435,7 @@ function SettingsBranding() {
   const clearImage = async (kind: BrandImage) => {
     if (kind === 'welcome') setWelcomeBusy(true)
     else if (kind === 'gamewin') setGameWinBusy(true)
+    else if (kind === 'giftsend') setGiftSendBusy(true)
     else setBusy(true)
     setError('')
     setOk('')
@@ -397,10 +448,13 @@ function SettingsBranding() {
             ? 'welcome_banner_key'
             : kind === 'gamewin'
               ? 'game_win_banner_key'
-              : 'default_avatar_key'
+              : kind === 'giftsend'
+                ? 'gift_send_banner_key'
+                : 'default_avatar_key'
     const r = await put<Branding>('/v1/admin/settings', { [field]: '' })
     if (kind === 'welcome') setWelcomeBusy(false)
     else if (kind === 'gamewin') setGameWinBusy(false)
+    else if (kind === 'giftsend') setGiftSendBusy(false)
     else setBusy(false)
     if (!r.ok) {
       setError(r.message)
@@ -412,6 +466,12 @@ function SettingsBranding() {
       setGameWinActive(false)
       setGameWinAvatarSlot('')
       setGameWinGameSlot('')
+    }
+    if (kind === 'giftsend') {
+      setGiftSendActive(false)
+      setGiftSendGiftSlot('')
+      setGiftSendReceiverSlot('')
+      setGiftSendSenderSlot('')
     }
     await refreshConfig()
     setOk(`${imageLabel[kind]} cleared.`)
@@ -473,6 +533,40 @@ function SettingsBranding() {
     setGameWinAvatarSlot(r.data.game_win_avatar_key || '')
     setGameWinGameSlot(r.data.game_win_game_key || '')
     setOk('Game win animation slots saved.')
+  }
+
+  const saveGiftSendActive = async (on: boolean) => {
+    setGiftSendBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', { gift_send_banner_active: on })
+    setGiftSendBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setGiftSendActive(!!r.data.gift_send_banner_active)
+    setOk(on ? 'Gift strip is active.' : 'Gift strip turned off — the plain gift banner only.')
+  }
+
+  const saveGiftSendSlot = async (patch: {
+    gift_send_gift_key?: string
+    gift_send_receiver_key?: string
+    gift_send_sender_key?: string
+  }) => {
+    setGiftSendBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', patch)
+    setGiftSendBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setGiftSendGiftSlot(r.data.gift_send_gift_key || '')
+    setGiftSendReceiverSlot(r.data.gift_send_receiver_key || '')
+    setGiftSendSenderSlot(r.data.gift_send_sender_key || '')
+    setOk('Gift strip animation slots saved.')
   }
 
   if (loading) return <PageLoader label="Loading branding…" />
@@ -758,6 +852,154 @@ function SettingsBranding() {
           />
         ) : null}
       </section>
+
+      <section className="settings-card settings-card-wide" style={{ marginTop: 16 }}>
+        <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Live gift strip</h2>
+        <p className="muted" style={{ margin: '0 0 14px', fontSize: 13 }}>
+          When someone sends a normal gift in a LIVE, this animation plays across the top of the room with the
+          sender&apos;s photo, the receiver&apos;s photo and the gift&apos;s listing picture composited into it, and
+          the two names in their own slots. It must be an <strong>SVGA</strong> — the three pictures are drawn into
+          named sprites inside the file. Off, missing, or a file a phone cannot decode keeps today&apos;s gift
+          banner. A gift that wins the random reward is a lucky win and keeps the lucky strip instead.
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' }}>
+          <div>
+            <input
+              ref={giftSendRef}
+              type="file"
+              accept=".svga"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f) void uploadBrand('giftsend', f)
+              }}
+            />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button type="button" size="sm" variant="secondary" loading={giftSendBusy} onClick={() => giftSendRef.current?.click()}>
+                {giftSendKey ? 'Replace animation' : 'Upload animation'}
+              </Button>
+              {giftSendKey ? (
+                <Button type="button" size="sm" variant="ghost" loading={giftSendBusy} onClick={() => void clearImage('giftsend')}>
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginTop: 12 }}>
+              <input
+                type="checkbox"
+                checked={giftSendActive}
+                disabled={!giftSendKey || giftSendBusy}
+                onChange={(e) => void saveGiftSendActive(e.target.checked)}
+              />
+              Active — play this strip when a normal gift is sent in a LIVE
+            </label>
+          </div>
+          {giftSendUrl ? (
+            <MediaAsset
+              url={giftSendUrl}
+              maxEdge={640}
+              style={{
+                width: 320,
+                height: 98,
+                objectFit: 'contain',
+                background: checkerboard,
+                borderRadius: 8,
+              }}
+            />
+          ) : null}
+        </div>
+        {giftSendKey ? (
+          <GiftSendSlots
+            sprites={giftSendSprites}
+            giftKey={giftSendGiftSlot}
+            receiverKey={giftSendReceiverSlot}
+            senderKey={giftSendSenderSlot}
+            busy={giftSendBusy}
+            onGift={(k) => void saveGiftSendSlot({ gift_send_gift_key: k })}
+            onReceiver={(k) => void saveGiftSendSlot({ gift_send_receiver_key: k })}
+            onSender={(k) => void saveGiftSendSlot({ gift_send_sender_key: k })}
+          />
+        ) : null}
+      </section>
+    </div>
+  )
+}
+
+/**
+ * Which sprite of the gift strip each of the three pictures replaces.
+ *
+ * Same rule as the win frame: the lists are this file's own image keys,
+ * decoded in the browser, with the placeholder art beside each one. The two
+ * faces must be told apart — a wrong pick puts the sender's photo where the
+ * receiver belongs — so the app only auto-matches artwork that names the two
+ * sides apart (…-2A / …-2B, …sender… / …receiver…) and otherwise waits for a
+ * choice here, showing today's gift banner meanwhile.
+ */
+function GiftSendSlots({
+  sprites,
+  giftKey,
+  receiverKey,
+  senderKey,
+  busy,
+  onGift,
+  onReceiver,
+  onSender,
+}: {
+  sprites: SvgaSpriteKey[]
+  giftKey: string
+  receiverKey: string
+  senderKey: string
+  busy: boolean
+  onGift: (key: string) => void
+  onReceiver: (key: string) => void
+  onSender: (key: string) => void
+}) {
+  const label = (s: SvgaSpriteKey) => `${s.key} — ${s.width}×${s.height} at ${s.x},${s.y}`
+  const chosen = (key: string) => sprites.find((s) => s.key === key)
+  return (
+    <div style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 14 }}>
+      <h3 style={{ margin: '0 0 6px', fontSize: 14 }}>Animation slots</h3>
+      <p className="muted" style={{ margin: '0 0 12px', fontSize: 13 }}>
+        {sprites.length === 0
+          ? 'Reading the animation… if nothing appears, the file could not be decoded and the app will show today’s gift banner.'
+          : 'Pick the placeholder each picture goes into. Faces are cropped to a circle and the gift to a rounded square — never stretched. Names are drawn in the artwork’s own name placeholders.'}
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24 }}>
+        {(
+          [
+            ['Gift picture', giftKey, onGift],
+            ['Receiver’s photo', receiverKey, onReceiver],
+            ['Sender’s photo', senderKey, onSender],
+          ] as const
+        ).map(([title, value, onPick]) => (
+          <label key={title} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+            <span style={{ fontWeight: 600, color: 'var(--ink-soft)' }}>{title}</span>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <select
+                style={selectStyle}
+                value={value}
+                disabled={busy || sprites.length === 0}
+                onChange={(e) => onPick(e.target.value)}
+              >
+                <option value="">Auto — match the artwork’s naming</option>
+                {sprites.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {label(s)}
+                  </option>
+                ))}
+              </select>
+              {chosen(value) ? (
+                <img
+                  src={chosen(value)!.src}
+                  alt=""
+                  style={{ width: 40, height: 40, objectFit: 'contain', background: checkerboard, borderRadius: 6 }}
+                />
+              ) : null}
+            </div>
+          </label>
+        ))}
+      </div>
     </div>
   )
 }

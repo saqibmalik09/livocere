@@ -125,8 +125,23 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         if (ev.gift.isLottie) LottieLoader.prefetch(giftImageUrl(ev.gift.animationUrl))
         if (ev.gift.isAnimatedImage) app.xani.core.media.AssetCache.prefetch(giftImageUrl(ev.gift.animationUrl))
         if (ev.gift.soundUrl.isNotEmpty()) GiftSound.prefetch(ev.gift.soundUrl)
+        // One announcement per gift: when the dashboard's gift strip is going
+        // to carry this one, the banner stays out of its way. Everything else
+        // (the animation lane below, the counters) is unchanged. A strip that
+        // then cannot play hands the gift back on [GiftSendStrip.released].
+        if (GiftSendStrip.claims(ev)) {
+            enqueue(ev)
+            return
+        }
+        GiftSendStrip.noteAnnounced(ev.clientId)
         banner(ev)
         enqueue(ev)
+    }
+
+    /** A gift the strip claimed and could not play: the banner shows it. */
+    fun onStripFallback(ev: LiveGiftEvent) {
+        if (ev.gift.id == 0L) return
+        banner(ev)
     }
 
     private fun banner(ev: LiveGiftEvent) {
@@ -285,6 +300,11 @@ internal fun rememberGiftOverlayState(roomId: Long): GiftOverlayState {
     val state = remember(roomId) { GiftOverlayState(scope) }
     LaunchedEffect(state) {
         launch { LiveSession.gifts.collect { if (it.roomId == roomId || roomId == 0L) state.onEvent(it) } }
+        launch {
+            GiftSendStrip.released.collect {
+                if (it.roomId == roomId || roomId == 0L) state.onStripFallback(it)
+            }
+        }
         state.run()
     }
     DisposableEffect(state) {

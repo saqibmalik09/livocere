@@ -228,8 +228,10 @@ internal fun ToastBanner(
 
 /**
  * Compact live chip: opaque gradient paints on the first frame (never a blank
- * strip). An optional PNG tints the chip, then a dark scrim keeps the face
- * and copy readable. Slide is the same left-in / left-out as [ToastBanner].
+ * strip). An optional PNG tints the chip, then [bannerScrim] keeps light copy
+ * over it readable — callers that draw dark copy pass [Color.Transparent] so
+ * the artwork shows at full strength. The scrim only paints when there is a
+ * banner. Slide is the same left-in / left-out as [ToastBanner].
  */
 @Composable
 internal fun LiveSlideChip(
@@ -238,6 +240,7 @@ internal fun LiveSlideChip(
     modifier: Modifier = Modifier,
     bannerUrl: String = "",
     large: Boolean = false,
+    bannerScrim: Color = Color(0x99021127),
     content: @Composable RowScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(rdp(if (large) 28 else 24))
@@ -263,7 +266,9 @@ internal fun LiveSlideChip(
                 maxEdge = 800,
                 fallback = Color.Transparent,
             )
-            Box(Modifier.matchParentSize().background(Color(0x99021127)))
+            if (bannerScrim.alpha > 0f) {
+                Box(Modifier.matchParentSize().background(bannerScrim))
+            }
         }
         Row(
             Modifier.padding(start = pad, end = pad + rdp(8), top = pad, bottom = pad),

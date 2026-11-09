@@ -913,15 +913,29 @@ private fun ProfileHeader(
                         Row(
                             modifier = Modifier.padding(top = rdp(2)),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(rdp(4)),
                         ) {
+                            // The handle keeps its one job: tapping it opens the
+                            // account switcher. The weight is only so a long
+                            // handle gives way to the copy square beside it
+                            // instead of pushing it off the card.
                             Box(
                                 modifier = Modifier
+                                    .weight(1f, fill = false)
                                     .clip(RoundedCornerShape(rdp(8)))
                                     .pressable(onClick = onSwitchAccounts)
                                     .padding(vertical = rdp(2)),
                             ) {
                                 XaniText(handle, Type.Caption, color = ProfileTokens.Sub)
                             }
+                            // Copying the handle needs its own target, since the
+                            // handle's own tap is spoken for. Same clipboard
+                            // string and same tick as the handle pill elsewhere.
+                            CopyHandleIcon(
+                                copy = copy,
+                                username = snapshot.username,
+                                onCopied = onCopied,
+                            )
                         }
                         // Account id under the handle: support asks for it,
                         // copy is one tap.

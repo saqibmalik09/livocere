@@ -46,6 +46,17 @@ const (
 	// the app fall back to the artwork's own naming (…avatar…, …game…).
 	KeyGameWinAvatarKey = "live.game_win_avatar_key"
 	KeyGameWinGameKey   = "live.game_win_game_key"
+	// Live room "X sent a gift to Y" strip: an SVGA the app composites the
+	// sender's photo, the receiver's photo and the gift's listing picture
+	// into. Normal gifts only — a lucky win keeps its own strip.
+	KeyGiftSendBannerKey    = "live.gift_send_banner_key"
+	KeyGiftSendBannerActive = "live.gift_send_banner_active"
+	// Which of that file's sprite image keys each picture replaces. Picked in
+	// the dashboard from the keys decoded out of that very file; unset lets
+	// the app fall back to the artwork's own naming.
+	KeyGiftSendGiftKey     = "live.gift_send_gift_key"
+	KeyGiftSendReceiverKey = "live.gift_send_receiver_key"
+	KeyGiftSendSenderKey   = "live.gift_send_sender_key"
 	// CSV of role ids that may leave a live they created without closing it.
 	KeyKeepOpenRoleIDs = "live.keep_open_role_ids"
 	// JSON {roleId: seconds}. 0 or omitted = the room stays until End.

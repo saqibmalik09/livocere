@@ -113,6 +113,7 @@ import app.xani.feature.gift.WelcomeOverlay
 import app.xani.feature.gift.GiftLuckyToastView
 import app.xani.feature.gift.GiftLuckyWinOverlay
 import app.xani.feature.gift.GameWinOverlay
+import app.xani.feature.gift.GiftSendOverlay
 import app.xani.feature.gift.GiftOverlay
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.LiveGiftSheet
@@ -939,6 +940,11 @@ internal fun LiveViewerScreen(
 
         // A game win somewhere on the platform — a short centered strip.
         GameWinOverlay(roomId = stream.roomId, copy = copy)
+
+        // A normal gift in this room — the dashboard's strip with both faces
+        // and the gift inside it. Shares the top lane with the strips above;
+        // when it cannot play, the plain gift banner shows the gift instead.
+        GiftSendOverlay(roomId = stream.roomId, copy = copy)
 
         // Exit sheet
         if (exitSheet) {

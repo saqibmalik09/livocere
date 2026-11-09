@@ -44,6 +44,12 @@ func (h *handlers) brandingView() map[string]any {
 		"game_win_show_name":      h.settings.Bool(settings.KeyGameWinShowName, true),
 		"game_win_avatar_key":     h.settings.String(settings.KeyGameWinAvatarKey, ""),
 		"game_win_game_key":       h.settings.String(settings.KeyGameWinGameKey, ""),
+		// Normal-gift room strip (SVGA) and the three sprites it composites.
+		"gift_send_banner_key":    h.settings.String(settings.KeyGiftSendBannerKey, ""),
+		"gift_send_banner_active": h.settings.Bool(settings.KeyGiftSendBannerActive, false),
+		"gift_send_gift_key":      h.settings.String(settings.KeyGiftSendGiftKey, ""),
+		"gift_send_receiver_key":  h.settings.String(settings.KeyGiftSendReceiverKey, ""),
+		"gift_send_sender_key":    h.settings.String(settings.KeyGiftSendSenderKey, ""),
 		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
 		"android_sha256_certs":    h.androidSHA256Certs(),
 		"android_sha1_certs":      h.androidSHA1Certs(),
@@ -126,6 +132,17 @@ type brandingPutReq struct {
 	// picture. "" lets the app match the artwork's own naming.
 	GameWinAvatarKey *string `json:"game_win_avatar_key"`
 	GameWinGameKey   *string `json:"game_win_game_key"`
+	// GiftSendBannerKey is the media key for the normal-gift room strip (an
+	// SVGA the app composites three pictures into).
+	GiftSendBannerKey *string `json:"gift_send_banner_key"`
+	// GiftSendBannerActive plays that strip on normal gifts when a key is set.
+	GiftSendBannerActive *bool `json:"gift_send_banner_active"`
+	// Sprite image keys inside that frame: the gift's listing picture, the
+	// receiver's photo and the sender's photo. "" lets the app match the
+	// artwork's own naming.
+	GiftSendGiftKey     *string `json:"gift_send_gift_key"`
+	GiftSendReceiverKey *string `json:"gift_send_receiver_key"`
+	GiftSendSenderKey   *string `json:"gift_send_sender_key"`
 	// GoogleEnabled is the Google-login kill switch.
 	GoogleEnabled *bool `json:"google_enabled"`
 	// GoogleWebClientID is the OAuth web client from Google Cloud. Apps read it
@@ -539,13 +556,59 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		h.settings.Put(settings.KeyGameWinShowName, raw)
 	}
 	if req.GameWinAvatarKey != nil {
-		if err := h.putGameWinSlot(r.Context(), settings.KeyGameWinAvatarKey, *req.GameWinAvatarKey); err != nil {
+		if err := h.putSpriteSlotKey(r.Context(), settings.KeyGameWinAvatarKey, *req.GameWinAvatarKey); err != nil {
 			httpx.WriteError(w, err)
 			return
 		}
 	}
 	if req.GameWinGameKey != nil {
-		if err := h.putGameWinSlot(r.Context(), settings.KeyGameWinGameKey, *req.GameWinGameKey); err != nil {
+		if err := h.putSpriteSlotKey(r.Context(), settings.KeyGameWinGameKey, *req.GameWinGameKey); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	if req.GiftSendBannerKey != nil {
+		key := strings.TrimSpace(*req.GiftSendBannerKey)
+		raw, _ := json.Marshal(key)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyGiftSendBannerKey, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyGiftSendBannerKey, raw)
+		if key == "" {
+			off, _ := json.Marshal(false)
+			if err := h.store.UpsertSetting(r.Context(), settings.KeyGiftSendBannerActive, off); err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
+			h.settings.Put(settings.KeyGiftSendBannerActive, off)
+			// Sprite keys belong to the file that is going away.
+			if err := h.clearGiftSendSlots(r.Context()); err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
+		}
+	}
+	if req.GiftSendBannerActive != nil {
+		raw, _ := json.Marshal(*req.GiftSendBannerActive)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyGiftSendBannerActive, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyGiftSendBannerActive, raw)
+	}
+	for _, slot := range [...]struct {
+		key   string
+		value *string
+	}{
+		{settings.KeyGiftSendGiftKey, req.GiftSendGiftKey},
+		{settings.KeyGiftSendReceiverKey, req.GiftSendReceiverKey},
+		{settings.KeyGiftSendSenderKey, req.GiftSendSenderKey},
+	} {
+		if slot.value == nil {
+			continue
+		}
+		if err := h.putSpriteSlotKey(r.Context(), slot.key, *slot.value); err != nil {
 			httpx.WriteError(w, err)
 			return
 		}
@@ -557,10 +620,11 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 // anything longer is not a key this file could contain.
 const maxSpriteKey = 160
 
-// putGameWinSlot stores one SVGA sprite key for the win frame. The value is
-// only ever compared to the keys the app decodes out of the frame itself, so
-// an unknown string costs nothing but is still bounded.
-func (h *handlers) putGameWinSlot(ctx context.Context, settingKey, value string) error {
+// putSpriteSlotKey stores one SVGA sprite key for an animated strip frame
+// (game win, gift send). The value is only ever compared to the keys the app
+// decodes out of the frame itself, so an unknown string costs nothing but is
+// still bounded.
+func (h *handlers) putSpriteSlotKey(ctx context.Context, settingKey, value string) error {
 	key := strings.TrimSpace(value)
 	if len(key) > maxSpriteKey {
 		return httpx.E(http.StatusUnprocessableEntity, "invalid_sprite_key",
@@ -578,16 +642,41 @@ func (h *handlers) putGameWinSlot(ctx context.Context, settingKey, value string)
 // replaced or removed — keys from the old artwork mean nothing in a new file.
 func (h *handlers) clearGameWinSlots(ctx context.Context) error {
 	for _, k := range []string{settings.KeyGameWinAvatarKey, settings.KeyGameWinGameKey} {
-		if err := h.putGameWinSlot(ctx, k, ""); err != nil {
+		if err := h.putSpriteSlotKey(ctx, k, ""); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// clearGiftSendSlots does the same for the normal-gift strip's three slots.
+func (h *handlers) clearGiftSendSlots(ctx context.Context) error {
+	for _, k := range []string{
+		settings.KeyGiftSendGiftKey,
+		settings.KeyGiftSendReceiverKey,
+		settings.KeyGiftSendSenderKey,
+	} {
+		if err := h.putSpriteSlotKey(ctx, k, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isSVGA reports an animated SVGA upload. The gift strip composites three
+// pictures into named sprites, which only an animation has, so a still is
+// refused at the door instead of being stored and silently never playing.
+func isSVGA(mime string) bool {
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "application/x-svga", "image/svga", "application/svga":
+		return true
+	}
+	return false
+}
+
 // adminBrandUpload stores a favicon, app logo, default avatar, welcome toast,
-// or game-win toast frame and returns its key.
-// Query: kind=favicon|logo|avatar|welcome|gamewin
+// game-win toast frame or gift-send strip and returns its key.
+// Query: kind=favicon|logo|avatar|welcome|gamewin|giftsend
 func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ principal) {
 	if h.gifts == nil || h.ids == nil {
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "storage_unavailable",
@@ -596,10 +685,10 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
 	switch kind {
-	case "favicon", "logo", "avatar", "welcome", "gamewin":
+	case "favicon", "logo", "avatar", "welcome", "gamewin", "giftsend":
 	default:
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_kind",
-			"kind must be favicon, logo, avatar, welcome or gamewin."))
+			"kind must be favicon, logo, avatar, welcome, gamewin or giftsend."))
 		return
 	}
 	mime := r.Header.Get("Content-Type")
@@ -621,6 +710,14 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 			"The game win frame must be a PNG, WebP, JPEG, GIF or SVGA file."))
 		return
 	}
+	// The gift strip carries the two faces and the gift picture inside the
+	// artwork: that needs named sprites, so only an animation will do.
+	if kind == "giftsend" && !isSVGA(outMime) {
+		_ = h.gifts.DropPrefixed(r.Context(), "br", key)
+		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
+			"The gift strip must be an SVGA animation."))
+		return
+	}
 	settingKey := settings.KeyFaviconKey
 	switch kind {
 	case "avatar":
@@ -631,6 +728,8 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		settingKey = settings.KeyWelcomeBannerKey
 	case "gamewin":
 		settingKey = settings.KeyGameWinBannerKey
+	case "giftsend":
+		settingKey = settings.KeyGiftSendBannerKey
 	}
 	raw, _ := json.Marshal(key)
 	if err := h.store.UpsertSetting(r.Context(), settingKey, raw); err != nil {
@@ -638,13 +737,16 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		return
 	}
 	h.settings.Put(settingKey, raw)
-	// A fresh welcome / game-win upload turns Active on so the new frame is
-	// used immediately — admins can still uncheck Active afterward.
-	if kind == "welcome" || kind == "gamewin" {
+	// A fresh welcome / game-win / gift-strip upload turns Active on so the
+	// new frame is used immediately — admins can still uncheck it afterward.
+	if kind == "welcome" || kind == "gamewin" || kind == "giftsend" {
 		on, _ := json.Marshal(true)
 		activeKey := settings.KeyWelcomeBannerActive
-		if kind == "gamewin" {
+		switch kind {
+		case "gamewin":
 			activeKey = settings.KeyGameWinBannerActive
+		case "giftsend":
+			activeKey = settings.KeyGiftSendBannerActive
 		}
 		if err := h.store.UpsertSetting(r.Context(), activeKey, on); err != nil {
 			httpx.WriteError(w, err)
@@ -652,7 +754,7 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		}
 		h.settings.Put(activeKey, on)
 	}
-	// A new win frame has its own sprite names; the old mapping would point at
+	// A new frame has its own sprite names; the old mapping would point at
 	// keys this file does not contain, so the app would fall back silently.
 	if kind == "gamewin" {
 		if err := h.clearGameWinSlots(r.Context()); err != nil {
@@ -660,18 +762,29 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 			return
 		}
 	}
+	if kind == "giftsend" {
+		if err := h.clearGiftSendSlots(r.Context()); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Uploaded.", map[string]any{
 		"key": key, "mime": outMime, "kind": kind,
-		"app_name":               h.settings.AppName(),
-		"favicon_key":            h.settings.FaviconKey(),
-		"logo_key":               h.settings.LogoKey(),
-		"default_avatar_key":     h.settings.DefaultAvatarKey(),
-		"welcome_banner_key":     h.settings.String(settings.KeyWelcomeBannerKey, ""),
-		"welcome_banner_active":  h.settings.Bool(settings.KeyWelcomeBannerActive, false),
-		"game_win_banner_key":    h.settings.String(settings.KeyGameWinBannerKey, ""),
-		"game_win_banner_active": h.settings.Bool(settings.KeyGameWinBannerActive, false),
-		"game_win_avatar_key":    h.settings.String(settings.KeyGameWinAvatarKey, ""),
-		"game_win_game_key":      h.settings.String(settings.KeyGameWinGameKey, ""),
+		"app_name":                h.settings.AppName(),
+		"favicon_key":             h.settings.FaviconKey(),
+		"logo_key":                h.settings.LogoKey(),
+		"default_avatar_key":      h.settings.DefaultAvatarKey(),
+		"welcome_banner_key":      h.settings.String(settings.KeyWelcomeBannerKey, ""),
+		"welcome_banner_active":   h.settings.Bool(settings.KeyWelcomeBannerActive, false),
+		"game_win_banner_key":     h.settings.String(settings.KeyGameWinBannerKey, ""),
+		"game_win_banner_active":  h.settings.Bool(settings.KeyGameWinBannerActive, false),
+		"game_win_avatar_key":     h.settings.String(settings.KeyGameWinAvatarKey, ""),
+		"game_win_game_key":       h.settings.String(settings.KeyGameWinGameKey, ""),
+		"gift_send_banner_key":    h.settings.String(settings.KeyGiftSendBannerKey, ""),
+		"gift_send_banner_active": h.settings.Bool(settings.KeyGiftSendBannerActive, false),
+		"gift_send_gift_key":      h.settings.String(settings.KeyGiftSendGiftKey, ""),
+		"gift_send_receiver_key":  h.settings.String(settings.KeyGiftSendReceiverKey, ""),
+		"gift_send_sender_key":    h.settings.String(settings.KeyGiftSendSenderKey, ""),
 	})
 }
 

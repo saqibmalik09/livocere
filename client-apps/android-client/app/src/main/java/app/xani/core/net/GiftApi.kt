@@ -127,6 +127,22 @@ data class LiveGiftEvent(
      * optimistic / legacy frames — the plain strip is then used.
      */
     val randomWinBanner: String = "",
+    /**
+     * Absolute URL of the dashboard's normal-gift room strip: an SVGA the
+     * device composites the two faces and the gift's picture into. Empty when
+     * no frame is configured, when it is switched off, on a gift that won the
+     * random draw (that is a lucky win and keeps its own strip), and on the
+     * optimistic local preview — the plain gift banner is then used.
+     */
+    val giftSendBanner: String = "",
+    /**
+     * Sprite image keys inside [giftSendBanner] that the gift's listing
+     * picture, the receiver's photo and the sender's photo replace. Empty
+     * lets the app match the artwork's own naming.
+     */
+    val giftSendGiftKey: String = "",
+    val giftSendReceiverKey: String = "",
+    val giftSendSenderKey: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LiveGiftEvent(
@@ -148,6 +164,10 @@ data class LiveGiftEvent(
             cashbackCoins = json.long("cashback_coins"),
             randomWinCoins = json.long("random_win_coins"),
             randomWinBanner = json.str("random_win_banner"),
+            giftSendBanner = json.str("gift_send_banner"),
+            giftSendGiftKey = json.str("gift_send_gift_key"),
+            giftSendReceiverKey = json.str("gift_send_receiver_key"),
+            giftSendSenderKey = json.str("gift_send_sender_key"),
         )
     }
 }

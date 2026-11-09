@@ -50,6 +50,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * downloads compete with a live video for bandwidth. A visible request for a
  * URL still waiting in the prefetch lane is promoted to the visible lane.
  * Nothing here touches the main thread but the final paint.
+ *
+ * Every format a store upload can be still comes out of here as one bitmap:
+ * JPEG / PNG / WebP / GIF through `BitmapFactory`, and an uploaded SVG
+ * rasterised by [SvgRaster] at the requested edge, sharing all three tiers.
  */
 object ImageLoader {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -165,6 +169,12 @@ object ImageLoader {
     }
 
     private fun decode(bytes: ByteArray, maxEdge: Int): Bitmap? {
+        // SVG first, because it is a text format BitmapFactory has never
+        // decoded: SvgRaster rasterises it to a bitmap at this same edge, so
+        // the uploaded frame/banner lands in the LRU under the same key as a
+        // PNG and no caller knows the difference. Decided from the bytes with
+        // the server's own sniffing order, never from the URL or the mime.
+        if (SvgRaster.looksLikeSvg(bytes)) return SvgRaster.rasterize(bytes, maxEdge)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val edge = maxOf(bounds.outWidth, bounds.outHeight)

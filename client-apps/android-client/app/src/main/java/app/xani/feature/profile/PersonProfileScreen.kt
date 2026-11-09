@@ -303,10 +303,12 @@ fun PersonProfileScreen(
                             LevelMark(person?.senderLevel, rdp(20))
                             LevelMark(person?.receiverLevel, rdp(20))
                         }
-                        XaniText(
-                            handle,
-                            Type.Caption,
-                            color = ProfileTokens.Sub,
+                        // The handle, copyable on its own: it is the thing a
+                        // visitor is asked for to find this person again.
+                        CopyableHandle(
+                            copy = copy,
+                            username = person?.username.orEmpty(),
+                            onCopied = { copied = true },
                             modifier = Modifier.padding(top = rdp(4)),
                         )
                         // The account number, copyable — the same pill and the

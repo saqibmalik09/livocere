@@ -77,6 +77,20 @@ private const val WIN_SLOT_READY_MS = 1_500L
  */
 private const val WIN_SLOT_PX = 256
 
+/**
+ * The edge a still frame is decoded at. Must stay equal to the `maxEdge` the
+ * chip asks [LiveSlideChip] for: the loader caches per (url, edge), so a
+ * different number here would download once and decode twice.
+ */
+private const val WIN_BANNER_PX = 800
+
+/**
+ * A still frame that has not decoded by now has missed its moment, exactly
+ * like an animated one: the plain chip plays and the strip is never a bar
+ * with a hole in it.
+ */
+private const val WIN_BANNER_READY_MS = 1_200L
+
 /** The winner's face is round; the game's picture keeps the artwork's corners. */
 private const val WIN_AVATAR_CORNER = 0.5f
 private const val WIN_GAME_CORNER = 0.22f
@@ -93,21 +107,33 @@ private val WIN_GAME_WORDS = arrayOf("game", "icon", "logo")
 private val WIN_TEXT_WORDS = arrayOf("nama", "name", "text", "title", "msg", "label")
 
 /**
+ * The win line is coloured by what is behind it, never by which branch drew
+ * it. Over the dashboard's artwork — animated or still — it is black: the
+ * designer leaves a light, clear area for the copy. Over the bare gradient it
+ * stays white, because black on that chip would disappear. See [winTextColor].
+ */
+private val WIN_BANNER_TEXT = Color.Black
+private val WIN_CHIP_TEXT = Color.White
+
+/**
  * A platform game win: the strip every open LIVE shows when someone wins.
  *
  * Two surfaces, one lane. When Settings → Branding holds an **SVGA** frame and
  * it is active, the animation plays with the winner's photo composited into
- * its avatar slot and the game's listing picture in its game slot. A PNG
- * frame, no frame, an inactive frame, a file that will not decode, or artwork
- * with no avatar slot all keep the chip exactly as it has always been: the
- * circle is the game's listing image (never the winner's face). Line is always
- * "{name} has won {amount} in {game}".
+ * its avatar slot and the game's listing picture in its game slot. A **still**
+ * frame (PNG / JPEG / WebP / GIF) tints the chip instead, the same way the
+ * lucky-win strip carries its own frame. No frame, an inactive frame, a file
+ * that will not decode, or artwork with no avatar slot all keep the chip
+ * exactly as it has always been: the circle is the game's listing image (never
+ * the winner's face). Line is always "{name} has won {amount} in {game}".
  */
 @Composable
 internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
     var playing by remember { mutableStateOf<LiveGameWinEvent?>(null) }
     var leaving by remember { mutableStateOf(false) }
     var animation by remember { mutableStateOf<SvgaMovie?>(null) }
+    /** The decoded still frame behind the chip; "" = bare gradient. */
+    var banner by remember { mutableStateOf("") }
     val player = remember(roomId) { SvgaPlayerState() }
     DisposableEffect(player) {
         onDispose { player.stop() }
@@ -133,6 +159,10 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                     SvgaLoader.prefetch(ev.bannerUrl)
                     val face = MediaConfig.avatarUrl(ev.user.avatarUrl)
                     if (face.isNotEmpty()) ImageLoader.prefetch(face, WIN_SLOT_PX)
+                } else if (ev.bannerUrl.isNotEmpty()) {
+                    // Same warm-up the lucky strip gives its own frame, so the
+                    // chip paints the artwork on its first frame.
+                    ImageLoader.prefetch(ev.bannerUrl, WIN_BANNER_PX)
                 }
                 lane.trySend(ev)
             }
@@ -142,6 +172,9 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
             // is taken: a slow file or a weak network must never sit on the top
             // strip that welcome and lucky toasts also queue behind.
             val movie = winMovie(ev)
+            // A still frame is settled here for the same reason: either it has
+            // decoded and the chip carries the artwork, or the chip is plain.
+            val still = winStillBanner(ev)
             val avatarKey = if (movie == null) "" else slotKey(movie, ev.avatarSlotKey, WIN_AVATAR_WORDS)
             val injection = if (movie == null || avatarKey.isEmpty()) {
                 SvgaInjection.None
@@ -152,13 +185,17 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
             }
             LiveTopStripLane.hold {
                 if (injection.bitmaps.isEmpty() || movie == null) {
-                    // Chip path, byte for byte what it has always been.
+                    // Chip path, byte for byte what it has always been, plus
+                    // the uploaded still when one decoded in time. Set before
+                    // the strip appears so the artwork never swaps mid-hold.
+                    banner = still
                     playing = ev
                     leaving = false
                     delay(WIN_HOLD_MS - WIN_EXIT_MS)
                     leaving = true
                     delay(WIN_EXIT_MS)
                     playing = null
+                    banner = ""
                     delay(WIN_GAP_MS)
                 } else {
                     // Loops until the hold is up, so the exit fade still has
@@ -218,7 +255,12 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 brush = Brush.horizontalGradient(
                     listOf(Color(0xFF1C1917), Color(0xFFB45309), Color(0xFF9D174D)),
                 ),
+                bannerUrl = banner,
                 large = true,
+                // The win line is black over the artwork (see [winTextColor]),
+                // so a dark scrim would hide it and muddy the upload. The
+                // dashboard's frame is the designed background, unaltered.
+                bannerScrim = Color.Transparent,
                 modifier = Modifier.padding(top = rdp(50), start = rdp(10), end = rdp(48)),
             ) {
                 Box(
@@ -250,7 +292,7 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 XaniText(
                     message,
                     Type.LabelBold,
-                    color = Color.White,
+                    color = winTextColor(hasArtwork = banner.isNotEmpty()),
                     fontSizeOverride = 15f,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -304,7 +346,7 @@ private fun GameWinAnimation(
                 XaniText(
                     message,
                     Type.LabelBold,
-                    color = Color.White,
+                    color = winTextColor(hasArtwork = true),
                     fontSizeOverride = textSize,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -315,6 +357,15 @@ private fun GameWinAnimation(
     }
 }
 
+/**
+ * The win line's colour, decided by the background and nothing else: there is
+ * artwork behind the copy (an animation, or a still tinting the chip) or there
+ * is the bare dark gradient. Both branches ask this, so the two surfaces can
+ * never drift apart.
+ */
+private fun winTextColor(hasArtwork: Boolean): Color =
+    if (hasArtwork) WIN_BANNER_TEXT else WIN_CHIP_TEXT
+
 /** True when this win carries an active SVGA frame rather than a PNG. */
 private fun isWinSvga(ev: LiveGameWinEvent): Boolean =
     ev.bannerUrl.endsWith(".svga", ignoreCase = true)
@@ -324,6 +375,25 @@ private suspend fun winMovie(ev: LiveGameWinEvent): SvgaMovie? {
     if (!isWinSvga(ev)) return null
     SvgaLoader.cached(ev.bannerUrl)?.let { return it }
     return withTimeoutOrNull(WIN_SVGA_READY_MS) { SvgaLoader.load(ev.bannerUrl) }
+}
+
+/**
+ * The dashboard's still frame for this win, but only once its bytes have
+ * actually turned into a bitmap — "" for no upload, an inactive one, an
+ * animated one (that is [winMovie]'s job), a file the loader cannot turn
+ * into a bitmap, or one still on the wire when the strip's turn comes.
+ *
+ * Resolved off the strip like the animation is, so the chip either slides in
+ * with the artwork already painted or stays the plain gradient it has always
+ * been. It never appears empty and never fills in half-way through the hold.
+ */
+private suspend fun winStillBanner(ev: LiveGameWinEvent): String {
+    if (ev.bannerUrl.isEmpty() || isWinSvga(ev)) return ""
+    if (ImageLoader.cached(ev.bannerUrl, WIN_BANNER_PX) != null) return ev.bannerUrl
+    val decoded = withTimeoutOrNull(WIN_BANNER_READY_MS) {
+        ImageLoader.load(ev.bannerUrl, WIN_BANNER_PX) != null
+    }
+    return if (decoded == true) ev.bannerUrl else ""
 }
 
 /** What the animation draws in place of its placeholders, for this one win. */

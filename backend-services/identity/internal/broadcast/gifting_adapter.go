@@ -80,7 +80,7 @@ func (s *Service) sendEngine(ctx context.Context, r *room, roomID, sender, recei
 		return SendGiftResult{}, err
 	}
 	if !res.Replayed && notify {
-		s.publishGift(r, res.Gift)
+		s.publishGift(r, &res.Gift)
 	}
 	return res, nil
 }
@@ -156,7 +156,7 @@ func (s *Service) sendEngineMulti(ctx context.Context, r *room, roomID, sender i
 	out.Gift.Receiver = out.Gift.Receivers[0]
 	out.Replayed = applied == 0
 	if applied > 0 && notifyAny {
-		s.publishGift(r, out.Gift)
+		s.publishGift(r, &out.Gift)
 	}
 	return out, nil
 }

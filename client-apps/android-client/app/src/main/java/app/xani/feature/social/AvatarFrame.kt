@@ -167,7 +167,8 @@ fun LevelMark(level: LevelData?, height: Dp) {
  * One store asset playing forever inside [modifier]'s bounds: SVGA on the
  * gift player (draw-phase only, no recomposition per frame), Lottie on its
  * own runtime, animated WebP / GIF / APNG on the platform decoder, and a
- * plain still draws once. Frames, badges, and entrance effects all come
+ * plain still draws once — including an SVG, which the loader rasterises to a
+ * bitmap on the still path. Frames, badges, and entrance effects all come
  * through here, so every surface shares the same caches and quirks.
  */
 @Composable
@@ -219,8 +220,10 @@ fun mimeFromAssetKey(key: String, mime: String = ""): String {
 
 /**
  * Shop/list thumbnail: SVGA and Lottie play on the same stack frames use,
- * animated WebP/GIF loop, PNG/JPG/SVG stills stay on [RemoteImage] so existing
- * listing pictures paint exactly as they did.
+ * animated WebP/GIF loop, and stills stay on [RemoteImage] so existing listing
+ * pictures paint exactly as they did. An uploaded SVG is a still here too: the
+ * loader rasterises it to a bitmap at the asked-for edge, so it needs no branch
+ * of its own and a file that will not parse falls back like a broken PNG.
  */
 @Composable
 fun CatalogThumb(

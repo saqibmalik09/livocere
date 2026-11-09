@@ -274,6 +274,13 @@ dependencies {
     // Lottie for gift animations uploaded as JSON (SVGA has its own player).
     implementation("com.airbnb.android:lottie-compose:6.5.2")
 
+    // AndroidSVG: rasterises the SVG frames/banners/stickers the dashboard
+    // accepts into a bitmap for ImageLoader (core/media/SvgRaster.kt). Apache
+    // 2.0, 222 KB of classes, zero transitive dependencies, no native libs,
+    // and no init of its own — the classes load the first time a phone
+    // actually decodes an SVG, never at startup.
+    implementation("com.caverock:androidsvg-aar:1.4")
+
     // Bundled ML Kit: face mesh + selfie mask for Xani Lens. No download, works
     // offline. The GPU pipeline is a no-op without these, never a crash.
     implementation("com.google.mlkit:face-detection:16.1.7")

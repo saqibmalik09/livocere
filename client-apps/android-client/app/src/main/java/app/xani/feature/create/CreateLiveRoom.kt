@@ -114,6 +114,7 @@ import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.EntranceOverlay
 import app.xani.feature.gift.WelcomeOverlay
 import app.xani.feature.gift.GameWinOverlay
+import app.xani.feature.gift.GiftSendOverlay
 import app.xani.feature.gift.GiftLuckyToastView
 import app.xani.feature.gift.GiftLuckyWinOverlay
 import app.xani.feature.gift.GiftOverlay
@@ -883,6 +884,10 @@ internal fun CreateLiveRoom(
 
         // A game win somewhere on the platform — a short centered strip.
         GameWinOverlay(roomId = live?.roomId ?: 0L, copy = copy)
+
+        // A normal gift in this room — the dashboard's strip with both faces
+        // and the gift inside it. The host sees exactly what the viewers see.
+        GiftSendOverlay(roomId = live?.roomId ?: 0L, copy = copy)
 
         // Half-mode games layer over the broadcast — catalog sheet + game sheet.
         LiveGamesOverlay(state = gamesState, copy = copy)

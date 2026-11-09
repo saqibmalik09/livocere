@@ -71,6 +71,14 @@ const (
 	KeyGameWinAvatarKey = "live.game_win_avatar_key"
 	KeyGameWinGameKey   = "live.game_win_game_key"
 
+	// Normal-gift room strip frame + the sprite keys it composites the gift's
+	// listing picture and the two faces into (same strings as settings.Key*).
+	KeyGiftSendBannerKey    = "live.gift_send_banner_key"
+	KeyGiftSendBannerActive = "live.gift_send_banner_active"
+	KeyGiftSendGiftKey      = "live.gift_send_gift_key"
+	KeyGiftSendReceiverKey  = "live.gift_send_receiver_key"
+	KeyGiftSendSenderKey    = "live.gift_send_sender_key"
+
 	defaultReceiverBps = 9_000
 	platformIDTTL      = 5 * time.Minute
 )
@@ -143,6 +151,20 @@ type GiftEvent struct {
 	// for this win (empty → clients keep the plain strip). Same image for
 	// every device in the room; omitted when the policy has no active banner.
 	RandomWinBanner string `json:"random_win_banner,omitempty"`
+	// GiftSendBanner is the absolute URL of the dashboard's normal-gift room
+	// strip (an SVGA the device composites three pictures into). Omitted when
+	// no frame is configured, when it is not active, and on every gift that
+	// also won the random draw — a lucky win keeps its own strip. Clients
+	// that do not know this field keep the plain gift banner they always had.
+	GiftSendBanner string `json:"gift_send_banner,omitempty"`
+	// GiftSendGiftKey / GiftSendReceiverKey / GiftSendSenderKey are sprite
+	// image keys inside that frame: where the gift's listing picture, the
+	// receiver's photo and the sender's photo are drawn. Only meaningful
+	// alongside GiftSendBanner, so they ride with it; empty lets the app
+	// match the artwork's own naming.
+	GiftSendGiftKey     string `json:"gift_send_gift_key,omitempty"`
+	GiftSendReceiverKey string `json:"gift_send_receiver_key,omitempty"`
+	GiftSendSenderKey   string `json:"gift_send_sender_key,omitempty"`
 	// RoomCoins is the room's running coin total after this gift.
 	RoomCoins int64 `json:"room_coins"`
 	// RoomDiamonds is the room's running credited-diamonds total after this
@@ -615,7 +637,7 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 
 	// One publish for the whole room (and the PK partner room while a fight
 	// is on). Non-blocking; a wedged socket sheds, it never holds the reply.
-	s.publishGift(r, ev)
+	s.publishGift(r, &ev)
 
 	// Balances: the sender's is in hand; the receiver's is one read, off the
 	// sender's path. Both streams learn the new numbers without a refresh.
@@ -741,7 +763,7 @@ func (s *Service) sendLegacyMulti(ctx context.Context, r *room, roomID, sender i
 
 	// ONE publish for the whole bundle: the room plays one animation, the
 	// banner names everyone, and each receiver's wallet already moved above.
-	s.publishGift(r, ev)
+	s.publishGift(r, &ev)
 
 	if s.wallets != nil {
 		s.wallets.BalanceMoved(sender, senderBal)
@@ -770,12 +792,17 @@ func (s *Service) sendLegacyMulti(ctx context.Context, r *room, roomID, sender i
 // carries that room's own coin totals so each side's pill stays honest.
 // A system chat line ("gift") rides along so the comment list names who sent
 // what to whom; the device localises the verb from Event.
-func (s *Service) publishGift(r *room, ev GiftEvent) {
-	if r == nil || s.hub == nil {
+//
+// ev is taken by pointer only so the dashboard's gift strip is attached once,
+// here, and the caller returns the very same frame to the sender: their reply
+// and everyone else's stream frame must describe one gift the same way.
+func (s *Service) publishGift(r *room, ev *GiftEvent) {
+	if r == nil || s.hub == nil || ev == nil {
 		return
 	}
-	s.hub.PublishRoom(r.id, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: ev})
-	s.giftChatLine(r, ev)
+	s.attachGiftBanner(ev)
+	s.hub.PublishRoom(r.id, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: *ev})
+	s.giftChatLine(r, *ev)
 
 	b := r.pk.Load()
 	if b == nil {
@@ -792,7 +819,7 @@ func (s *Service) publishGift(r *room, ev GiftEvent) {
 	if other == nil || other.ended.Load() || other.pk.Load() != b {
 		return
 	}
-	mirror := ev
+	mirror := *ev
 	mirror.RoomID = id64(other.id)
 	// This gift landed in r's ledger; the partner room's totals are unchanged.
 	// Send their current counters so clients never adopt the other side's pill.
@@ -800,6 +827,35 @@ func (s *Service) publishGift(r *room, ev GiftEvent) {
 	mirror.RoomDiamonds = other.giftDiamonds.Load()
 	s.hub.PublishRoom(other.id, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: mirror})
 	s.giftChatLine(other, mirror)
+}
+
+// giftSendBannerURL is the absolute URL of the styled normal-gift room strip
+// when the dashboard has uploaded a frame and flipped Active on; empty
+// otherwise. Policy reads are in-memory, so this costs no query per gift.
+func (s *Service) giftSendBannerURL() string {
+	if s.policy == nil || !s.policy.Bool(KeyGiftSendBannerActive, false) {
+		return ""
+	}
+	return s.mediaURL(s.policy.String(KeyGiftSendBannerKey, ""))
+}
+
+// attachGiftBanner puts the dashboard's gift strip, and the sprite slots the
+// three pictures are composited into, on the frame every device in the room
+// reads. A gift that also won the random draw is a lucky win and keeps the
+// lucky strip, so it never carries this one. Everything is optional: a device
+// that reads none of these fields behaves exactly as it did before.
+func (s *Service) attachGiftBanner(ev *GiftEvent) {
+	if ev == nil || ev.RandomWinCoins > 0 {
+		return
+	}
+	banner := s.giftSendBannerURL()
+	if banner == "" {
+		return
+	}
+	ev.GiftSendBanner = banner
+	ev.GiftSendGiftKey = strings.TrimSpace(s.policy.String(KeyGiftSendGiftKey, ""))
+	ev.GiftSendReceiverKey = strings.TrimSpace(s.policy.String(KeyGiftSendReceiverKey, ""))
+	ev.GiftSendSenderKey = strings.TrimSpace(s.policy.String(KeyGiftSendSenderKey, ""))
 }
 
 // giftChatLine announces one gift on the room's chat stream. Text is the gift

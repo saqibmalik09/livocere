@@ -143,6 +143,12 @@ class Copy(private val lang: String) {
         const val LiveGiftEmpty = "live.gift_empty"
         const val LiveGiftLoading = "live.gift_loading"
         const val LiveGiftSentLine = "live.gift_sent_line"
+        /**
+         * The short line in the band of the dashboard's gift strip. The two
+         * names already sit in their own slots beside the faces, so this says
+         * only what happened — never "{from} sent {gift} to {to}" again.
+         */
+        const val LiveGiftStripLine = "live.gift_strip_line"
         const val LiveGiftHost = "live.gift_host"
         const val LiveGiftCombo = "live.gift_combo"
         const val LiveGiftLuckyHint = "live.gift_lucky_hint"
@@ -920,6 +926,8 @@ class Copy(private val lang: String) {
         const val ProfileUserId = "profile.user_id"
         /** Spoken label on the account-id copy control. */
         const val ProfileCopyId = "profile.copy_id"
+        /** Spoken label on the handle copy control, beside the id's. */
+        const val ProfileCopyUsername = "profile.copy_username"
         const val ProfileUsernameLocked = "profile.username_locked"
         const val ProfileUsernameAgainIn = "profile.username_again_in"
         const val ProfileUsernameAvailable = "profile.username_available"
@@ -2602,6 +2610,7 @@ private val En = mapOf(
     Copy.ProfileCopied to "Copied to clipboard",
     Copy.ProfileUserId to "ID {n}",
     Copy.ProfileCopyId to "Copy ID",
+    Copy.ProfileCopyUsername to "Copy username",
     Copy.ProfileUsernameLocked to "Username can be changed once every {n} days",
     Copy.ProfileUsernameAgainIn to "You can change your username again in {n} days",
     Copy.ProfileUsernameAvailable to "@{u} is available",
@@ -3374,6 +3383,7 @@ private val En = mapOf(
     Copy.GameRankHistoryEmpty to "No rewards yet. Win more in games to reach a level.",
     Copy.GameRankFromLevel to "Level {l} reward",
     Copy.GameRankFromAdmin to "Granted by the team",
+    Copy.LiveGiftStripLine to "sent a gift",
 )
 
 private val Zh = mapOf(
@@ -3420,6 +3430,7 @@ private val Zh = mapOf(
     Copy.ProfileCopied to "已复制到剪贴板",
     Copy.ProfileUserId to "ID {n}",
     Copy.ProfileCopyId to "复制 ID",
+    Copy.ProfileCopyUsername to "复制用户名",
     Copy.FeatureUnavailable to "该功能暂时不可用。",
     Copy.LiveStickerSentLine to "给 {to} 发了一个贴纸",
     Copy.YouHandle to "@you_{wordmark}",
@@ -3465,6 +3476,7 @@ private val Zh = mapOf(
     Copy.GameRankHistoryEmpty to "暂无奖励。在游戏中赢得更多即可达到等级。",
     Copy.GameRankFromLevel to "等级 {l} 奖励",
     Copy.GameRankFromAdmin to "由团队发放",
+    Copy.LiveGiftStripLine to "送出礼物",
 )
 
 private val Ar = mapOf(
@@ -3569,6 +3581,7 @@ private val Ar = mapOf(
     Copy.ProfileCopied to "تم النسخ",
     Copy.ProfileUserId to "المعرف {n}",
     Copy.ProfileCopyId to "نسخ المعرف",
+    Copy.ProfileCopyUsername to "نسخ اسم المستخدم",
     Copy.ProfileUsernameLocked to "يمكن تغيير اسم المستخدم مرة كل {n} يومًا",
     Copy.ProfileUsernameAgainIn to "يمكنك تغيير اسم المستخدم بعد {n} يومًا",
     Copy.ProfileUsernameAvailable to "@{u} متاح",
@@ -4196,6 +4209,7 @@ private val Ar = mapOf(
     Copy.GameRankHistoryEmpty to "لا مكافآت بعد. اربح أكثر في الألعاب للوصول إلى مستوى.",
     Copy.GameRankFromLevel to "مكافأة المستوى {l}",
     Copy.GameRankFromAdmin to "ممنوحة من الفريق",
+    Copy.LiveGiftStripLine to "أرسل هدية",
 )
 
 private val Bn = mapOf(
@@ -4300,6 +4314,7 @@ private val Bn = mapOf(
     Copy.ProfileCopied to "কপি হয়েছে",
     Copy.ProfileUserId to "আইডি {n}",
     Copy.ProfileCopyId to "আইডি কপি করুন",
+    Copy.ProfileCopyUsername to "ইউজারনেম কপি করুন",
     Copy.ProfileUsernameLocked to "ইউজারনেম প্রতি {n} দিনে একবার বদলানো যায়",
     Copy.ProfileUsernameAgainIn to "ইউজারনেম আবার বদলাতে {n} দিন বাকি",
     Copy.ProfileUsernameAvailable to "@{u} খালি আছে",
@@ -4927,6 +4942,7 @@ private val Bn = mapOf(
     Copy.GameRankHistoryEmpty to "এখনও কোনো পুরস্কার নেই। লেভেলে পৌঁছাতে গেমে আরও জিতুন।",
     Copy.GameRankFromLevel to "লেভেল {l} পুরস্কার",
     Copy.GameRankFromAdmin to "টিম থেকে দেওয়া",
+    Copy.LiveGiftStripLine to "উপহার পাঠিয়েছেন",
 )
 
 private val Fil = mapOf(
@@ -5032,6 +5048,7 @@ private val Fil = mapOf(
     Copy.ProfileCopied to "Nakopya",
     Copy.ProfileUserId to "ID {n}",
     Copy.ProfileCopyId to "Kopyahin ang ID",
+    Copy.ProfileCopyUsername to "Kopyahin ang username",
     Copy.ProfileUsernameLocked to "Maaaring palitan ang username isang beses bawat {n} araw",
     Copy.ProfileUsernameAgainIn to "Maaari mong palitan ang username pagkalipas ng {n} araw",
     Copy.ProfileUsernameAvailable to "Available ang @{u}",
@@ -5656,6 +5673,7 @@ private val Fil = mapOf(
     Copy.GameRankHistoryEmpty to "Wala pang reward. Manalo pa sa games para umabot sa level.",
     Copy.GameRankFromLevel to "Reward sa Level {l}",
     Copy.GameRankFromAdmin to "Binigay ng team",
+    Copy.LiveGiftStripLine to "nagpadala ng regalo",
 )
 
 private val Ru = mapOf(
@@ -5702,6 +5720,7 @@ private val Ru = mapOf(
     Copy.ProfileCopied to "Скопировано в буфер обмена",
     Copy.ProfileUserId to "ID {n}",
     Copy.ProfileCopyId to "Копировать ID",
+    Copy.ProfileCopyUsername to "Копировать имя пользователя",
     Copy.FeatureUnavailable to "Раздел временно недоступен.",
     Copy.LiveStickerSentLine to "отправил(а) стикер {to}",
     Copy.YouHandle to "@you_{wordmark}",
@@ -5738,6 +5757,7 @@ private val Ru = mapOf(
     Copy.GameRankHistoryEmpty to "Наград пока нет. Выигрывайте больше в играх, чтобы получить уровень.",
     Copy.GameRankFromLevel to "Награда за уровень {l}",
     Copy.GameRankFromAdmin to "Начислено командой",
+    Copy.LiveGiftStripLine to "отправил подарок",
 )
 
 private val Ur = mapOf(
@@ -5784,6 +5804,7 @@ private val Ur = mapOf(
     Copy.ProfileCopied to "کلپ بورڈ پر کاپی ہو گیا",
     Copy.ProfileUserId to "آئی ڈی {n}",
     Copy.ProfileCopyId to "آئی ڈی کاپی کریں",
+    Copy.ProfileCopyUsername to "یوزر نیم کاپی کریں",
     Copy.FeatureUnavailable to "یہ حصہ عارضی طور پر دستیاب نہیں۔",
     Copy.LiveStickerSentLine to "نے {to} کو ایک اسٹیکر بھیجا",
     Copy.YouHandle to "@you_{wordmark}",
@@ -5829,6 +5850,7 @@ private val Ur = mapOf(
     Copy.GameRankHistoryEmpty to "ابھی کوئی انعام نہیں۔ لیول کے لیے گیمز میں مزید جیتیں۔",
     Copy.GameRankFromLevel to "لیول {l} کا انعام",
     Copy.GameRankFromAdmin to "ٹیم کی طرف سے",
+    Copy.LiveGiftStripLine to "تحفہ بھیجا",
 )
 
 private val Hi = mapOf(
@@ -5875,6 +5897,7 @@ private val Hi = mapOf(
     Copy.ProfileCopied to "क्लिपबोर्ड पर कॉपी हो गया",
     Copy.ProfileUserId to "आईडी {n}",
     Copy.ProfileCopyId to "आईडी कॉपी करें",
+    Copy.ProfileCopyUsername to "यूज़रनेम कॉपी करें",
     Copy.FeatureUnavailable to "यह भाग अभी उपलब्ध नहीं है।",
     Copy.LiveStickerSentLine to "ने {to} को एक स्टिकर भेजा",
     Copy.YouHandle to "@you_{wordmark}",
@@ -5920,6 +5943,7 @@ private val Hi = mapOf(
     Copy.GameRankHistoryEmpty to "अभी कोई इनाम नहीं। लेवल पाने के लिए गेम्स में और जीतें।",
     Copy.GameRankFromLevel to "लेवल {l} का इनाम",
     Copy.GameRankFromAdmin to "टीम की ओर से",
+    Copy.LiveGiftStripLine to "उपहार भेजा",
 )
 
 private val Fr = mapOf(
@@ -5969,6 +5993,7 @@ private val Fr = mapOf(
     Copy.ProfileCopied to "Copié dans le presse-papiers",
     Copy.ProfileUserId to "ID {n}",
     Copy.ProfileCopyId to "Copier l’ID",
+    Copy.ProfileCopyUsername to "Copier le nom d’utilisateur",
     Copy.FeatureUnavailable to "Cette section est temporairement indisponible.",
     Copy.LiveStickerSentLine to "a envoyé un sticker à {to}",
     Copy.YouHandle to "@you_{wordmark}",
@@ -6014,6 +6039,7 @@ private val Fr = mapOf(
     Copy.GameRankHistoryEmpty to "Aucune récompense pour l'instant. Gagnez plus dans les jeux pour atteindre un niveau.",
     Copy.GameRankFromLevel to "Récompense du niveau {l}",
     Copy.GameRankFromAdmin to "Attribuée par l'équipe",
+    Copy.LiveGiftStripLine to "a envoyé un cadeau",
 )
 
 private val Nl = mapOf(
@@ -6060,6 +6086,7 @@ private val Nl = mapOf(
     Copy.ProfileCopied to "Gekopieerd naar klembord",
     Copy.ProfileUserId to "ID {n}",
     Copy.ProfileCopyId to "ID kopiëren",
+    Copy.ProfileCopyUsername to "Gebruikersnaam kopiëren",
     Copy.FeatureUnavailable to "Dit onderdeel is tijdelijk niet beschikbaar.",
     Copy.LiveStickerSentLine to "stuurde {to} een sticker",
     Copy.YouHandle to "@you_{wordmark}",
@@ -6099,4 +6126,5 @@ private val Nl = mapOf(
     Copy.GameRankHistoryEmpty to "Nog geen beloningen. Win meer in games om een niveau te bereiken.",
     Copy.GameRankFromLevel to "Beloning niveau {l}",
     Copy.GameRankFromAdmin to "Gegeven door het team",
+    Copy.LiveGiftStripLine to "stuurde een cadeau",
 )

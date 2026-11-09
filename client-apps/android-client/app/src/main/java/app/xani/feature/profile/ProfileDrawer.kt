@@ -149,7 +149,11 @@ internal fun ProfileDrawer(
                 Spacer(Modifier.width(rdp(12)))
                 Column(Modifier.weight(1f)) {
                     XaniText(snapshot.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f)
-                    XaniText("@${snapshot.username}", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+                    CopyableHandle(
+                        copy = copy,
+                        username = snapshot.username,
+                        onCopied = onCopied,
+                    )
                     CopyableUserId(
                         copy = copy,
                         userId = ProfileStore.currentUserId,
