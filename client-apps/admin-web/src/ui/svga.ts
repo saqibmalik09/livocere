@@ -271,6 +271,61 @@ export function closeMovie(m: SvgaMovie) {
   m.bitmaps.clear()
 }
 
+/** One replaceable sprite in a file, as the dashboard offers it for mapping. */
+export type SvgaSpriteKey = {
+  /** Image key — exactly the string the app matches a slot against. */
+  key: string
+  /** Layout box in view-box units on the sprite's first visible frame. */
+  x: number
+  y: number
+  width: number
+  height: number
+  /** Object URL of the placeholder art; free it with [releaseSvgaKeys]. */
+  src: string
+}
+
+/**
+ * The sprite keys inside an SVGA, in draw order, with each placeholder's
+ * picture so an admin can see which slot is which. No sprite is rasterised —
+ * this is the raw decode plus a blob per image, so listing a 400 KB file costs
+ * nothing like playing it.
+ */
+export async function loadSvgaKeys(url: string): Promise<SvgaSpriteKey[]> {
+  try {
+    const res = await fetch(url)
+    if (!res.ok) return []
+    const raw = new Uint8Array(await res.arrayBuffer())
+    if (raw.byteLength < 4) return []
+    const body = raw[0] === 0x50 && raw[1] === 0x4b ? await decodeV1(raw) : await decodeV2(raw)
+    if (!body) return []
+    const out: SvgaSpriteKey[] = []
+    const seen = new Set<string>()
+    for (const s of body.sprites) {
+      if (!s.imageKey || seen.has(s.imageKey)) continue
+      const bare = s.imageKey.replace(/\.png$/i, '')
+      const bytes = body.images.get(s.imageKey) || body.images.get(bare) || body.images.get(`${bare}.png`)
+      if (!bytes) continue
+      seen.add(s.imageKey)
+      const f = s.frames.find((fr) => (fr[0] ?? 0) > 0.001) || s.frames[0]
+      out.push({
+        key: s.imageKey,
+        x: Math.round(f?.[5] ?? 0),
+        y: Math.round(f?.[6] ?? 0),
+        width: Math.round((f?.[7] ?? 0) * Math.abs(f?.[1] ?? 1)),
+        height: Math.round((f?.[8] ?? 0) * Math.abs(f?.[4] ?? 1)),
+        src: URL.createObjectURL(new Blob([bytes as BlobPart], { type: isJpeg(bytes) ? 'image/jpeg' : 'image/png' })),
+      })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+export function releaseSvgaKeys(keys: SvgaSpriteKey[]) {
+  for (const k of keys) URL.revokeObjectURL(k.src)
+}
+
 function resolveKey(key: string, bitmaps: Map<string, ImageBitmap>): string | null {
   if (!key) return null
   if (bitmaps.has(key)) return key

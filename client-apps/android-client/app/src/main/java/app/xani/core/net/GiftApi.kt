@@ -243,6 +243,13 @@ data class LiveGameWinEvent(
     val game: String,
     /** Absolute URL of the admin toast frame; empty = plain chip. */
     val bannerUrl: String = "",
+    /**
+     * When the frame is an SVGA, the sprite image keys the dashboard mapped to
+     * the winner's photo and the game's picture. Empty = the overlay looks for
+     * the artwork's own naming convention instead.
+     */
+    val avatarSlotKey: String = "",
+    val gameSlotKey: String = "",
     /** Catalog listing / optional submitFlow toast image; empty = no icon. */
     val gameImageUrl: String = "",
     val showGameImage: Boolean = false,
@@ -260,6 +267,8 @@ data class LiveGameWinEvent(
                 amount = json.long("amount"),
                 game = json.str("game"),
                 bannerUrl = liveMediaUrl(json.str("game_win_banner")),
+                avatarSlotKey = json.str("game_win_avatar_key"),
+                gameSlotKey = json.str("game_win_game_key"),
                 gameImageUrl = img,
                 showGameImage = json.bool("show_game_image", img.isNotEmpty()),
                 showGameName = json.bool("show_game_name", true),

@@ -66,6 +66,10 @@ const (
 	KeyGameWinBannerActive = "live.game_win_banner_active"
 	KeyGameWinShowImage    = "live.game_win_show_image"
 	KeyGameWinShowName     = "live.game_win_show_name"
+	// SVGA sprite keys the win frame composites the winner's photo and the
+	// game's picture into. Empty = the app uses the artwork's own naming.
+	KeyGameWinAvatarKey = "live.game_win_avatar_key"
+	KeyGameWinGameKey   = "live.game_win_game_key"
 
 	defaultReceiverBps = 9_000
 	platformIDTTL      = 5 * time.Minute

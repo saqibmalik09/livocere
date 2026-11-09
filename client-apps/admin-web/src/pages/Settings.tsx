@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link, Route, Routes, useNavigate } from 'react-router-dom'
 import { del, get, post, put, putBytes } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
+import { IMAGE_PLUS_SVGA_ACCEPT, MediaAsset, mediaKind } from '../ui/MediaAsset'
+import { loadSvgaKeys, releaseSvgaKeys, type SvgaSpriteKey } from '../ui/svga'
 import { SettingsLiveTime } from './SettingsLiveTime'
 import { SettingsLiveRooms } from './SettingsLiveRooms'
 import { SettingsRewards } from './SettingsRewards'
@@ -49,6 +51,19 @@ function formatConfigValue(v: unknown): string {
 
 type BrandImage = 'favicon' | 'logo' | 'avatar' | 'welcome' | 'gamewin'
 
+const selectStyle: CSSProperties = {
+  height: 36,
+  minWidth: 220,
+  borderRadius: 8,
+  border: '1px solid var(--line)',
+  padding: '0 10px',
+  background: 'var(--surface)',
+  color: 'var(--ink)',
+  fontSize: 13,
+}
+
+const checkerboard = 'repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 12px 12px'
+
 type Branding = {
   app_name: string
   web_url: string
@@ -59,11 +74,14 @@ type Branding = {
   /** Live-room join toast frame (PNG bar); same shape as the lucky-win banner. */
   welcome_banner_key?: string
   welcome_banner_active?: boolean
-  /** Live-room game-win toast frame; same PNG shape. */
+  /** Live-room game-win toast frame; a PNG bar or an SVGA animation. */
   game_win_banner_key?: string
   game_win_banner_active?: boolean
   game_win_show_image?: boolean
   game_win_show_name?: boolean
+  /** Sprite image keys an SVGA frame composites the two pictures into. */
+  game_win_avatar_key?: string
+  game_win_game_key?: string
   referral_code_length: number
   max_accounts_per_device: number
   username_change_days: number
@@ -225,6 +243,9 @@ function SettingsBranding() {
   const [gameWinBusy, setGameWinBusy] = useState(false)
   const [gameWinShowImage, setGameWinShowImage] = useState(true)
   const [gameWinShowName, setGameWinShowName] = useState(true)
+  const [gameWinAvatarSlot, setGameWinAvatarSlot] = useState('')
+  const [gameWinGameSlot, setGameWinGameSlot] = useState('')
+  const [gameWinSprites, setGameWinSprites] = useState<SvgaSpriteKey[]>([])
   const [androidPackage, setAndroidPackage] = useState('')
   const [androidCerts, setAndroidCerts] = useState('')
   const [appLinkScheme, setAppLinkScheme] = useState('')
@@ -253,6 +274,8 @@ function SettingsBranding() {
     setGameWinActive(!!r.data.game_win_banner_active)
     setGameWinShowImage(r.data.game_win_show_image !== false)
     setGameWinShowName(r.data.game_win_show_name !== false)
+    setGameWinAvatarSlot(r.data.game_win_avatar_key || '')
+    setGameWinGameSlot(r.data.game_win_game_key || '')
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
     setAppLinkScheme(r.data.app_link_scheme || '')
@@ -261,6 +284,28 @@ function SettingsBranding() {
   useEffect(() => {
     void load()
   }, [load])
+
+  const gameWinUrl = mediaUrl(mediaBase, gameWinKey)
+  const gameWinIsSvga = mediaKind(gameWinUrl) === 'svga'
+
+  // Mapping the two picture slots has to offer the keys that are really in
+  // this file, so the lists come from decoding it — never from a guess at the
+  // artist's naming. Blob URLs are freed when the frame changes or we leave.
+  useEffect(() => {
+    if (!gameWinIsSvga || !gameWinUrl) return
+    let live = true
+    let loaded: SvgaSpriteKey[] = []
+    void loadSvgaKeys(gameWinUrl).then((keys) => {
+      loaded = keys
+      if (live) setGameWinSprites(keys)
+      else releaseSvgaKeys(keys)
+    })
+    return () => {
+      live = false
+      releaseSvgaKeys(loaded)
+      setGameWinSprites([])
+    }
+  }, [gameWinUrl, gameWinIsSvga])
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
@@ -327,7 +372,12 @@ function SettingsBranding() {
     }
     setImageKey(kind, r.data.key || '')
     if (kind === 'welcome') setWelcomeActive(!!r.data.welcome_banner_active)
-    if (kind === 'gamewin') setGameWinActive(!!r.data.game_win_banner_active)
+    if (kind === 'gamewin') {
+      setGameWinActive(!!r.data.game_win_banner_active)
+      // A new frame has its own sprite names; the server forgot the old map.
+      setGameWinAvatarSlot(r.data.game_win_avatar_key || '')
+      setGameWinGameSlot(r.data.game_win_game_key || '')
+    }
     await refreshConfig()
     setOk(`${imageLabel[kind]} updated.`)
   }
@@ -358,7 +408,11 @@ function SettingsBranding() {
     }
     setImageKey(kind, '')
     if (kind === 'welcome') setWelcomeActive(false)
-    if (kind === 'gamewin') setGameWinActive(false)
+    if (kind === 'gamewin') {
+      setGameWinActive(false)
+      setGameWinAvatarSlot('')
+      setGameWinGameSlot('')
+    }
     await refreshConfig()
     setOk(`${imageLabel[kind]} cleared.`)
   }
@@ -406,13 +460,27 @@ function SettingsBranding() {
     setOk('Game win strip options saved.')
   }
 
+  const saveGameWinSlot = async (patch: { game_win_avatar_key?: string; game_win_game_key?: string }) => {
+    setGameWinBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', patch)
+    setGameWinBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setGameWinAvatarSlot(r.data.game_win_avatar_key || '')
+    setGameWinGameSlot(r.data.game_win_game_key || '')
+    setOk('Game win animation slots saved.')
+  }
+
   if (loading) return <PageLoader label="Loading branding…" />
 
   const logoUrl = mediaUrl(mediaBase, logoKey)
   const faviconUrl = mediaUrl(mediaBase, faviconKey)
   const avatarUrl = mediaUrl(mediaBase, avatarKey)
   const welcomeUrl = mediaUrl(mediaBase, welcomeKey)
-  const gameWinUrl = mediaUrl(mediaBase, gameWinKey)
 
   return (
     <div className="settings-page">
@@ -610,14 +678,16 @@ function SettingsBranding() {
         <p className="muted" style={{ margin: '0 0 14px', fontSize: 13 }}>
           When someone wins in a game, every open LIVE sees a strip slide in from the left with the same wording as
           today (&quot;Name won amount in game&quot;). Upload a PNG with an empty bar for the text (same shape as
-          welcome / lucky). Off or missing image keeps the plain chip.
+          welcome / lucky), or an <strong>SVGA</strong> animation — an animated frame can carry the winner&apos;s
+          photo and the game&apos;s picture inside it (pick the slots below). Off or missing image keeps the plain
+          chip.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' }}>
           <div>
             <input
               ref={gameWinRef}
               type="file"
-              accept="image/png,image/webp,image/jpeg,image/gif"
+              accept={IMAGE_PLUS_SVGA_ACCEPT}
               hidden
               onChange={(e) => {
                 const f = e.target.files?.[0]
@@ -664,20 +734,103 @@ function SettingsBranding() {
             </label>
           </div>
           {gameWinUrl ? (
-            <img
-              src={gameWinUrl}
-              alt=""
+            <MediaAsset
+              url={gameWinUrl}
+              maxEdge={640}
               style={{
-                maxWidth: 320,
-                maxHeight: 80,
+                width: 320,
+                height: 80,
                 objectFit: 'contain',
-                background: 'repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 12px 12px',
+                background: checkerboard,
                 borderRadius: 8,
               }}
             />
           ) : null}
         </div>
+        {gameWinIsSvga ? (
+          <GameWinSlots
+            sprites={gameWinIsSvga ? gameWinSprites : []}
+            avatarKey={gameWinAvatarSlot}
+            gameKey={gameWinGameSlot}
+            busy={gameWinBusy}
+            onAvatar={(k) => void saveGameWinSlot({ game_win_avatar_key: k })}
+            onGame={(k) => void saveGameWinSlot({ game_win_game_key: k })}
+          />
+        ) : null}
       </section>
+    </div>
+  )
+}
+
+/**
+ * Which sprite of the uploaded animation the app replaces with the winner's
+ * photo, and which with the game's picture.
+ *
+ * The lists are the file's own image keys, decoded here, with the placeholder
+ * art next to each one — artwork keys are whatever the designer typed
+ * (`key_ride_avatar`, `img_12`), so a name convention would be a coin flip on
+ * the next pack. Left unset, the app still matches a key that reads like
+ * "avatar" or "game"; anything else needs a choice here.
+ */
+function GameWinSlots({
+  sprites,
+  avatarKey,
+  gameKey,
+  busy,
+  onAvatar,
+  onGame,
+}: {
+  sprites: SvgaSpriteKey[]
+  avatarKey: string
+  gameKey: string
+  busy: boolean
+  onAvatar: (key: string) => void
+  onGame: (key: string) => void
+}) {
+  const label = (s: SvgaSpriteKey) => `${s.key} — ${s.width}×${s.height} at ${s.x},${s.y}`
+  const chosen = (key: string) => sprites.find((s) => s.key === key)
+  return (
+    <div style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 14 }}>
+      <h3 style={{ margin: '0 0 6px', fontSize: 14 }}>Animation slots</h3>
+      <p className="muted" style={{ margin: '0 0 12px', fontSize: 13 }}>
+        {sprites.length === 0
+          ? 'Reading the animation… if nothing appears, the file could not be decoded and the app will show the plain chip.'
+          : 'Pick the placeholder the winner’s photo goes into (a circle in the artwork) and the one the game’s listing picture goes into. The photo is cropped to fit — it is never stretched.'}
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24 }}>
+        {(
+          [
+            ['Winner’s photo', avatarKey, onAvatar],
+            ['Game picture', gameKey, onGame],
+          ] as const
+        ).map(([title, value, onPick]) => (
+          <label key={title} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+            <span style={{ fontWeight: 600, color: 'var(--ink-soft)' }}>{title}</span>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <select
+                style={selectStyle}
+                value={value}
+                disabled={busy || sprites.length === 0}
+                onChange={(e) => onPick(e.target.value)}
+              >
+                <option value="">Auto — match the artwork’s naming</option>
+                {sprites.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {label(s)}
+                  </option>
+                ))}
+              </select>
+              {chosen(value) ? (
+                <img
+                  src={chosen(value)!.src}
+                  alt=""
+                  style={{ width: 40, height: 40, objectFit: 'contain', background: checkerboard, borderRadius: 6 }}
+                />
+              ) : null}
+            </div>
+          </label>
+        ))}
+      </div>
     </div>
   )
 }

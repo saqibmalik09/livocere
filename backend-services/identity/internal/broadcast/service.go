@@ -1303,6 +1303,13 @@ func (s *Service) AnnounceGameWin(user, amount int64, game, imageURL string) {
 	if s.policy != nil {
 		showName = s.policy.Bool(KeyGameWinShowName, true)
 	}
+	// Which sprites an SVGA frame composites the winner's photo and the game's
+	// picture into. Only meaningful alongside a frame, so they ride with it.
+	avatarSlot, gameSlot := "", ""
+	if banner != "" && s.policy != nil {
+		avatarSlot = strings.TrimSpace(s.policy.String(KeyGameWinAvatarKey, ""))
+		gameSlot = strings.TrimSpace(s.policy.String(KeyGameWinGameKey, ""))
+	}
 	imageURL = strings.TrimSpace(imageURL)
 	for _, r := range rooms {
 		payload := map[string]any{
@@ -1316,6 +1323,12 @@ func (s *Service) AnnounceGameWin(user, amount int64, game, imageURL string) {
 		}
 		if banner != "" {
 			payload["game_win_banner"] = banner
+		}
+		if avatarSlot != "" {
+			payload["game_win_avatar_key"] = avatarSlot
+		}
+		if gameSlot != "" {
+			payload["game_win_game_key"] = gameSlot
 		}
 		if imageURL != "" {
 			payload["game_image"] = imageURL

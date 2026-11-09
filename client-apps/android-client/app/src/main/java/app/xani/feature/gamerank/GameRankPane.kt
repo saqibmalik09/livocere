@@ -93,21 +93,15 @@ fun GameRankPane(copy: Copy, modifier: Modifier = Modifier, onOpen: (() -> Unit)
             .padding(rdp(14)),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                XaniText(
-                    copy.t(Copy.GameRankTitle),
-                    Type.LabelBold,
-                    color = ProfileTokens.Text,
-                    fontSizeOverride = 14f,
-                )
-                XaniText(
-                    copy.t(Copy.GameRankWinnings, "n" to fmtWinnings(me.winnings)),
-                    Type.Caption,
-                    color = ProfileTokens.Sub,
-                    fontSizeOverride = 11f,
-                    maxLines = 1,
-                )
-            }
+            XaniText(
+                copy.t(Copy.GameRankTitle),
+                Type.LabelBold,
+                color = ProfileTokens.Text,
+                fontSizeOverride = 14f,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (me.levels.isNotEmpty()) {
                 Box(
                     Modifier
@@ -130,6 +124,16 @@ fun GameRankPane(copy: Copy, modifier: Modifier = Modifier, onOpen: (() -> Unit)
                 ProfileIco.Chevron(ProfileTokens.Muted, rdp(16))
             }
         }
+
+        // Winnings and ranking earnings sit on their own full-width lines under
+        // the title row so a long level chip never clips the amounts mid-digit.
+        Spacer(Modifier.height(rdp(4)))
+        XaniText(
+            copy.t(Copy.GameRankWinnings, "n" to fmtWinnings(me.winnings)),
+            Type.Caption,
+            color = ProfileTokens.Sub,
+            fontSizeOverride = 11f,
+        )
 
         // The bar only means something against a ladder. With no levels
         // configured this pane exists purely to claim a reward an operator

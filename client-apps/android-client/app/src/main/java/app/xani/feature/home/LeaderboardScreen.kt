@@ -80,19 +80,23 @@ private fun rankColor(rank: Int) = when (rank) {
 }
 
 /**
- * The gamers board's extra line: the winning-ranking level the server graded,
- * plus the reward value it has paid. Null on every other board, and on this
- * one until a ladder is configured, so no row grows a blank line.
+ * The gamers board's level badge: the winning-ranking level the server graded.
+ * Null on every other board, and on this one until a ladder is configured, so
+ * no row grows a blank line. Earnings sit on a separate line via [lbRankEarned].
  */
-private fun lbRankLine(copy: Copy, row: LeaderboardRowData): String? {
+private fun lbRankLevel(copy: Copy, row: LeaderboardRowData): String? {
     if (row.level <= 0) return null
-    val level = if (row.levelTitle.isNotBlank()) {
+    return if (row.levelTitle.isNotBlank()) {
         copy.t(Copy.GameRankBoardLevelNamed, "l" to row.level.toString(), "t" to row.levelTitle)
     } else {
         copy.t(Copy.GameRankBoardLevel, "l" to row.level.toString())
     }
-    if (row.rewardsTotal <= 0L) return level
-    return level + " · " + copy.t(Copy.GameRankBoardEarned, "n" to lbAmount(row.rewardsTotal))
+}
+
+/** Ranking reward total for a gamers-board row; null when nothing has paid yet. */
+private fun lbRankEarned(copy: Copy, row: LeaderboardRowData): String? {
+    if (row.rewardsTotal <= 0L) return null
+    return copy.t(Copy.GameRankBoardEarned, "n" to lbAmount(row.rewardsTotal))
 }
 
 /** 1 234 567 → "1.2M": totals stay readable at any scale. */
@@ -337,8 +341,11 @@ private fun LbPodiumSlot(
                 Type.Label, color = LbDim, fontSizeOverride = 10f,
             )
         }
-        lbRankLine(copy, row)?.let {
-            XaniText(it, Type.Label, color = LbDim, fontSizeOverride = 10f, maxLines = 1)
+        lbRankLevel(copy, row)?.let {
+            XaniText(it, Type.Label, color = LbDim, fontSizeOverride = 10f)
+        }
+        lbRankEarned(copy, row)?.let {
+            XaniText(it, Type.Label, color = LbDim, fontSizeOverride = 10f)
         }
         if (isAgency) {
             XaniText(
@@ -396,8 +403,11 @@ private fun LbRow(
                     Type.Label, color = LbDim, fontSizeOverride = 11f,
                 )
             }
-            lbRankLine(copy, row)?.let {
-                XaniText(it, Type.Label, color = LbDim, fontSizeOverride = 11f, maxLines = 1)
+            lbRankLevel(copy, row)?.let {
+                XaniText(it, Type.Label, color = LbDim, fontSizeOverride = 11f)
+            }
+            lbRankEarned(copy, row)?.let {
+                XaniText(it, Type.Label, color = LbDim, fontSizeOverride = 11f)
             }
         }
         XaniText("$unit ${lbAmount(row.total)}", Type.LabelBold, color = Color.White, fontSizeOverride = 13f)

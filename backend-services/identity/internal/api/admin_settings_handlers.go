@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"xani.dev/identity/internal/broadcast"
+	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/pkg/httpx"
@@ -41,6 +42,8 @@ func (h *handlers) brandingView() map[string]any {
 		"game_win_banner_active":  h.settings.Bool(settings.KeyGameWinBannerActive, false),
 		"game_win_show_image":     h.settings.Bool(settings.KeyGameWinShowImage, true),
 		"game_win_show_name":      h.settings.Bool(settings.KeyGameWinShowName, true),
+		"game_win_avatar_key":     h.settings.String(settings.KeyGameWinAvatarKey, ""),
+		"game_win_game_key":       h.settings.String(settings.KeyGameWinGameKey, ""),
 		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
 		"android_sha256_certs":    h.androidSHA256Certs(),
 		"android_sha1_certs":      h.androidSHA1Certs(),
@@ -118,6 +121,11 @@ type brandingPutReq struct {
 	GameWinShowImage *bool `json:"game_win_show_image"`
 	// GameWinShowName keeps "in {game}" on the win strip.
 	GameWinShowName *bool `json:"game_win_show_name"`
+	// GameWinAvatarKey / GameWinGameKey are sprite image keys inside an SVGA
+	// win frame: where the app draws the winner's photo and the game's
+	// picture. "" lets the app match the artwork's own naming.
+	GameWinAvatarKey *string `json:"game_win_avatar_key"`
+	GameWinGameKey   *string `json:"game_win_game_key"`
 	// GoogleEnabled is the Google-login kill switch.
 	GoogleEnabled *bool `json:"google_enabled"`
 	// GoogleWebClientID is the OAuth web client from Google Cloud. Apps read it
@@ -499,6 +507,11 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 				return
 			}
 			h.settings.Put(settings.KeyGameWinBannerActive, off)
+			// Sprite keys belong to the file that is going away.
+			if err := h.clearGameWinSlots(r.Context()); err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
 		}
 	}
 	if req.GameWinBannerActive != nil {
@@ -525,7 +538,51 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		}
 		h.settings.Put(settings.KeyGameWinShowName, raw)
 	}
+	if req.GameWinAvatarKey != nil {
+		if err := h.putGameWinSlot(r.Context(), settings.KeyGameWinAvatarKey, *req.GameWinAvatarKey); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	if req.GameWinGameKey != nil {
+		if err := h.putGameWinSlot(r.Context(), settings.KeyGameWinGameKey, *req.GameWinGameKey); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", h.brandingView())
+}
+
+// maxSpriteKey bounds an SVGA image key. Real ones are short names or hashes;
+// anything longer is not a key this file could contain.
+const maxSpriteKey = 160
+
+// putGameWinSlot stores one SVGA sprite key for the win frame. The value is
+// only ever compared to the keys the app decodes out of the frame itself, so
+// an unknown string costs nothing but is still bounded.
+func (h *handlers) putGameWinSlot(ctx context.Context, settingKey, value string) error {
+	key := strings.TrimSpace(value)
+	if len(key) > maxSpriteKey {
+		return httpx.E(http.StatusUnprocessableEntity, "invalid_sprite_key",
+			"That image key is too long to be an SVGA sprite key.")
+	}
+	raw, _ := json.Marshal(key)
+	if err := h.store.UpsertSetting(ctx, settingKey, raw); err != nil {
+		return err
+	}
+	h.settings.Put(settingKey, raw)
+	return nil
+}
+
+// clearGameWinSlots forgets the sprite mapping when the frame it described is
+// replaced or removed — keys from the old artwork mean nothing in a new file.
+func (h *handlers) clearGameWinSlots(ctx context.Context) error {
+	for _, k := range []string{settings.KeyGameWinAvatarKey, settings.KeyGameWinGameKey} {
+		if err := h.putGameWinSlot(ctx, k, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // adminBrandUpload stores a favicon, app logo, default avatar, welcome toast,
@@ -552,6 +609,16 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 	key, outMime, err := h.gifts.PutPrefixed(r.Context(), "br", h.ids(), kind, mime, ext, body)
 	if err != nil {
 		httpx.WriteError(w, err)
+		return
+	}
+	// The win frame is drawn by every phone in every live room: a still or an
+	// SVGA, nothing else. The store already sniffed the real magic (zlib for
+	// SVGA 2.0, PK for 1.x) and capped the size, so this is the last gate —
+	// a file that got past the picker is dropped again, not left orphaned.
+	if kind == "gamewin" && !media.VisualCatalog(outMime) {
+		_ = h.gifts.DropPrefixed(r.Context(), "br", key)
+		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
+			"The game win frame must be a PNG, WebP, JPEG, GIF or SVGA file."))
 		return
 	}
 	settingKey := settings.KeyFaviconKey
@@ -585,6 +652,14 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		}
 		h.settings.Put(activeKey, on)
 	}
+	// A new win frame has its own sprite names; the old mapping would point at
+	// keys this file does not contain, so the app would fall back silently.
+	if kind == "gamewin" {
+		if err := h.clearGameWinSlots(r.Context()); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Uploaded.", map[string]any{
 		"key": key, "mime": outMime, "kind": kind,
 		"app_name":               h.settings.AppName(),
@@ -595,6 +670,8 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		"welcome_banner_active":  h.settings.Bool(settings.KeyWelcomeBannerActive, false),
 		"game_win_banner_key":    h.settings.String(settings.KeyGameWinBannerKey, ""),
 		"game_win_banner_active": h.settings.Bool(settings.KeyGameWinBannerActive, false),
+		"game_win_avatar_key":    h.settings.String(settings.KeyGameWinAvatarKey, ""),
+		"game_win_game_key":      h.settings.String(settings.KeyGameWinGameKey, ""),
 	})
 }
 

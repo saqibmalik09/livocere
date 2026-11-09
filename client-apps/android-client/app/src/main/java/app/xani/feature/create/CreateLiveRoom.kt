@@ -69,7 +69,9 @@ import app.xani.feature.call.LiveUserSheet
 import app.xani.core.media.PickedImage
 import app.xani.feature.call.LivePhotoBackdrop
 import app.xani.feature.call.LiveWash
+import app.xani.feature.call.SeatStickerLayer
 import app.xani.feature.call.rememberLiveHearts
+import app.xani.feature.call.rememberSeatStickers
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.fill
@@ -265,6 +267,8 @@ internal fun CreateLiveRoom(
     var exitSheet by remember { mutableStateOf(false) }
     // Viewers' hearts, floating over the chat as they land.
     val hearts = rememberLiveHearts()
+    // A sticker sent "to @someone" also plays on that person's audio seat.
+    val seatStickers = rememberSeatStickers()
     val pk = live?.pk
     val pkInvite = live?.pkInvite
     val inPk = pk != null && pk.phase != "ended"
@@ -654,6 +658,7 @@ internal fun CreateLiveRoom(
                         copy = copy,
                         light = light,
                         speaking = live?.speaking ?: emptySet(),
+                        seatBounds = seatStickers.bounds,
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
@@ -665,6 +670,10 @@ internal fun CreateLiveRoom(
                             else if (seat > 0) lockSeat = seat
                         },
                     )
+                    // Stickers aimed at one person, on that person's seat.
+                    // Same Box as the grid, so the seat registry and the
+                    // drawing share one coordinate space.
+                    SeatStickerLayer(seatStickers, Modifier.matchParentSize())
                 }
             }
             StageNotices(copy, Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(4)))

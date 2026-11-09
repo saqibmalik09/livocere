@@ -166,19 +166,21 @@ internal fun GameRankRewardsPane(copy: Copy) {
                     XaniText(
                         fmtWinnings(me.winnings),
                         Type.H1, color = Color.White, fontSizeOverride = 32f,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(rdp(6)))
+                    // Level and wins each get their own line so a long level
+                    // title never eats the win count on a narrow phone.
                     XaniText(
-                        buildString {
-                            append(rankLabel(copy, me))
-                            if (me.wins > 0L) {
-                                append(" · ")
-                                append(copy.t(Copy.GameRankWins, "n" to fmtWinnings(me.wins)))
-                            }
-                        },
-                        Type.Micro, color = Color.White.copy(alpha = 0.85f), fontSizeOverride = 11f, maxLines = 1,
+                        rankLabel(copy, me),
+                        Type.Micro, color = Color.White.copy(alpha = 0.85f), fontSizeOverride = 11f,
                     )
+                    if (me.wins > 0L) {
+                        Spacer(Modifier.height(rdp(2)))
+                        XaniText(
+                            copy.t(Copy.GameRankWins, "n" to fmtWinnings(me.wins)),
+                            Type.Micro, color = Color.White.copy(alpha = 0.85f), fontSizeOverride = 11f,
+                        )
+                    }
                 }
             }
 

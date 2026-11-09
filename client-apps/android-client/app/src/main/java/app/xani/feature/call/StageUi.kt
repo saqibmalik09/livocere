@@ -626,6 +626,13 @@ internal fun AudioStage(
     light: Boolean = false,
     /** Who is audibly speaking right now — their seats pulse waves. */
     speaking: Set<Long> = emptySet(),
+    /**
+     * Where each seat landed, for an overlay drawn above the grid
+     * ([SeatStickerLayer]). Written in the layout phase into plain fields,
+     * so publishing it costs the grid no recomposition; null in a room that
+     * has no such overlay.
+     */
+    seatBounds: SeatBounds? = null,
     onSeat: (seat: Int, member: StageMemberData?) -> Unit,
 ) {
     val total = stage.seats.coerceIn(1, StageData.AudioSeatMax)
@@ -652,7 +659,7 @@ internal fun AudioStage(
                         val seat = row * cols + col
                         if (seat < total) {
                             key(seat) {
-                                Box(Modifier.weight(1f).height(cellH)) {
+                                Box(Modifier.weight(1f).height(cellH).publishSeatBounds(seatBounds, seat)) {
                                     SeatBox(
                                         bySeat[seat],
                                         seat = seat,

@@ -64,6 +64,8 @@ import app.xani.feature.call.LiveUserSheet
 import app.xani.feature.call.LivePhotoBackdrop
 import app.xani.feature.call.LiveWash
 import app.xani.feature.call.SeatLockSheet
+import app.xani.feature.call.SeatStickerLayer
+import app.xani.feature.call.rememberSeatStickers
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.call.PkArena
@@ -196,6 +198,8 @@ internal fun LiveViewerScreen(
     val gamesState = rememberLiveGamesState()
     // Mine float on the tap; everyone else's arrive on the room stream.
     val hearts = rememberLiveHearts()
+    // A sticker sent "to @someone" also plays on that person's audio seat.
+    val seatStickers = rememberSeatStickers(stream.roomId)
     // Someone in chat: their card (tap) or the reaction row (hold); the ⋯ moderators list.
     var chatUser by remember { mutableStateOf<LivePersonData?>(null) }
     var reactLine by remember { mutableStateOf<LiveChatData?>(null) }
@@ -657,6 +661,7 @@ internal fun LiveViewerScreen(
                             stage = stage,
                             copy = copy,
                             speaking = session.speaking,
+                            seatBounds = seatStickers.bounds,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.TopCenter)
@@ -674,6 +679,10 @@ internal fun LiveViewerScreen(
                                 }
                             },
                         )
+                        // Stickers aimed at one person, on that person's
+                        // seat. Same Box as the grid, so the seat registry
+                        // and the drawing share one coordinate space.
+                        SeatStickerLayer(seatStickers, Modifier.matchParentSize())
                     }
                 }
             }

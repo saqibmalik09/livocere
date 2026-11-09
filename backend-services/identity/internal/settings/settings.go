@@ -40,6 +40,12 @@ const (
 	// Unset = on (the existing strip wording and a catalog image when we have one).
 	KeyGameWinShowImage = "live.game_win_show_image"
 	KeyGameWinShowName  = "live.game_win_show_name"
+	// When the game-win frame is an SVGA, which of its sprite image keys the
+	// app replaces with the winner's photo and with the game's picture. Picked
+	// in the dashboard from the keys decoded out of that very file; unset lets
+	// the app fall back to the artwork's own naming (…avatar…, …game…).
+	KeyGameWinAvatarKey = "live.game_win_avatar_key"
+	KeyGameWinGameKey   = "live.game_win_game_key"
 	// CSV of role ids that may leave a live they created without closing it.
 	KeyKeepOpenRoleIDs = "live.keep_open_role_ids"
 	// JSON {roleId: seconds}. 0 or omitted = the room stays until End.
