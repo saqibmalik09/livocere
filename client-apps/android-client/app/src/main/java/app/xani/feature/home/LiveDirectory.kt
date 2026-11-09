@@ -103,7 +103,13 @@ object LiveDirectory {
         }
     }
 
-    private val order = compareByDescending<LiveRoomData> { it.viewers }.thenByDescending { it.startedAtMs }
+    // Admin-pinned rooms float to the top; within each group the existing
+    // viewers-then-started order is preserved, so a pin change is a stable
+    // partition rather than a reshuffle of everyone else. Reuses the one
+    // update path (refresh + directory upsert) that already re-sorts.
+    private val order = compareByDescending<LiveRoomData> { it.pinned }
+        .thenByDescending { it.viewers }
+        .thenByDescending { it.startedAtMs }
 
     private const val PAGE = 60
     private const val RENEW_MS = 45_000L
@@ -143,6 +149,7 @@ internal fun LiveRoomData.toTile(): LiveTile {
         coverUrl = coverUrl,
         hostLevel = host.receiverLevel,
         pk = this.pk != null,
+        pinned = pinned,
     )
 }
 

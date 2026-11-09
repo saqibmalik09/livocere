@@ -169,6 +169,8 @@ data class LiveRoomData(
     val keepOpen: Boolean = false,
     /** Host has left with [keepOpen]; others may still join. */
     val hostParked: Boolean = false,
+    /** Admin pinned this broadcast; the directory lists it first. */
+    val pinned: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
@@ -185,6 +187,7 @@ data class LiveRoomData(
             pk = json.obj("pk")?.let(PkData::from),
             keepOpen = json.bool("keep_open"),
             hostParked = json.bool("host_parked"),
+            pinned = json.bool("pinned"),
         )
     }
 }

@@ -102,6 +102,8 @@ data class LiveTile(
     val coverUrl: String = "",
     /** The host's receiver level (what they have been gifted); null = none. */
     val hostLevel: LevelData? = null,
+    /** Admin pinned this broadcast; the card shows a pinned badge. */
+    val pinned: Boolean = false,
 )
 
 @Immutable

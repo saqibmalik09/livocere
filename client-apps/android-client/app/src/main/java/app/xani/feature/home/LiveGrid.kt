@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -563,6 +565,24 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     // Audio rooms are "party" rooms; video stays "Live".
                     val badgeKey = if (tile.kind == LiveKind.Audio) Copy.LivePartyBadge else Copy.LiveBadge
                     XaniText(copy.t(badgeKey), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
+                }
+                // Admin-pinned broadcast: a small amber pill beside the LIVE
+                // tag. Presentation only — it changes nothing about the tap.
+                if (tile.pinned) {
+                    val pinnedDesc = copy.t(Copy.LivePinnedDesc)
+                    Row(
+                        Modifier
+                            .padding(start = rdp(5))
+                            .clip(RoundedCornerShape(rdp(6)))
+                            .background(Color(0xE6F59E0B))
+                            .padding(horizontal = rdp(8), vertical = rdp(3))
+                            .semantics { contentDescription = pinnedDesc },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(rdp(3)),
+                    ) {
+                        XaniText("📌", Type.Label, fontSizeOverride = 9f)
+                        XaniText(copy.t(Copy.LivePinned), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 Box(

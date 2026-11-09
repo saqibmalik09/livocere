@@ -125,7 +125,8 @@ private val WIN_CHIP_TEXT = Color.White
  * lucky-win strip carries its own frame. No frame, an inactive frame, a file
  * that will not decode, or artwork with no avatar slot all keep the chip
  * exactly as it has always been: the circle is the game's listing image (never
- * the winner's face). Line is always "{name} has won {amount} in {game}".
+ * the winner's face). The line is "{name} has won {amount} in {game}", or
+ * "{name} has won {amount}" when Settings → Branding turns the game name off.
  */
 @Composable
 internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
@@ -233,12 +234,25 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
         game.equals("in a game", ignoreCase = true) -> genericGame
         else -> game
     }
-    val message = copy.t(
-        Copy.LiveGameWinHas,
-        "name" to shortName,
-        "amount" to formatCoins(ev.amount),
-        "game" to gameLabel,
-    )
+    // Settings → Branding "Show game name in message" (live.game_win_show_name).
+    // When the admin turns it off the server sends show_game_name=false and the
+    // line drops the "in {game}" clause on both surfaces (animation and chip);
+    // an old backend never sends the field, showGameName defaults true, so the
+    // name keeps showing exactly as it always has.
+    val message = if (ev.showGameName) {
+        copy.t(
+            Copy.LiveGameWinHas,
+            "name" to shortName,
+            "amount" to formatCoins(ev.amount),
+            "game" to gameLabel,
+        )
+    } else {
+        copy.t(
+            Copy.LiveGameWinHasAmount,
+            "name" to shortName,
+            "amount" to formatCoins(ev.amount),
+        )
+    }
     val gameIcon = ev.gameImageUrl
     val progress = rememberBannerProgress(ev, leaving, exitMs = WIN_EXIT_MS.toInt())
     val movie = animation
