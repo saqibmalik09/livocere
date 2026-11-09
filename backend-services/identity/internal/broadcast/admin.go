@@ -102,6 +102,10 @@ func (s *Service) AdminRooms(kind string, limit int) AdminRooms {
 		out.Items = append(out.Items, item)
 	}
 	sort.Slice(out.Items, func(i, j int) bool {
+		// An admin-pinned broadcast leads the console, then busiest, then newest.
+		if out.Items[i].Pinned != out.Items[j].Pinned {
+			return out.Items[i].Pinned
+		}
 		if out.Items[i].Viewers != out.Items[j].Viewers {
 			return out.Items[i].Viewers > out.Items[j].Viewers
 		}

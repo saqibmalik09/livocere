@@ -97,3 +97,25 @@ func (h *handlers) adminLiveKeepOpen(w http.ResponseWriter, r *http.Request, p p
 	slog.Info("admin: live keep-open", "room", id, "by", p.UserID, "enabled", req.Enabled)
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"enabled": req.Enabled})
 }
+
+// adminLivePin: POST /v1/admin/live/rooms/{id}/pin {"pinned"}
+func (h *handlers) adminLivePin(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Pinned bool `json:"pinned"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.live.SetPinned(id, req.Pinned); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	slog.Info("admin: live pin", "room", id, "by", p.UserID, "pinned", req.Pinned)
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"pinned": req.Pinned})
+}

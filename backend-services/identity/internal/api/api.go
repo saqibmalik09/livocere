@@ -790,6 +790,7 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/live/rooms/{id}/people", readLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLivePeople)))
 	post("/v1/admin/live/rooms/{id}/end", loginLimit, h.authed(h.requirePerm("live.end_any", h.adminLiveEnd)))
 	post("/v1/admin/live/rooms/{id}/keep-open", loginLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLiveKeepOpen)))
+	post("/v1/admin/live/rooms/{id}/pin", loginLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLivePin)))
 
 	// Admin: verified live time — search by username / email / phone / id,
 	// a host's days and sessions, a room's proof timeline, platform days,

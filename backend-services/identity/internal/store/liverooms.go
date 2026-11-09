@@ -34,6 +34,9 @@ type LiveRoom struct {
 	HostParked bool
 	// HostParkedAt is when they left-open; zero if not parked.
 	HostParkedAt time.Time
+	// Pinned: an admin surfaced this broadcast first in the live directory and
+	// the console listing. Survives a restart; clears when the room ends.
+	Pinned bool
 	// Accounting so far (reload after a restart picks up where it left off).
 	PeakViewers   int
 	TotalJoins    int
@@ -126,6 +129,16 @@ func (s *Store) SetLiveRoomKeepOpen(ctx context.Context, id int64, keepOpen, hos
 	return err
 }
 
+// SetLiveRoomPinned persists the admin pin flag so a restart keeps a pinned
+// broadcast surfaced. Only touches an open room; the flag clears on its own
+// when the row is finalised at end.
+func (s *Store) SetLiveRoomPinned(ctx context.Context, id int64, pinned bool) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE live_rooms SET pinned = $2 WHERE id = $1 AND ended_at IS NULL`,
+		id, pinned)
+	return err
+}
+
 // LiveRoomDuration reads the finalised duration for the host's summary card.
 func (s *Store) LiveRoomDuration(ctx context.Context, id int64) (int, error) {
 	var d int
@@ -141,7 +154,7 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 		`SELECT id, host_id, kind, title, started_at, cover_url, tint, audience, password_hash,
 		        peak_viewers, total_joins, unique_viewers, coalesce(heartbeat_at, started_at), gift_coins, gift_count,
 		        seats, stage_requests, locked_seats, coalesce(client_id, ''), coalesce(bg_url, ''),
-		        keep_open, host_parked, host_parked_at
+		        keep_open, host_parked, host_parked_at, pinned
 		 FROM live_rooms WHERE ended_at IS NULL
 		 ORDER BY started_at DESC LIMIT 5000`)
 	if err != nil {
@@ -154,7 +167,7 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 		var parkedAt *time.Time
 		if err := rows.Scan(&r.ID, &r.HostID, &r.Kind, &r.Title, &r.StartedAt, &r.CoverURL, &r.Tint, &r.Audience, &r.PasswordHash,
 			&r.PeakViewers, &r.TotalJoins, &r.UniqueViewers, &r.HeartbeatAt, &r.GiftCoins, &r.GiftCount,
-			&r.Seats, &r.StageRequests, &r.LockedSeats, &r.ClientID, &r.BgURL, &r.KeepOpen, &r.HostParked, &parkedAt); err != nil {
+			&r.Seats, &r.StageRequests, &r.LockedSeats, &r.ClientID, &r.BgURL, &r.KeepOpen, &r.HostParked, &parkedAt, &r.Pinned); err != nil {
 			return nil, err
 		}
 		if parkedAt != nil {

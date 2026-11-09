@@ -280,6 +280,7 @@ type room struct {
 	quiet        atomic.Bool  // host missed a beat: the room is told the picture froze
 	hidden       atomic.Bool  // host away: out of the listing until the next beat
 	keepOpen     atomic.Bool  // host toggle: leave must not close this room
+	pinned       atomic.Bool  // admin toggle: surface first in directory + console
 	hostParked   atomic.Bool  // host has left with keepOpen; others may still join
 	hostParkedAt atomic.Int64 // unix ms when parked; 0 = not parked
 	keepRoles    atomic.Value // []int16 host roles cached for leave-limit; not on the hot path
@@ -510,6 +511,10 @@ type RoomView struct {
 	KeepOpen bool `json:"keep_open,omitempty"`
 	// HostParked: the host has left with KeepOpen; the room is still joinable.
 	HostParked bool `json:"host_parked,omitempty"`
+	// Pinned: an admin surfaced this broadcast — it sorts first in the live
+	// directory (app discovery) and the console listing. Additive field; older
+	// clients ignore it. Clears when the broadcast ends.
+	Pinned bool `json:"pinned,omitempty"`
 }
 
 // Person is somebody in the room: the host, a guest on stage, or a viewer.
@@ -1434,9 +1439,13 @@ func directoryRank(r *room) int {
 	}
 }
 
-// lessDirectory: PK, then video, then audio, then any other kind; inside a
-// group, busiest first, then newest (the same tie-break Open has always used).
+// lessDirectory: an admin-pinned room first, then PK, then video, then audio,
+// then any other kind; inside a group, busiest first, then newest (the same
+// tie-break Open has always used).
 func lessDirectory(a, b *room) bool {
+	if pa, pb := a.pinned.Load(), b.pinned.Load(); pa != pb {
+		return pa // a pinned, b not ⇒ a sorts first
+	}
 	ra, rb := directoryRank(a), directoryRank(b)
 	if ra != rb {
 		return ra < rb
@@ -1697,6 +1706,7 @@ func (s *Service) reload(ctx context.Context) {
 		r.stageReq = lr.StageRequests
 		r.lockedSeats = lr.LockedSeats
 		r.keepOpen.Store(lr.KeepOpen)
+		r.pinned.Store(lr.Pinned)
 		r.hostParked.Store(lr.HostParked)
 		if !lr.HostParkedAt.IsZero() {
 			r.hostParkedAt.Store(lr.HostParkedAt.UnixMilli())
@@ -2178,7 +2188,7 @@ func (s *Service) view(r *room) RoomView {
 		Viewers:         r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
 		Audience: r.audience, Locked: r.passHash != "", HostAway: r.quiet.Load(),
 		GiftCoins: r.giftCoins.Load(), GiftDiamonds: r.giftDiamonds.Load(), Seats: seats, Requests: req,
-		Pk: s.pkOf(r), KeepOpen: r.keepOpen.Load(), HostParked: r.hostParked.Load(),
+		Pk: s.pkOf(r), KeepOpen: r.keepOpen.Load(), HostParked: r.hostParked.Load(), Pinned: r.pinned.Load(),
 	}
 }
 
