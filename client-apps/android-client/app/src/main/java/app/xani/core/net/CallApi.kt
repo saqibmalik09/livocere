@@ -434,6 +434,8 @@ data class LivePersonData(
     val avatarUrl: String,
     /** host | guest | viewer */
     val role: String,
+    /** ISO-3166 alpha-2 country for the flag beside the name; empty = unknown (no flag). */
+    val country: String = "",
     val joinedAtMs: Long = 0L,
     /** The avatar frame this person is wearing; key or absolute URL. */
     val frameUrl: String = "",
@@ -454,6 +456,7 @@ data class LivePersonData(
             fullName = json.str("full_name"),
             avatarUrl = json.str("avatar_url"),
             role = json.str("role", "viewer"),
+            country = json.str("country"),
             joinedAtMs = json.long("joined_at_ms"),
             frameUrl = json.str("frame_url"),
             frameMime = json.str("frame_mime"),

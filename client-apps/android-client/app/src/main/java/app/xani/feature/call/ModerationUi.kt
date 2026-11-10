@@ -34,6 +34,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -68,6 +70,7 @@ import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -136,6 +139,7 @@ internal fun LiveUserSheet(
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+                CountryFlag(user.country)
                 LevelMark(user.senderLevel, rdp(18))
                 if (user.badgeUrl.isNotEmpty()) NameBadge(user.badgeUrl, user.badgeMime, rdp(18))
                 if (targetMod) ModTag()
@@ -531,6 +535,30 @@ internal fun LiveChatReactOverlay(
             onDismiss = { more = false },
         )
     }
+}
+
+/**
+ * A country flag beside a name on the user card. The code is ISO-3166 alpha-2;
+ * the two letters map to the regional-indicator code points that a font draws
+ * as a flag (PK → 🇵🇰) — the same technique as the Live directory tile's flag
+ * and the dial-code picker, so no asset ships and no read happens here. A
+ * blank or non-letter code draws nothing: an unknown country is simply no
+ * flag, never a placeholder box. The glyph is fixed size and sits inline next
+ * to the name; its [contentDescription] is the country's localized name for
+ * screen readers.
+ */
+@Composable
+private fun CountryFlag(iso: String) {
+    val code = iso.trim().uppercase(Locale.US)
+        .takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } } ?: return
+    val flag = buildString { for (c in code) appendCodePoint(0x1F1E6 + (c - 'A')) }
+    val name = Locale("", code).displayCountry.ifBlank { code }
+    XaniText(
+        flag,
+        Type.Label,
+        fontSizeOverride = 15f,
+        modifier = Modifier.semantics { contentDescription = name },
+    )
 }
 
 /** Small green MOD tag beside a moderator's name. */

@@ -534,6 +534,11 @@ type Person struct {
 	// The picture sits next to the name on every surface the person appears.
 	SenderLevel   *levels.View `json:"sender_level,omitempty"`
 	ReceiverLevel *levels.View `json:"receiver_level,omitempty"`
+	// Country: the person's ISO-3166 alpha-2, so a card can draw a flag next
+	// to the name (users.country, the same source the host brief reads).
+	// Additive and optional: older clients ignore it, an empty value is simply
+	// no flag — never a placeholder.
+	Country string `json:"country,omitempty"`
 	// Role: host | guest | viewer.
 	Role       string `json:"role"`
 	JoinedAtMs int64  `json:"joined_at_ms,omitempty"`
@@ -2560,9 +2565,19 @@ func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[i
 	if err != nil {
 		return nil, err
 	}
+	// Country rides alongside the author read, exactly as the host brief does
+	// (hostBriefs). One batched lookup for the ids we did not already have
+	// cached, not a read per person; the result is kept in r.briefs with the
+	// rest of the brief, so a card tap or chat line reuses it.
+	countries, err := s.st.UserCountries(ctx, missing)
+	if err != nil {
+		slog.Warn("live: people countries", "err", err)
+		countries = map[int64]string{}
+	}
 	r.bmu.Lock()
 	for _, id := range missing {
 		p := s.personFrom(ctx, id, authors[id])
+		p.Country = strings.ToUpper(strings.TrimSpace(countries[id]))
 		out[id] = p
 		if len(r.briefs) < maxChatBriefs {
 			r.briefs[id] = p
@@ -2592,7 +2607,7 @@ func (s *Service) levelsOf(ctx context.Context, sent, received int64) (*levels.V
 func hostPerson(h HostBrief) Person {
 	return Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
 		FrameURL: h.FrameURL, FrameMime: h.FrameMime, BadgeURL: h.BadgeURL, BadgeMime: h.BadgeMime,
-		SenderLevel: h.SenderLevel, ReceiverLevel: h.ReceiverLevel}
+		SenderLevel: h.SenderLevel, ReceiverLevel: h.ReceiverLevel, Country: h.Country}
 }
 
 // levelsMoved is called after a gift applied: the two people involved may
