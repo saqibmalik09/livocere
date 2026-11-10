@@ -63,6 +63,7 @@ import app.xani.core.net.Xani
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
+import app.xani.feature.social.RoleTitlesMark
 import app.xani.feature.gamerank.GameRankPane
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
@@ -949,23 +950,14 @@ private fun ProfileHeader(
                     Hit(onClick = onEdit) { ProfileIco.Chevron(ProfileTokens.Muted, rdp(16)) }
                 }
                 if (roleTitles.isNotEmpty()) {
-                    // Current role title(s); tap opens the roles workspace.
-                    Box(
-                        modifier = Modifier
-                            .padding(top = rdp(10))
-                            .clip(RoundedCornerShape(rdp(12)))
-                            .background(ProfileTokens.AccentSoft)
-                            .pressable(onClick = onRoles)
-                            .padding(horizontal = rdp(10), vertical = rdp(4)),
-                    ) {
-                        XaniText(
-                            roleTitles.joinToString(" · "),
-                            Type.LabelBold,
-                            color = ProfileTokens.AccentDeep,
-                            fontSizeOverride = 12f,
-                            maxLines = 1,
-                        )
-                    }
+                    // Current role title(s), each its own pill; tap anywhere on
+                    // the row opens the roles workspace. The shared mark draws
+                    // the pills so the profile and the live cards stay in step.
+                    RoleTitlesMark(
+                        roleTitles,
+                        dark = false,
+                        modifier = Modifier.padding(top = rdp(4)).pressable(onClick = onRoles),
+                    )
                 }
                 // The status line: it used to float over the picture; now it is
                 // the strip under the identity row — same write sheet on tap.

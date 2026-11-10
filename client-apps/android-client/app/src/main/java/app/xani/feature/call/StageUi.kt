@@ -63,6 +63,8 @@ import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.inbox.InboxController
+import app.xani.feature.profile.CopyableHandle
+import app.xani.feature.profile.CopyableUserId
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
@@ -403,7 +405,7 @@ internal fun StagePersonSheet(
     val roomId = LiveSession.state.collectAsState().value?.roomId ?: 0L
     LiveSheet(onClose = onClose) { close ->
         val name = person?.fullName?.takeIf { it.isNotBlank() } ?: p.fullName.ifBlank { p.username }
-        val handle = (person?.username ?: p.username).takeIf { it.isNotBlank() }?.let { "@$it" } ?: ""
+        val username = person?.username ?: p.username
         CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
         if (tab == 1) {
             GiftingPanel(userId = p.id, copy = copy, roomId = roomId, tall = true, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
@@ -422,10 +424,37 @@ internal fun StagePersonSheet(
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
+                CountryFlag(p.country)
                 LevelMark(if (member.seat == 0) p.receiverLevel else p.senderLevel, rdp(18))
                 if (p.badgeUrl.isNotEmpty()) NameBadge(p.badgeUrl, p.badgeMime, rdp(18))
             }
-            if (handle.isNotBlank()) XaniText(handle, Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
+            // Handle and account number, each copyable on its own tap — the
+            // same pair the chat-name card (LiveUserSheet) shows, so a person
+            // opened from a seat or a co-host tile reads and copies exactly
+            // like one opened from a comment. Subdued white on this dark sheet.
+            Row(
+                Modifier.padding(top = rdp(4)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+            ) {
+                CopyableHandle(
+                    copy = copy,
+                    username = username,
+                    onCopied = {},
+                    modifier = Modifier.weight(1f, fill = false),
+                    background = Color.White.copy(alpha = 0.08f),
+                    labelColor = Color.White.copy(alpha = 0.7f),
+                    iconColor = Color.White.copy(alpha = 0.55f),
+                )
+                CopyableUserId(
+                    copy = copy,
+                    userId = p.id,
+                    onCopied = {},
+                    background = Color.White.copy(alpha = 0.08f),
+                    labelColor = Color.White.copy(alpha = 0.7f),
+                    iconColor = Color.White.copy(alpha = 0.55f),
+                )
+            }
             RoleTitlesMark(person?.roleTitles.orEmpty())
             person?.bio?.takeIf { it.isNotBlank() }?.let {
                 XaniText(it, Type.Caption, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 12f, maxLines = 2, align = TextAlign.Center, modifier = Modifier.padding(top = rdp(6)))

@@ -548,7 +548,7 @@ internal fun LiveChatReactOverlay(
  * screen readers.
  */
 @Composable
-private fun CountryFlag(iso: String) {
+internal fun CountryFlag(iso: String) {
     val code = iso.trim().uppercase(Locale.US)
         .takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } } ?: return
     val flag = buildString { for (c in code) appendCodePoint(0x1F1E6 + (c - 'A')) }
