@@ -67,6 +67,9 @@ else
 fi
 
 # ─── 2) sync source into the live app dir ────────────────────────────────────
+# face/venv + face/models are created by face/install.sh (~150MB ONNX + pip).
+# They are NOT in git. Without these excludes, --delete wipes them every
+# deploy → xani-face crash-loops ("activating") → every verify returns busy.
 echo "==> syncing  ${REPO_DIR}  →  ${APP_DIR}"
 if [ "$(readlink -f "$REPO_DIR")" != "$(readlink -f "$APP_DIR")" ]; then
   rsync -a --delete \
@@ -78,6 +81,8 @@ if [ "$(readlink -f "$REPO_DIR")" != "$(readlink -f "$APP_DIR")" ]; then
     --exclude 'dev/pgweb.exe' \
     --exclude 'identity-server' \
     --exclude 'identity-server.new' \
+    --exclude 'face/venv' \
+    --exclude 'face/models' \
     --exclude '.git' \
     "$REPO_DIR/" "$APP_DIR/"
 else
@@ -386,8 +391,29 @@ elif systemctl list-unit-files "${FACE_SERVICE}.service" >/dev/null 2>&1 \
     sleep 1
   done
   if [ "$FACE_OK" != "1" ]; then
-    echo "WARN: ${FACE_SERVICE} not healthy on :${FACE_PORT} — face verify will show busy until it is." >&2
-    journalctl -u "$FACE_SERVICE" -n 40 --no-pager >&2 || true
+    FACE_INSTALL="${APP_DIR}/face/install.sh"
+    if [ ! -x "$FACE_INSTALL" ] && [ -f "$FACE_INSTALL" ]; then
+      chmod +x "$FACE_INSTALL" || true
+    fi
+    if [ -f "$FACE_INSTALL" ]; then
+      echo "==> ${FACE_SERVICE} unhealthy — re-running face/install.sh (models/venv may have been wiped)" >&2
+      journalctl -u "$FACE_SERVICE" -n 40 --no-pager >&2 || true
+      bash "$FACE_INSTALL" || true
+      systemctl restart "$FACE_SERVICE" || true
+      FACE_OK=0
+      for _ in $(seq 1 45); do
+        if curl -fsS --max-time 2 "http://127.0.0.1:${FACE_PORT}/healthz" >/dev/null 2>&1; then
+          FACE_OK=1
+          echo "OK  ${FACE_SERVICE} healthz (after reinstall)"
+          break
+        fi
+        sleep 1
+      done
+    fi
+    if [ "$FACE_OK" != "1" ]; then
+      echo "WARN: ${FACE_SERVICE} not healthy on :${FACE_PORT} — face verify will show busy until it is." >&2
+      journalctl -u "$FACE_SERVICE" -n 40 --no-pager >&2 || true
+    fi
   fi
 else
   echo "==> ${FACE_SERVICE}: unit not installed — skip (run backend-services/face/install.sh once)"
