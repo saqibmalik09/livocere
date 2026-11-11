@@ -232,14 +232,9 @@ fun MainShell() {
                 RolesRouter.openJoin(route.code, route.roleSlug)
             }
             is PushRoute.Live -> {
-                // Home owns the viewer. Clearing the profile here uncovered the
-                // search overlay before the room existed: the tap looked like it
-                // bounced back to search, and a viewer composed under that
-                // overlay played the broadcast with nothing on screen.
-                // Home dismisses the sheet in the same frame it shows the viewer.
+                PersonRouter.clear()
                 go(fallbackTab)
-                if (canHome) PushRouter.liveRequest.value = route.roomId
-                else PersonRouter.clear()
+                PushRouter.liveRequest.value = route.roomId
             }
             PushRoute.Home -> go(fallbackTab)
         }

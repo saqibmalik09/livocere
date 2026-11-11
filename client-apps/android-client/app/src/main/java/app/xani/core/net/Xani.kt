@@ -3,7 +3,6 @@ package app.xani.core.net
 import android.content.Context
 import app.xani.BuildConfig
 import app.xani.core.isolate.CrashLog
-import app.xani.i18n.AppLang
 import app.xani.core.media.AssetCache
 import app.xani.feature.call.CallController
 import app.xani.feature.call.LiveSession
@@ -102,9 +101,6 @@ object Xani {
     /** Typed organisation roles: memberships, upline/downline, referral codes, approvals. */
     val roles: RolesApi get() = RolesApi(api)
 
-    /** Face verification: challenge, capture upload, status. */
-    val face: FaceApi get() = FaceApi(api)
-
     /** Typed call and live signalling endpoints bound to the live session. */
     val calls: CallApi get() = CallApi(api)
 
@@ -141,38 +137,11 @@ object Xani {
     /** Typed coin-seller endpoints: the seller hub and the user-side list. */
     val sellers: SellerApi get() = SellerApi(api)
 
-    /** User → user transfers: my rule, sends, history and disputes. */
-    val transfers: TransferApi get() = TransferApi(api)
-
-    /** Currency exchange with the system: pairs, conversions and history. */
-    val exchange: ExchangeApi get() = ExchangeApi(api)
-
-    /** Live leaderboards: top gift senders, hosts and agencies per period. */
-    val leaderboard: LeaderboardApi get() = LeaderboardApi(api)
-
-    /** Creator rewards: post-gift earnings, milestone bonuses, claim. */
-    val creator: CreatorApi get() = CreatorApi(api)
-
-    /** Paid chat & calls: my policy card, own rates, earnings record and claims. */
-    val paid: PaidContactApi get() = PaidContactApi(api)
-
-    /** Role commission: programs this account's roles qualify for, downline, claims. */
-    val commission: CommissionApi get() = CommissionApi(api)
-
-    /** Game winning ranking: level on game winnings, progress, reward claims. */
-    val gameRank: GameRankApi get() = GameRankApi(api)
-
-    /** Management: downline counts and gift sending/receiving for any non-user role. */
-    val team: TeamApi get() = TeamApi(api)
-
     /** In-app moderation: capture grants, mic, warnings, block/unblock. */
     val mod: ModApi get() = ModApi(api)
 
     /** Find friends: opt-in contact matching (hashes only, never raw contacts). */
     val contacts: ContactsApi get() = ContactsApi(api)
-
-    /** Reports the reason for the last process death (see CrashLog). */
-    val diagnostics: DiagnosticsApi get() = DiagnosticsApi(api)
 
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
@@ -182,7 +151,6 @@ object Xani {
             // Before anything else: a death during startup is the one we most
             // need the reason for.
             CrashLog.install(app)
-            AppLang.attach(app)
             deviceKey = DeviceIdentity.key(app)
             google = googleProvider
             api = ApiClient(baseUrl = baseUrl(), userAgent = userAgent(), appVersion = AppGate.version)

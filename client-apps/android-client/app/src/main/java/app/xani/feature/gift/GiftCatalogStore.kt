@@ -66,9 +66,7 @@ internal object GiftCatalogStore {
         for (c in data.categories) {
             for (g in c.gifts) {
                 if (n++ >= 16) return
-                val listing = giftImageUrl(g.listingUrl)
-                if (listing.endsWith(".svga", true)) SvgaLoader.prefetch(listing)
-                else ImageLoader.prefetch(listing, LISTING_EDGE)
+                ImageLoader.prefetch(giftImageUrl(g.listingUrl), LISTING_EDGE)
             }
         }
     }
@@ -76,7 +74,6 @@ internal object GiftCatalogStore {
     /** A gift the user is about to send: get its heavy assets to disk now. */
     fun warm(gift: app.xani.core.net.GiftData) {
         if (gift.isSvga) SvgaLoader.prefetch(gift.animationUrl)
-        if (gift.listingUrl.endsWith(".svga", true)) SvgaLoader.prefetch(giftImageUrl(gift.listingUrl))
         if (gift.isLottie) LottieLoader.prefetch(giftImageUrl(gift.animationUrl))
         if (gift.isAnimatedImage) app.xani.core.media.AssetCache.prefetch(giftImageUrl(gift.animationUrl))
         if (gift.soundUrl.isNotEmpty()) GiftSound.prefetch(gift.soundUrl)

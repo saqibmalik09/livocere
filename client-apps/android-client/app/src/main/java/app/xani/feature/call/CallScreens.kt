@@ -81,45 +81,18 @@ internal fun callStatus(ui: CallUi, copy: Copy): Pair<String, Color> {
         CallPhase.Connecting -> copy.t(Copy.InboxConnecting) to dim
         CallPhase.Connected -> "%02d:%02d".format(secs / 60, secs % 60) to dim
         CallPhase.Reconnecting -> copy.t(Copy.CallReconnecting) to Amber
-        // A refusal the server spelled out (not enough coins) beats the generic
-        // "Call failed": the user learns exactly what to do.
-        CallPhase.Ended -> if (ui.outcome == CallOutcome.Failed && ui.refusal.isNotBlank()) {
-            ui.refusal to Color(0xFFFCA5A5)
-        } else {
-            copy.t(
-                when (ui.outcome) {
-                    CallOutcome.Busy -> Copy.CallBusy
-                    CallOutcome.NoAnswer -> Copy.CallNoAnswer
-                    CallOutcome.Declined -> Copy.CallDeclined
-                    CallOutcome.Lost -> Copy.CallLost
-                    CallOutcome.Failed -> Copy.CallFailed
-                    CallOutcome.Unavailable -> Copy.CallUnavailable
-                    CallOutcome.Missed -> Copy.CallMissed
-                    CallOutcome.NoFunds -> if (ui.payer) Copy.CallNoFundsMine else Copy.CallNoFundsTheirs
-                    else -> Copy.CallEnded
-                },
-            ) to if (ui.outcome == CallOutcome.Ended) dim else Color(0xFFFCA5A5)
-        }
-    }
-}
-
-/**
- * Paid calls, under the clock: the quoted rate and what has moved so far —
- * "5 coins/min · 15 coins so far", "Free minute" while the promo covers it,
- * or "You've earned 12 diamonds" on the receiving side. Nothing when free.
- */
-internal fun callCostLine(ui: CallUi, copy: Copy): String {
-    val bill = ui.bill
-    if (ui.earnedSoFar > 0L && !ui.payer) {
-        return copy.t(Copy.CallEarnedSoFar, "n" to ui.earnedSoFar.toString())
-    }
-    if (bill == null || bill.amount <= 0L || !ui.payer) return ""
-    val unit = copy.t(if (bill.unit == "call") Copy.PaidUnitCall else Copy.PaidUnitMinute)
-    val rate = "${bill.amount} ${bill.currency}/$unit"
-    return when {
-        ui.paidSoFar > 0L -> copy.t(Copy.CallPaidSoFar, "rate" to rate, "n" to "${ui.paidSoFar} ${bill.currency}")
-        ui.promoUnits > 0 && ui.inMedia -> copy.t(Copy.CallPromoFree, "rate" to rate)
-        else -> rate
+        CallPhase.Ended -> copy.t(
+            when (ui.outcome) {
+                CallOutcome.Busy -> Copy.CallBusy
+                CallOutcome.NoAnswer -> Copy.CallNoAnswer
+                CallOutcome.Declined -> Copy.CallDeclined
+                CallOutcome.Lost -> Copy.CallLost
+                CallOutcome.Failed -> Copy.CallFailed
+                CallOutcome.Unavailable -> Copy.CallUnavailable
+                CallOutcome.Missed -> Copy.CallMissed
+                else -> Copy.CallEnded
+            },
+        ) to if (ui.outcome == CallOutcome.Ended) dim else Color(0xFFFCA5A5)
     }
 }
 
@@ -172,10 +145,6 @@ fun AudioCallScreen(ui: CallUi, copy: Copy, device: DeviceClass) {
                     }
                     Spacer(Modifier.height(rdp(16)))
                     XaniText(status, Type.Label, color = statusColor)
-                    val cost = callCostLine(ui, copy)
-                    if (cost.isNotEmpty()) {
-                        XaniText(cost, Type.Micro, color = Color(0xFFFCD34D), fontSizeOverride = 11f)
-                    }
                     if (ui.participants.size > 1) {
                         XaniText(
                             copy.t(Copy.CallInCall, "n" to (ui.participants.size + 1).toString()),
@@ -254,10 +223,6 @@ fun VideoCallScreen(ui: CallUi, copy: Copy) {
                     Spacer(Modifier.height(rdp(10)))
                     XaniText(ui.peer.name, Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
                     XaniText(copy.t(Copy.InboxEncrypted), Type.Micro, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 11f)
-                    val cost = callCostLine(ui, copy)
-                    if (cost.isNotEmpty()) {
-                        XaniText(cost, Type.Micro, color = Color(0xFFFCD34D), fontSizeOverride = 11f)
-                    }
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(rdp(12))) {
                     Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {

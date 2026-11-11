@@ -33,14 +33,9 @@ data class Balance(
 data class ProfileData(
     val id: Long = 0,
     val username: String = "",
-    /** ISO2 of the account's region; "" when never set. */
-    val country: String = "",
-    val countryId: Int = 0,
     val fullName: String = "",
     val email: String = "",
     val emailVerified: Boolean = false,
-    /** Passed face verification (the ID-check badge). */
-    val faceVerified: Boolean = false,
     val avatarUrl: String = "",
     val bio: String = "",
     val status: String = "",
@@ -70,12 +65,9 @@ data class ProfileData(
         "receiver_level" to receiverLevel?.toJson(),
         "id" to id.toString(),
         "username" to username,
-        "country" to country,
-        "country_id" to countryId,
         "full_name" to fullName,
         "email" to email,
         "email_verified" to emailVerified,
-        "face_verified" to faceVerified,
         "avatar_url" to avatarUrl,
         "bio" to bio,
         "status" to status,
@@ -96,12 +88,9 @@ data class ProfileData(
         fun from(json: JSONObject) = ProfileData(
             id = json.id("id"),
             username = json.str("username"),
-            country = json.str("country"),
-            countryId = json.int("country_id"),
             fullName = json.str("full_name"),
             email = json.str("email"),
             emailVerified = json.bool("email_verified"),
-            faceVerified = json.bool("face_verified"),
             avatarUrl = json.str("avatar_url"),
             bio = json.str("bio"),
             status = json.str("status"),
@@ -161,8 +150,6 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         status: String? = null,
         location: String? = null,
         gender: String? = null,
-        /** ISO2 from [app.xani.feature.auth.help.DialCountries], e.g. "BD". Not sent when null; "" clears it. */
-        country: String? = null,
     ): ApiResponse<ProfileData> = api.post(
         "/v1/profile/update",
         jsonOf(
@@ -171,7 +158,6 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             "status" to status,
             "location" to location,
             "gender" to gender,
-            "country" to country,
         ),
         authenticated = true,
     ) { data -> ProfileData.from(data.obj("profile") ?: JSONObject()) }
@@ -232,7 +218,6 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onVersion: () -> Unit = {},
         onReward: (RewardToast) -> Unit = {},
         onGifting: (GiftingUserEvent) -> Unit = {},
-        onPaid: (PaidChargeEvent) -> Unit = {},
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
@@ -261,9 +246,6 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             // A gift reached me / left me: the engine's per-user frame with
             // the new day totals, so statements move without a re-read.
             "gift_received", "gift_sent" -> onGifting(GiftingUserEvent.from(name, data))
-            // A paid message / call minute was charged on one of my chats:
-            // the thread banner, the call's cost line and My earnings move at once.
-            "paid_charge" -> onPaid(PaidChargeEvent.from(data))
             // Chat rides the same connection: one socket per device.
             else -> when {
                 name.startsWith("chat_") -> onChat(name, data)

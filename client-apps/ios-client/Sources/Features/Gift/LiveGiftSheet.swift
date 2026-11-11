@@ -77,12 +77,6 @@ struct LiveGiftSheet: View {
     @State private var ring: CGFloat = 0
     @State private var comboTask: Task<Void, Never>?
     @State private var tokens: [Int] = []
-    /// How many of the selected gift one tap sends. Lucky gifts ignore this
-    /// and always send one at a time; a combo tap on a normal gift re-sends
-    /// the same qty.
-    @State private var qty = 1
-    @State private var qtyOpen = false
-    @State private var qtyCustom = ""
 
     private var catalog: GiftCatalogData { store.catalog }
 
@@ -99,16 +93,6 @@ struct LiveGiftSheet: View {
     }
     private var selectedLeaf: GiftLeafData? { leaves.first { $0.id == selectedId } }
     private var selected: GiftData? { selectedLeaf?.gift }
-    /// Lucky (category or gift) sends one at a time; everything else uses ×N.
-    private var selectedLucky: Bool {
-        guard let g = selected else { return false }
-        if g.lucky { return true }
-        guard let root = roots.first(where: { $0.id == categoryId }) else { return false }
-        if root.lucky { return true }
-        if subId != 0, let sub = root.children.first(where: { $0.id == subId }), sub.lucky { return true }
-        return false
-    }
-    private var effectiveQty: Int { selectedLucky ? 1 : max(1, qty) }
     private var coins: Int64 { max(0, profile.coins - pending.values.reduce(0, +)) }
     private var me: Int64 { Xani.currentUserId }
 
@@ -116,9 +100,7 @@ struct LiveGiftSheet: View {
         ZStack(alignment: .bottom) {
             Color.black.opacity(0.35 * (1 - min(1, Double(max(0, dragY)) / 320)))
                 .ignoresSafeArea()
-                .onTapGesture {
-                    if qtyOpen { qtyOpen = false } else { onClose() }
-                }
+                .onTapGesture(perform: onClose)
             VStack(spacing: 0) {
                 Capsule().fill(Color.white.opacity(0.2)).frame(width: 36 * scale, height: 4 * scale).padding(.top, 10 * scale)
                 receiverRow
@@ -151,32 +133,6 @@ struct LiveGiftSheet: View {
                         }
                     }
             )
-
-            if qtyOpen {
-                VStack(spacing: 0) {
-                    Color.black.opacity(0.001)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onTapGesture { qtyOpen = false }
-                    Color.clear.frame(height: 62 * scale + max(insets.bottom, 8 * scale))
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    QtyMenu(
-                        qty: qty,
-                        custom: qtyCustom,
-                        placeholder: Copy.t(.liveGiftQtyCustom),
-                        onPreset: { qty = $0; qtyCustom = ""; qtyOpen = false },
-                        onCustom: { text in
-                            let digits = String(text.filter(\.isNumber).prefix(9))
-                            qtyCustom = digits
-                            if let n = Int(digits), n >= 1 { qty = n }
-                        },
-                        onDone: { qtyOpen = false }
-                    )
-                    .padding(.trailing, 104 * scale)
-                    .padding(.bottom, 62 * scale + max(insets.bottom, 8 * scale))
-                }
-                .zIndex(2)
-            }
 
             if let d = dialog {
                 GiftModal(
@@ -214,10 +170,6 @@ struct LiveGiftSheet: View {
                     dialog = .notEnough(gift: g?.title ?? "", price: g?.coinPrice ?? 0)
                 case "too_fast":
                     dialog = .failed(message: Copy.t(.liveGiftTooFast), retry: true)
-                case "invalid_count":
-                    qty = 1
-                    qtyCustom = ""
-                    dialog = .failed(message: f.message.isEmpty ? Copy.t(.liveGiftTooMany) : f.message, retry: false)
                 case let code where code.hasPrefix("gift_"):
                     // A rule refused it: say why in the server's words and
                     // re-read the tree so the grid shows the lock.
@@ -291,19 +243,16 @@ struct LiveGiftSheet: View {
             dialog = .locked(message: leaf.state.text.isEmpty ? Copy.t(.liveGiftLockedTitle) : leaf.state.text)
             return
         }
-        qtyOpen = false
-        let sendQty = effectiveQty
-        let required = g.coinPrice * Int64(sendQty)
         // Refuse locally only on a balance the server has actually told us;
         // an unknown balance goes to the ledger, which is the only judge.
-        if profile.balanceKnown, coins < required {
+        if profile.balanceKnown, coins < g.coinPrice {
             combo = 0
             dialog = .notEnough(gift: g.title, price: g.coinPrice)
             return
         }
         let next = (combo > 0 && comboGift == g.id) ? combo + 1 : 1
-        guard let clientId = LiveSession.shared.sendGift(g, receiverId: receiverId, combo: next, count: sendQty) else { return }
-        pending[clientId] = required
+        guard let clientId = LiveSession.shared.sendGift(g, receiverId: receiverId, combo: next) else { return }
+        pending[clientId] = g.coinPrice
         combo = next
         comboGift = g.id
         comboTask?.cancel()
@@ -364,8 +313,6 @@ struct LiveGiftSheet: View {
                         categoryId = c.id; subId = 0
                         let g = c.allGifts
                         selectedId = g.first { $0.state.allowed }?.id ?? g.first?.id ?? 0
-                        combo = 0
-                        qty = 1; qtyOpen = false; qtyCustom = ""
                     }) {
                         VStack(spacing: 0) {
                             AppText(c.lucky ? "🍀 " + c.title : c.title, style: Type.labelBold,
@@ -386,14 +333,12 @@ struct LiveGiftSheet: View {
     private func subRow(_ root: GiftCategoryNode) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8 * scale) {
-                subPill(Copy.t(.liveAll), on: subId == 0) { subId = 0; combo = 0; qty = 1; qtyOpen = false; qtyCustom = "" }
+                subPill(Copy.t(.liveAll), on: subId == 0) { subId = 0 }
                 ForEach(root.children) { c in
                     subPill(c.lucky ? "🍀 " + c.title : c.title, on: subId == c.id) {
                         subId = c.id
                         let g = c.allGifts
                         if !g.contains(where: { $0.id == selectedId }) { selectedId = g.first { $0.state.allowed }?.id ?? g.first?.id ?? 0 }
-                        combo = 0
-                        qty = 1; qtyOpen = false; qtyCustom = ""
                     }
                 }
             }
@@ -435,7 +380,6 @@ struct LiveGiftSheet: View {
                             } else if selectedId == g.id, combo > 0 {
                                 send()
                             } else {
-                                if selectedId != g.id { qty = 1; qtyOpen = false; qtyCustom = "" }
                                 selectedId = g.id; combo = 0
                             }
                         }
@@ -467,16 +411,6 @@ struct LiveGiftSheet: View {
             }
             .buttonStyle(.plain)
             Spacer()
-            if !selectedLucky, selected != nil, combo == 0 {
-                Button(action: { qtyOpen.toggle() }) {
-                    AppText("×\(qty)", style: Type.labelBold, color: .white, sizeOverride: 13)
-                        .padding(.horizontal, 11 * scale)
-                        .padding(.vertical, 8 * scale)
-                        .background(qtyOpen ? Color(rgb: 0x8B5CF6).opacity(0.2) : Color.white.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
             if combo > 0, let g = selected, comboGift == g.id {
                 ComboButton(count: combo, ring: ring, onTap: send)
             } else {
@@ -650,50 +584,6 @@ private struct GiftCell: View {
             .animation(.spring(response: 0.3, dampingFraction: 0.6), value: selected)
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// Quantity presets + a custom field, as a dropdown above the ×N chip.
-private let giftQtyPresets = [5, 10, 33, 50, 100]
-
-private struct QtyMenu: View {
-    let qty: Int
-    let custom: String
-    let placeholder: String
-    var onPreset: (Int) -> Void
-    var onCustom: (String) -> Void
-    var onDone: () -> Void
-    @Environment(\.uiScale) private var scale
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(giftQtyPresets, id: \.self) { preset in
-                let on = qty == preset && custom.isEmpty
-                Button(action: { onPreset(preset) }) {
-                    AppText("×\(preset)", style: Type.labelBold, color: .white, sizeOverride: 13)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14 * scale)
-                        .padding(.vertical, 9 * scale)
-                        .background(on ? Color(rgb: 0x8B5CF6).opacity(0.2) : Color.clear)
-                }
-                .buttonStyle(.plain)
-            }
-            TextField(placeholder, text: Binding(get: { custom }, set: onCustom))
-                .keyboardType(.numberPad)
-                .submitLabel(.done)
-                .foregroundColor(.white)
-                .font(.system(size: 13 * scale, weight: .semibold))
-                .padding(.horizontal, 14 * scale)
-                .padding(.vertical, 7 * scale)
-                .onSubmit(onDone)
-        }
-        .frame(width: 134 * scale)
-        .background(Color(rgb: 0x1C1324))
-        .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
-                .stroke(Color.white.opacity(0.10), lineWidth: 1)
-        )
     }
 }
 

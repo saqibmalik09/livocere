@@ -21,8 +21,6 @@ data class SellerTotalsData(
     val sendCount: Long,
     val toppedUp: Long,
     val received: Long,
-    val payrollTotal: Long = 0,
-    val payrollCount: Long = 0,
 ) {
     companion object {
         val Zero = SellerTotalsData(0, 0, 0, 0, 0, 0, 0)
@@ -31,7 +29,6 @@ data class SellerTotalsData(
             sentMonth = json.long("sent_month"), sentTotal = json.long("sent_total"),
             sendCount = json.long("send_count"), toppedUp = json.long("topped_up"),
             received = json.long("received"),
-            payrollTotal = json.long("payroll_total"), payrollCount = json.long("payroll_count"),
         )
     }
 }
@@ -45,7 +42,6 @@ data class SellerMeData(
     val canSend: Boolean,
     val whatsapp: String,
     val accountNo: String,
-    val payrollEnabled: Boolean,
     val minSend: Long,
     val maxSend: Long,
     val maxPerUserDay: Long,
@@ -73,7 +69,6 @@ data class SellerMeData(
                 isSeller = json.bool("is_seller"), sellersEnabled = json.bool("sellers_enabled"),
                 active = json.bool("active"), canSend = json.bool("can_send"),
                 whatsapp = json.str("whatsapp"), accountNo = json.str("account_no"),
-                payrollEnabled = json.bool("payroll_enabled"),
                 minSend = json.long("min_send"), maxSend = json.long("max_send"),
                 maxPerUserDay = json.long("max_per_user_day"), feeBps = json.long("fee_bps"),
                 debitCurrency = json.str("debit_currency").ifEmpty { "beans" },
@@ -242,14 +237,13 @@ data class PublicSellerData(
     val whatsapp: String,
     val accountNo: String,
     val sentCount: Long,
-    val payrollEnabled: Boolean,
 ) {
     companion object {
         fun from(json: JSONObject) = PublicSellerData(
             userId = json.id("user_id"), username = json.str("username"),
             fullName = json.str("full_name"), avatarUrl = json.str("avatar_url"),
             whatsapp = json.str("whatsapp"), accountNo = json.str("account_no"),
-            sentCount = json.long("sent_count"), payrollEnabled = json.bool("payroll_enabled"),
+            sentCount = json.long("sent_count"),
         )
     }
 }
@@ -267,108 +261,15 @@ data class SellerListData(
     val creditCurrency: String,
     val minSend: Long,
     val maxSend: Long,
-    val payrollOpen: Boolean,
-    val payrollMin: Long,
-    val payrollMax: Long,
-    val payrollClosedMessage: String,
 ) {
     companion object {
-        fun from(json: JSONObject): SellerListData {
-            val pay = json.obj("payroll")
-            val window = pay?.obj("window")
-            return SellerListData(
-                enabled = json.bool("enabled"),
-                sellers = json.objects("sellers").map(PublicSellerData::from),
-                requestMode = json.str("request_mode"), canRequest = json.bool("can_request"),
-                screenshotRequired = json.bool("screenshot_required"), policy = json.str("policy"),
-                creditCurrency = json.str("credit_currency").ifEmpty { "coins" },
-                minSend = json.long("min_send"), maxSend = json.long("max_send"),
-                payrollOpen = window?.bool("open", true) ?: true,
-                payrollMin = pay?.long("min_diamonds") ?: 0L,
-                payrollMax = pay?.long("max_diamonds") ?: 0L,
-                payrollClosedMessage = window?.str("message").orEmpty(),
-            )
-        }
-    }
-}
-
-/** A user's diamond withdraw to one seller. */
-@Immutable
-data class SellerPayrollData(
-    val id: Long,
-    val sellerId: Long,
-    val userId: Long,
-    val diamonds: Long,
-    val channel: String,
-    val extraMethodName: String,
-    val extraAccountNo: String,
-    val note: String,
-    val status: String,
-    val decisionNote: String,
-    val screenshotUrl: String,
-    val paymentScreenshotUrl: String,
-    val createdAtMs: Long,
-    val decidedAtMs: Long,
-    val username: String,
-    val fullName: String,
-    val avatarUrl: String,
-    val sellerUsername: String,
-    val sellerName: String,
-    val sellerAvatar: String,
-) {
-    companion object {
-        fun from(json: JSONObject) = SellerPayrollData(
-            id = json.id("id"), sellerId = json.id("seller_id"), userId = json.id("user_id"),
-            diamonds = json.long("diamonds"), channel = json.str("channel"),
-            extraMethodName = json.str("extra_method_name"), extraAccountNo = json.str("extra_account_no"),
-            note = json.str("note"), status = json.str("status"), decisionNote = json.str("decision_note"),
-            screenshotUrl = json.str("screenshot_url"), paymentScreenshotUrl = json.str("payment_screenshot_url"),
-            createdAtMs = json.long("created_at_ms"), decidedAtMs = json.long("decided_at_ms"),
-            username = json.str("username"), fullName = json.str("full_name"), avatarUrl = json.str("avatar_url"),
-            sellerUsername = json.str("seller_username"), sellerName = json.str("seller_name"),
-            sellerAvatar = json.str("seller_avatar"),
-        )
-    }
-}
-
-@Immutable
-data class SellerPayrollPageData(val items: List<SellerPayrollData>, val nextCursor: String) {
-    companion object {
-        fun from(json: JSONObject) = SellerPayrollPageData(
-            items = json.objects("items").map(SellerPayrollData::from),
-            nextCursor = json.str("next_cursor"),
-        )
-    }
-}
-
-@Immutable
-data class SellerPayrollMessageData(
-    val id: Long,
-    val senderId: Long,
-    val sender: String,
-    val system: Boolean,
-    val body: String,
-    val screenshotUrl: String,
-    val createdAtMs: Long,
-) {
-    companion object {
-        fun from(json: JSONObject) = SellerPayrollMessageData(
-            id = json.id("id"), senderId = json.id("sender_id"), sender = json.str("sender"),
-            system = json.bool("system"), body = json.str("body"), screenshotUrl = json.str("screenshot_url"),
-            createdAtMs = json.long("created_at_ms"),
-        )
-    }
-}
-
-@Immutable
-data class SellerPayrollDetailData(
-    val request: SellerPayrollData,
-    val messages: List<SellerPayrollMessageData>,
-) {
-    companion object {
-        fun from(json: JSONObject) = SellerPayrollDetailData(
-            request = SellerPayrollData.from(json.obj("request") ?: JSONObject()),
-            messages = json.objects("messages").map(SellerPayrollMessageData::from),
+        fun from(json: JSONObject) = SellerListData(
+            enabled = json.bool("enabled"),
+            sellers = json.objects("sellers").map(PublicSellerData::from),
+            requestMode = json.str("request_mode"), canRequest = json.bool("can_request"),
+            screenshotRequired = json.bool("screenshot_required"), policy = json.str("policy"),
+            creditCurrency = json.str("credit_currency").ifEmpty { "coins" },
+            minSend = json.long("min_send"), maxSend = json.long("max_send"),
         )
     }
 }
@@ -517,52 +418,6 @@ class SellerApi internal constructor(private val api: ApiClient) {
 
     suspend fun myRequests(beforeId: Long = 0L, limit: Int = 50): ApiResponse<SellerRequestPageData> =
         api.get("/v1/me/seller-requests", page(beforeId, limit), authenticated = true) { SellerRequestPageData.from(it) }
-
-    suspend fun createPayroll(
-        sellerId: Long,
-        diamonds: Long,
-        channel: String,
-        methodName: String,
-        accountNo: String,
-        note: String,
-        screenshotKey: String,
-        clientId: String,
-    ): ApiResponse<SellerPayrollData> =
-        api.post(
-            "/v1/sellers/$sellerId/payroll",
-            jsonOf(
-                "diamonds" to diamonds, "channel" to channel,
-                "extra_method_name" to methodName, "extra_account_no" to accountNo,
-                "note" to note, "screenshot_key" to screenshotKey, "client_id" to clientId,
-            ),
-            authenticated = true,
-        ) { SellerPayrollData.from(it) }
-
-    suspend fun myPayroll(beforeId: Long = 0L, limit: Int = 50): ApiResponse<SellerPayrollPageData> =
-        api.get("/v1/me/seller-payroll", page(beforeId, limit), authenticated = true) { SellerPayrollPageData.from(it) }
-
-    suspend fun sellerPayroll(status: String = "", beforeId: Long = 0L, limit: Int = 50): ApiResponse<SellerPayrollPageData> {
-        val q = HashMap(page(beforeId, limit))
-        if (status.isNotEmpty()) q["status"] = status
-        return api.get("/v1/seller/payroll", q, authenticated = true) { SellerPayrollPageData.from(it) }
-    }
-
-    suspend fun payroll(id: Long): ApiResponse<SellerPayrollDetailData> =
-        api.get("/v1/seller-payroll/$id", authenticated = true) { SellerPayrollDetailData.from(it) }
-
-    suspend fun replyPayroll(id: Long, body: String, screenshotKey: String = ""): ApiResponse<SellerPayrollMessageData> =
-        api.post(
-            "/v1/seller-payroll/$id/messages",
-            jsonOf("body" to body, "screenshot_key" to screenshotKey),
-            authenticated = true,
-        ) { SellerPayrollMessageData.from(it) }
-
-    suspend fun decidePayroll(id: Long, approve: Boolean, note: String = "", screenshotKey: String = ""): ApiResponse<SellerPayrollData> =
-        api.post(
-            "/v1/seller/payroll/$id/${if (approve) "approve" else "reject"}",
-            jsonOf("note" to note, "screenshot_key" to screenshotKey),
-            authenticated = true,
-        ) { SellerPayrollData.from(it) }
 
     // ─── disputes ─────────────────────────────────────────────────────────────
 

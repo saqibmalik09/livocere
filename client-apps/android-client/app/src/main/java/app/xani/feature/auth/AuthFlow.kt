@@ -135,7 +135,6 @@ fun AuthFlow(
         AuthRoute.Choice -> AuthChoiceScreen(
             appName = brand.name,
             busy = controller.busy,
-            busyProvider = controller.busyProvider,
             error = controller.error,
             onEmail = {
                 controller.clearMessages()
@@ -156,8 +155,9 @@ fun AuthFlow(
             onBack = { route = AuthRoute.Choice },
             onHelp = { help = HelpRoute.Faq.name },
             onSubmit = { form ->
-                controller.signUp(context, form) {
-                    enterApp()
+                controller.signUp(context, form) { email ->
+                    otpDestination = maskDestination(email)
+                    route = AuthRoute.VerifyOtp
                 }
             },
         )
@@ -165,7 +165,6 @@ fun AuthFlow(
         AuthRoute.LogIn -> LogInScreen(
             appName = brand.name,
             busy = controller.busy,
-            busyProvider = controller.busyProvider,
             error = controller.error,
             onBack = { route = AuthRoute.Choice },
             onSignUp = {
@@ -299,7 +298,6 @@ private fun AddAccountGate(
         else -> LogInScreen(
             appName = brandName,
             busy = controller.busy,
-            busyProvider = controller.busyProvider,
             error = controller.error,
             onBack = onCancel,
             onSignUp = {

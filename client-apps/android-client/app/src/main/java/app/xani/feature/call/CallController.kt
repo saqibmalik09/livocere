@@ -15,7 +15,6 @@ import app.xani.core.net.CallData
 import app.xani.core.net.CallEvent
 import app.xani.core.net.IceConfigData
 import app.xani.core.net.LiveFeed
-import app.xani.core.net.PaidChargeEvent
 import app.xani.core.net.RoomJoinData
 import app.xani.core.net.Xani
 import app.xani.feature.call.rtc.RtcEngineFactory
@@ -94,9 +93,6 @@ object CallController {
         app = context.applicationContext
         audio = CallAudio(app)
         scope.launch { LiveFeed.call.collect { runFeature(Unit) { onEvent(it) } } }
-        // Paid calls: each charged unit (the call, or one minute) lands here so
-        // the screen's cost line moves without a request.
-        scope.launch { LiveFeed.paid.collect { runFeature(Unit) { onPaidCharge(it) } } }
         // The stream came back after a gap: ask the server whether the call
         // survived — or, with no call up, whether one started ringing while we
         // were away (the invite frame went to a stream that did not exist yet).
@@ -137,13 +133,10 @@ object CallController {
             if (mine != session) return@launch
             val data = r.value
             if (!r.ok || data == null) {
-                // The server's sentence ("Calling @x costs 5 coins per minute.
-                // You have 2 coins.") is the clearest thing to show; keep it.
-                if (r.code == "insufficient_funds") update { it.copy(refusal = r.message) }
                 finish(outcomeFor(r)); return@launch
             }
             ice = data.ice
-            update { it.copy(callId = data.call.id, mode = data.call.mode, participants = joined(data.call), bill = data.bill) }
+            update { it.copy(callId = data.call.id, mode = data.call.mode, participants = joined(data.call)) }
             startRingTimer(RING_TIMEOUT_MS)
             CallService.ensureRunning(app)
             if (data.room != null) {
@@ -184,7 +177,7 @@ object CallController {
                 finish(if (r.statusCode == 410) CallOutcome.Missed else outcomeFor(r)); return@launch
             }
             ice = data.ice
-            update { it.copy(mode = data.call.mode, participants = joined(data.call), bill = data.bill) }
+            update { it.copy(mode = data.call.mode, participants = joined(data.call)) }
             CallService.ensureRunning(app)
             if (data.room != null) {
                 // Converted to a room while ringing: the early peer is not needed.
@@ -322,7 +315,7 @@ object CallController {
             }
             is CallEvent.Room -> if (ui != null && ui.inMedia) migrateToRoom(e.room)
             is CallEvent.LiveViewers, is CallEvent.LiveGuest, is CallEvent.LiveEnded,
-            is CallEvent.LiveDirectory, is CallEvent.LiveHost, is CallEvent.LiveKeepOpen, is CallEvent.LiveChat,
+            is CallEvent.LiveDirectory, is CallEvent.LiveHost, is CallEvent.LiveChat,
             is CallEvent.LiveStageRequest, is CallEvent.LiveStageDenied, is CallEvent.LiveStageOff,
             is CallEvent.LivePkInvite, is CallEvent.LivePkStart,
             is CallEvent.LiveKicked, is CallEvent.LiveMuted, is CallEvent.LiveMods,
@@ -745,14 +738,7 @@ object CallController {
         teardown()
         _state.value = ui.copy(phase = CallPhase.Ended, outcome = outcome, minimized = false)
         clearTimer = scope.launch {
-            // A money message ("costs 5 coins per minute, you have 2") needs
-            // reading time; the usual outcomes clear quickly.
-            val linger = when {
-                outcome == CallOutcome.Ended -> 1_200L
-                outcome == CallOutcome.NoFunds || ui.refusal.isNotBlank() -> 3_500L
-                else -> 1_800L
-            }
-            delay(linger)
+            delay(if (outcome == CallOutcome.Ended) 1_200 else 1_800)
             if (_state.value?.phase == CallPhase.Ended) _state.value = null
         }
     }
@@ -810,7 +796,6 @@ object CallController {
     private fun outcomeFor(r: ApiResponse<*>): CallOutcome = when (r.code) {
         "busy", "peer_busy", "calls_busy" -> CallOutcome.Busy
         "sfu_unavailable" -> CallOutcome.Unavailable
-        "no_funds" -> CallOutcome.NoFunds
         else -> CallOutcome.Failed
     }
 
@@ -821,21 +806,7 @@ object CallController {
         "busy" -> CallOutcome.Busy
         "no_answer" -> if (ui.outgoing) CallOutcome.NoAnswer else CallOutcome.Missed
         "lost" -> CallOutcome.Lost
-        "no_funds" -> CallOutcome.NoFunds
         else -> CallOutcome.Failed
-    }
-
-    /** A paid unit of this call was charged (to me, or to the other side for me). */
-    private fun onPaidCharge(ev: PaidChargeEvent) {
-        val ui = _state.value ?: return
-        if (ev.callId == 0L || ev.callId != ui.callId) return
-        update {
-            if (ev.paid) {
-                it.copy(paidSoFar = it.paidSoFar + ev.amount, promoUnits = if (ev.promo) it.promoUnits + 1 else it.promoUnits)
-            } else {
-                it.copy(earnedSoFar = it.earnedSoFar + ev.amount)
-            }
-        }
     }
 
     private fun initialsOf(name: String): String =

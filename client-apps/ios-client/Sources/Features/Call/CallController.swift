@@ -234,7 +234,7 @@ final class CallController: ObservableObject {
             }
         case .room(let join):
             if let ui, ui.inMedia { migrateToRoom(join) }
-        case .liveViewers, .liveGuest, .liveEnded, .liveChat, .liveKeepOpen:
+        case .liveViewers, .liveGuest, .liveEnded:
             break // owned by the live feature
         }
     }

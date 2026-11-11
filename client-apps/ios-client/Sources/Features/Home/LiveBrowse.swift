@@ -287,44 +287,29 @@ private struct LiveCardView: View {
                     .clipShape(Capsule())
                     .padding(8 * scale)
                 }
-                // Slightly wider than square: the bottom slice of the cover is
-                // given to the footer instead, so the title pill fits in full
-                // without the card growing. Covers are still uploaded at 3:4
-                // and are centre-cropped into this frame.
-                .aspectRatio(1.15, contentMode: .fit)
+                .aspectRatio(3 / 4, contentMode: .fit)
 
-                // Fixed footer height so every card in a row is equally tall.
-                // The diamonds sit beside the host's name — centred in that
-                // row, so a long count never drifts on the Y axis or crowds
-                // the title — and the broadcast title has the whole second
-                // line to itself. The profile row is compact (20pt avatar,
-                // tighter type) so both rows fit the height with no clipping.
-                VStack(alignment: .leading, spacing: 4 * scale) {
+                VStack(alignment: .leading, spacing: 6 * scale) {
                     HStack(spacing: 6 * scale) {
-                        Circle().fill(color).frame(width: 20 * scale, height: 20 * scale)
-                            .overlay(AppText(tile.initials, style: Type.labelBold, color: .white, sizeOverride: 9))
+                        Circle().fill(color).frame(width: 26 * scale, height: 26 * scale)
+                            .overlay(AppText(tile.initials, style: Type.labelBold, color: .white, sizeOverride: 10))
                         VStack(alignment: .leading, spacing: 0) {
-                            AppText(tile.name, style: Type.labelBold, color: .white, sizeOverride: 11, lineLimit: 1)
-                            AppText(tile.host, style: Type.caption, color: Color.white.opacity(0.4), sizeOverride: 9, lineLimit: 1)
+                            AppText(tile.name, style: Type.labelBold, color: .white, sizeOverride: 12, lineLimit: 1)
+                            AppText(tile.host, style: Type.caption, color: Color.white.opacity(0.4), sizeOverride: 10)
                         }
-                        Spacer(minLength: 4 * scale)
-                        HStack(spacing: 2 * scale) {
-                            AppText("💎", style: Type.caption, sizeOverride: 10)
-                            AppText(tile.diamonds, style: Type.labelBold, color: Color(rgb: 0xC4B5FD), sizeOverride: 10, lineLimit: 1)
-                        }
-                        .fixedSize()
-                        .layoutPriority(1)
                     }
-                    // The title is whatever the host typed: one line, truncated
-                    // inside the card, with no neighbour to collide with.
-                    AppText(tile.category, style: Type.caption, color: Color.white.opacity(0.5), sizeOverride: 9.5, lineLimit: 1)
-                        .padding(.horizontal, 7 * scale)
-                        .padding(.vertical, 1.5 * scale)
-                        .background(Color.white.opacity(0.07))
-                        .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
+                    HStack {
+                        AppText(tile.category, style: Type.caption, color: Color.white.opacity(0.5), sizeOverride: 10)
+                            .padding(.horizontal, 7 * scale)
+                            .padding(.vertical, 2 * scale)
+                            .background(Color.white.opacity(0.07))
+                            .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
+                        Spacer()
+                        AppText("💎", style: Type.caption, sizeOverride: 11)
+                        AppText(tile.diamonds, style: Type.labelBold, color: Color(rgb: 0xC4B5FD), sizeOverride: 10)
+                    }
                 }
-                .frame(height: 66 * scale, alignment: .center)
-                .padding(.horizontal, 9 * scale)
+                .padding(10 * scale)
             }
             .background(Color(rgb: 0x110C22))
             .overlay(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))

@@ -86,7 +86,6 @@ class LiveHostService : Service() {
             val ui = LiveSession.state.value
             when {
                 ui == null || ui.over -> Unit
-                ui.role == LiveRole.Host && ui.keepOpen && ui.keepOpenAllowed -> LiveSession.leave()
                 ui.role == LiveRole.Host -> LiveSession.endLive("app_closed")
                 ui.onStage -> LiveSession.leave()
             }
@@ -154,7 +153,6 @@ class LiveHostService : Service() {
         private const val NOTIFICATION_ID = 4202
         private const val PREFS = "xani.live"
         private const val KEY_HOSTING = "hosting_room"
-        private const val KEY_KEEP_OPEN = "hosting_keep_open"
 
         /**
          * Start (or keep) the service for the person now on stage. [roomId]
@@ -174,19 +172,7 @@ class LiveHostService : Service() {
         /** The room ended on purpose (or the server ended it): forget it. */
         fun clearHostingRoom(context: Context) = runFeature(Unit) {
             val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            if (p.contains(KEY_HOSTING) || p.contains(KEY_KEEP_OPEN)) {
-                p.edit().remove(KEY_HOSTING).remove(KEY_KEEP_OPEN).apply()
-            }
-        }
-
-        fun setKeepOpenFlag(context: Context, on: Boolean) = runFeature(Unit) {
-            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_KEEP_OPEN, on).apply()
-        }
-
-        fun markKeepOpen(context: Context, roomId: Long) = runFeature(Unit) {
-            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putLong(KEY_HOSTING, roomId).putBoolean(KEY_KEEP_OPEN, true).apply()
+            if (p.contains(KEY_HOSTING)) p.edit().remove(KEY_HOSTING).apply()
         }
 
         /** A room left over from a dead process, cleared on read; 0 when none. */
@@ -195,13 +181,6 @@ class LiveHostService : Service() {
             val id = p.getLong(KEY_HOSTING, 0L)
             if (id != 0L) p.edit().remove(KEY_HOSTING).apply()
             id
-        }
-
-        fun takeKeepOpen(context: Context): Boolean = runFeature(false) {
-            val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val on = p.getBoolean(KEY_KEEP_OPEN, false)
-            if (p.contains(KEY_KEEP_OPEN)) p.edit().remove(KEY_KEEP_OPEN).apply()
-            on
         }
 
         private fun ensureChannel(context: Context) {

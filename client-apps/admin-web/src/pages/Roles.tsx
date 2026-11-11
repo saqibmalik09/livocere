@@ -49,10 +49,9 @@ export type Catalog = { roles: Role[]; permissions: Perm[]; referral?: { code_le
 type Tab = 'details' | 'permissions' | 'hierarchy' | 'form' | 'members' | 'history'
 
 const defaultPolicy = (): Policy => ({
-  approval: { mode: 'parent', ttl_hours: 336, auto_approve: false },
+  approval: { mode: 'parent', ttl_hours: 336 },
   recruitment: { self_apply: false, referral_apply: true },
   membership: { leave_upline: false, remove_downline: false, shift_upline: false },
-  face: { required: false },
 })
 
 export function RolesPage() {
@@ -1338,21 +1337,6 @@ function PolicyEditor({ value, onChange, disabled }: { value: Policy; onChange: 
           <input
             type="checkbox"
             disabled={disabled}
-            checked={value.approval.auto_approve ?? false}
-            onChange={(e) => onChange({ ...value, approval: { ...value.approval, auto_approve: e.target.checked } })}
-          />
-          <span>
-            <strong>Allow “approve now”</strong>
-            <div className="muted">
-              An eligible approver may activate a member in one step when assigning this role. Off (default): every
-              placement — whoever an upline picks — opens a pending request that must be approved separately.
-            </div>
-          </span>
-        </label>
-        <label className="perm-check">
-          <input
-            type="checkbox"
-            disabled={disabled}
             checked={value.recruitment.self_apply}
             onChange={(e) => onChange({ ...value, recruitment: { ...value.recruitment, self_apply: e.target.checked } })}
           />
@@ -1414,24 +1398,6 @@ function PolicyEditor({ value, onChange, disabled }: { value: Policy; onChange: 
           <span>
             <strong>Can shift to another upline</strong>
             <div className="muted">The member asks with the new upline's referral code; the new upline approves or rejects.</div>
-          </span>
-        </label>
-      </div>
-      <div style={{ fontSize: 13, fontWeight: 700, margin: '14px 0 6px' }}>Identity</div>
-      <div className="perm-grid">
-        <label className="perm-check">
-          <input
-            type="checkbox"
-            disabled={disabled}
-            checked={value.face?.required ?? false}
-            onChange={(e) => onChange({ ...value, face: { required: e.target.checked } })}
-          />
-          <span>
-            <strong>Require face verification to apply</strong>
-            <div className="muted">
-              Applicants must pass the in-app face check first. Only enforced while face verification is switched on
-              in Settings; the server re-checks at apply and at approval.
-            </div>
           </span>
         </label>
       </div>

@@ -39,15 +39,6 @@ class AuthController(private val scope: CoroutineScope) {
     var busy by mutableStateOf(false)
         private set
 
-    /**
-     * Which social provider the current busy action belongs to ("google"),
-     * or "" when it is a form action (log in, sign up, …). Lets a screen put
-     * the spinner on the button that was actually tapped instead of on the
-     * email CTA, and lock the provider tiles while the system sheet is up.
-     */
-    var busyProvider by mutableStateOf("")
-        private set
-
     /** Human-readable failure for the current form. Cleared on the next attempt. */
     var error by mutableStateOf("")
         private set
@@ -88,7 +79,7 @@ class AuthController(private val scope: CoroutineScope) {
      * account is the single easiest place to lose them, and the value is correctable
      * later from the profile.
      */
-    fun signUp(context: Context, form: SignUpForm, onDone: () -> Unit) {
+    fun signUp(context: Context, form: SignUpForm, onDone: (createdEmail: String) -> Unit) {
         run {
             val country = DialCountries.deviceIso(context)
             val response = Xani.auth.signUpWithEmail(
@@ -102,7 +93,7 @@ class AuthController(private val scope: CoroutineScope) {
                 Xani.session.adopt(session)
                 codeDestination = maskDestination(form.email)
                 resendSeconds = 60
-                onDone()
+                onDone(form.email.trim())
             }
         }
     }
@@ -118,15 +109,11 @@ class AuthController(private val scope: CoroutineScope) {
     }
 
     fun signInWithGoogle(context: Context, onDone: (created: Boolean) -> Unit) {
-        run(provider = "google") {
+        run {
             when (val got = Xani.google.idToken(context)) {
                 is GoogleTokenResult.Cancelled -> return@run
                 is GoogleTokenResult.Failed -> {
-                    // Always end with a way forward: a bare provider error
-                    // reads as a dead end, and a retry genuinely fixes most
-                    // transient Google sign-in failures (Play services hiccup,
-                    // flaky network, stale account picker).
-                    error = retryHint(got.message)
+                    error = got.message
                     return@run
                 }
                 is GoogleTokenResult.Ok -> {
@@ -251,20 +238,9 @@ class AuthController(private val scope: CoroutineScope) {
         }
     }
 
-    /**
-     * Appends recovery guidance to a provider failure. The message a user acts
-     * on is "what do I do now", not the cause — and for Google sign-in the
-     * answer is almost always "try again, or restart the app".
-     */
-    private fun retryHint(message: String): String {
-        val base = message.trim().removeSuffix(".").ifBlank { "Google sign-in failed" }
-        return "$base. Please try again — if it keeps failing, close the app and try again."
-    }
-
-    private fun run(provider: String = "", block: suspend () -> Unit) {
+    private fun run(block: suspend () -> Unit) {
         if (busy) return
         busy = true
-        busyProvider = provider
         clearMessages()
         scope.launch {
             try {
@@ -276,7 +252,6 @@ class AuthController(private val scope: CoroutineScope) {
                 error = "Something went wrong. Please try again."
             } finally {
                 busy = false
-                busyProvider = ""
             }
         }
     }

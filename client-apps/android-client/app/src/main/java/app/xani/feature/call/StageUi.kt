@@ -1,10 +1,5 @@
 package app.xani.feature.call
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -40,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -51,27 +47,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.xani.core.isolate.runFeature
-import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
 import app.xani.core.net.StageData
 import app.xani.core.net.StageMemberData
 import app.xani.core.net.StageRequestData
 import app.xani.core.net.Xani
-import app.xani.core.net.can
 import app.xani.feature.create.CreateIco
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.formatCoins
-import app.xani.feature.inbox.InboxController
-import app.xani.feature.profile.CopyableHandle
-import app.xani.feature.profile.CopyableUserId
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonAvatar
-import app.xani.feature.social.RoleTitlesMark
 import app.xani.i18n.Copy
 import app.xani.ui.components.LiveSheet
 import app.xani.ui.components.XaniText
@@ -106,9 +96,9 @@ private const val RailTiles = 4
 /**
  * The co-hosts: up to [RailTiles] pictures numbered 1..4 in seat order, then
  * one "…" chip for the rest. Both screens keep them on the far side from the
- * comments and directly above them, stacked down the right edge
- * ([horizontal] false); [horizontal] true lays them left → right on the
- * right instead. Nothing else sits there, so the tiles never land
+ * comments and directly above them: the host's screen stacks them down the
+ * right edge ([horizontal] false), a viewer's lays them left → right on the
+ * right ([horizontal] true). Nothing else sits there, so the tiles never land
  * on the chat or the action chrome. Tapping a tile opens that person; the chip
  * opens the full list.
  */
@@ -222,8 +212,8 @@ private fun CoHostTile(m: StageMemberData, index: Int, mediaRev: Int, onClick: (
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MicMark(muted = m.muted, size = rdp(10))
                 Spacer(Modifier.weight(1f))
-                if (m.displayDiamonds > 0) {
-                    XaniText("💎" + formatCoins(m.displayDiamonds), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
+                if (m.coins > 0) {
+                    XaniText("💎" + formatCoins(m.coins), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
                 }
             }
         }
@@ -352,7 +342,7 @@ internal fun CoHostSheet(
                                     LevelMark(m.user.senderLevel, rdp(16))
                                     if (m.user.badgeUrl.isNotEmpty()) NameBadge(m.user.badgeUrl, m.user.badgeMime, rdp(16))
                                 }
-                                XaniText("💎 " + formatCoins(m.displayDiamonds), Type.Caption, color = Diamond, fontSizeOverride = 12f)
+                                XaniText("💎 " + formatCoins(m.coins), Type.Caption, color = Diamond, fontSizeOverride = 12f)
                             }
                             MicMark(muted = m.muted, size = rdp(12))
                             if (isHost) {
@@ -405,10 +395,10 @@ internal fun StagePersonSheet(
     val roomId = LiveSession.state.collectAsState().value?.roomId ?: 0L
     LiveSheet(onClose = onClose) { close ->
         val name = person?.fullName?.takeIf { it.isNotBlank() } ?: p.fullName.ifBlank { p.username }
-        val username = person?.username ?: p.username
+        val handle = (person?.username ?: p.username).takeIf { it.isNotBlank() }?.let { "@$it" } ?: ""
         CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
         if (tab == 1) {
-            GiftingPanel(userId = p.id, copy = copy, roomId = roomId, tall = true, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
+            GiftingPanel(userId = p.id, copy = copy, roomId = roomId, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
             return@LiveSheet
         }
         Column(
@@ -424,43 +414,15 @@ internal fun StagePersonSheet(
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
-                CountryFlag(p.country)
                 LevelMark(if (member.seat == 0) p.receiverLevel else p.senderLevel, rdp(18))
                 if (p.badgeUrl.isNotEmpty()) NameBadge(p.badgeUrl, p.badgeMime, rdp(18))
             }
-            // Handle and account number, each copyable on its own tap — the
-            // same pair the chat-name card (LiveUserSheet) shows, so a person
-            // opened from a seat or a co-host tile reads and copies exactly
-            // like one opened from a comment. Subdued white on this dark sheet.
-            Row(
-                Modifier.padding(top = rdp(4)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-            ) {
-                CopyableHandle(
-                    copy = copy,
-                    username = username,
-                    onCopied = {},
-                    modifier = Modifier.weight(1f, fill = false),
-                    background = Color.White.copy(alpha = 0.08f),
-                    labelColor = Color.White.copy(alpha = 0.7f),
-                    iconColor = Color.White.copy(alpha = 0.55f),
-                )
-                CopyableUserId(
-                    copy = copy,
-                    userId = p.id,
-                    onCopied = {},
-                    background = Color.White.copy(alpha = 0.08f),
-                    labelColor = Color.White.copy(alpha = 0.7f),
-                    iconColor = Color.White.copy(alpha = 0.55f),
-                )
-            }
-            RoleTitlesMark(person?.roleTitles.orEmpty())
+            if (handle.isNotBlank()) XaniText(handle, Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
             person?.bio?.takeIf { it.isNotBlank() }?.let {
                 XaniText(it, Type.Caption, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 12f, maxLines = 2, align = TextAlign.Center, modifier = Modifier.padding(top = rdp(6)))
             }
             Row(Modifier.padding(top = rdp(14)), horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
-                StageStat("💎 " + formatCoins(member.displayDiamonds), copy.t(Copy.LiveStageCoins))
+                StageStat("💎 " + formatCoins(member.coins), copy.t(Copy.LiveStageCoins))
                 StageStat(copy.t(Copy.LiveStageSince, "t" to stageClock(member.satAtMs)), "seat ${member.seat}")
                 person?.let { StageStat(compact(it.followers.toLong()), copy.t(Copy.LiveHostFollowers)) }
             }
@@ -490,24 +452,6 @@ internal fun StagePersonSheet(
                         .pressable(pressedScale = 0.95f, onClick = { onGift(p.id); close() }),
                     contentAlignment = Alignment.Center,
                 ) { XaniText(copy.t(Copy.LiveSendGift), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
-                // Straight to this person's inbox thread — same funnel as the
-                // "Message" button on their profile (InboxController.requestChat),
-                // so Follow/Send Gift/Chat all land on the same card here too.
-                if (!me && can(Perm.Chat)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(rdp(44))
-                            .clip(RoundedCornerShape(rdp(22)))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(rdp(22)))
-                            .pressable(pressedScale = 0.95f, onClick = {
-                                person?.let { InboxController.shared.requestChat(it) }
-                                close()
-                            }),
-                        contentAlignment = Alignment.Center,
-                    ) { XaniText(copy.t(Copy.LiveOpenChat), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
-                }
                 if (isHost && member.seat != 0) {
                     Box(
                         Modifier
@@ -573,59 +517,6 @@ internal fun SeatsSheet(
     }
 }
 
-/**
- * Host or moderator tapped an empty audio seat: hold it, release it, or
- * sweep the whole row. A moderator (never the host) also gets "take this
- * seat" here, since the tap that used to sit them down now opens this sheet.
- */
-@Composable
-internal fun SeatLockSheet(
-    seat: Int,
-    locked: Boolean,
-    copy: Copy,
-    /** Sit here (moderators only); null hides the row (the host, or a locked seat). */
-    onTake: (() -> Unit)? = null,
-    onLock: (locked: Boolean) -> Unit,
-    onLockAll: (locked: Boolean) -> Unit,
-    onClose: () -> Unit,
-) {
-    LiveSheet(onClose = onClose, background = SolidColor(Color(0xFF17112B))) { _ ->
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = rdp(20)).padding(bottom = rdp(28)),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            XaniText(copy.t(Copy.LiveSeatTitle, "n" to "$seat"), Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
-            Spacer(Modifier.height(rdp(14)))
-            if (onTake != null && !locked) {
-                SeatLockRow("🪑", copy.t(Copy.LiveSeatTake)) { onTake(); onClose() }
-            }
-            SeatLockRow("🔒", copy.t(if (locked) Copy.LiveSeatUnlock else Copy.LiveSeatLock)) {
-                onLock(!locked); onClose()
-            }
-            SeatLockRow("🔐", copy.t(Copy.LiveSeatsLockAll)) { onLockAll(true); onClose() }
-            SeatLockRow("🔓", copy.t(Copy.LiveSeatsUnlockAll)) { onLockAll(false); onClose() }
-        }
-    }
-}
-
-@Composable
-private fun SeatLockRow(glyph: String, label: String, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(rdp(12)))
-            .background(Color.White.copy(alpha = 0.06f))
-            .pressable(pressedScale = 0.97f, onClick = onClick)
-            .padding(horizontal = rdp(14), vertical = rdp(12)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        XaniText(glyph, Type.Label, fontSizeOverride = 14f)
-        Spacer(Modifier.width(rdp(10)))
-        XaniText(label, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
-    }
-    Spacer(Modifier.height(rdp(8)))
-}
-
 @Composable
 private fun StepButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
@@ -644,7 +535,7 @@ private fun StepButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
 /**
  * Host is seat 0 at the top-left. Guests follow in order, left → right,
  * then the next row — 6 across when the cell stays ≥ 52 dp, otherwise 5.
- * Empty seats are dashed rings a viewer taps to sit. The grid scrolls
+ * Empty seats are dashed boxes a viewer taps to sit. The grid scrolls
  * inside the leftover height so 45 seats never shove chat off screen.
  */
 @Composable
@@ -653,15 +544,6 @@ internal fun AudioStage(
     copy: Copy,
     modifier: Modifier = Modifier,
     light: Boolean = false,
-    /** Who is audibly speaking right now — their seats pulse waves. */
-    speaking: Set<Long> = emptySet(),
-    /**
-     * Where each seat landed, for an overlay drawn above the grid
-     * ([SeatStickerLayer]). Written in the layout phase into plain fields,
-     * so publishing it costs the grid no recomposition; null in a room that
-     * has no such overlay.
-     */
-    seatBounds: SeatBounds? = null,
     onSeat: (seat: Int, member: StageMemberData?) -> Unit,
 ) {
     val total = stage.seats.coerceIn(1, StageData.AudioSeatMax)
@@ -688,16 +570,13 @@ internal fun AudioStage(
                         val seat = row * cols + col
                         if (seat < total) {
                             key(seat) {
-                                Box(Modifier.weight(1f).height(cellH).publishSeatBounds(seatBounds, seat)) {
+                                Box(Modifier.weight(1f).height(cellH)) {
                                     SeatBox(
                                         bySeat[seat],
                                         seat = seat,
                                         size = cellW,
                                         copy = copy,
                                         light = light,
-                                        // A muted mic never waves, whatever the SFU heard last.
-                                        speaking = bySeat[seat]?.let { it.user.id in speaking && !it.muted } == true,
-                                        locked = seat in stage.lockedSeats,
                                         onTap = { onSeat(seat, bySeat[seat]) },
                                     )
                                 }
@@ -712,41 +591,6 @@ internal fun AudioStage(
     }
 }
 
-/**
- * The "this seat is talking" waves: two soft rings swelling out of the
- * avatar and fading as they go, plus a steady rim so the state reads even
- * between pulses. The animated value is only read inside the draw pass, so
- * a room full of talkers re-draws these circles without recomposing the
- * grid. Green on purpose — it reads as "live voice" on the light wash, the
- * dark wash and every banner tint alike.
- */
-@Composable
-private fun SpeakingWaves(modifier: Modifier = Modifier) {
-    val glow = Color(0xFF34D399)
-    val t = rememberInfiniteTransition(label = "speaking").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 1200, easing = LinearEasing)),
-        label = "wave",
-    )
-    Box(
-        modifier.drawBehind {
-            val base = size.minDimension / 2f
-            val reach = base * 0.42f
-            fun ring(p: Float) {
-                drawCircle(
-                    color = glow.copy(alpha = (1f - p) * 0.5f),
-                    radius = base + reach * p,
-                    style = Stroke(width = 2.dp.toPx()),
-                )
-            }
-            ring(t.value)
-            ring((t.value + 0.5f) % 1f)
-            drawCircle(color = glow.copy(alpha = 0.85f), radius = base + 1.dp.toPx(), style = Stroke(width = 1.5.dp.toPx()))
-        },
-    )
-}
-
 /** 6 per row when each cell stays usable; 5 on a narrow phone. */
 private fun audioColumns(maxWidth: Dp, gap: Dp): Int {
     if (maxWidth < 80.dp) return 5
@@ -754,9 +598,8 @@ private fun audioColumns(maxWidth: Dp, gap: Dp): Int {
 }
 
 /**
- * One audio seat. Outer shape is a circle — empty: dashed ring with "+"
- * (or a lock); taken: avatar in a rimmed circle, 💎 + coins on the rim,
- * name under, mic bottom-left. Seat 0 keeps the host rim/badge.
+ * One seat box. Taken: avatar centred, 💎 + coins top-right, name under,
+ * mic bottom-left. Empty: dashed border, the seat number and a "+".
  */
 @Composable
 private fun SeatBox(
@@ -765,142 +608,88 @@ private fun SeatBox(
     size: Dp,
     copy: Copy,
     light: Boolean,
-    speaking: Boolean = false,
-    /** Held by the host/a moderator: the empty ring shows a padlock. */
-    locked: Boolean = false,
     onTap: () -> Unit,
 ) {
+    val corner = rdp(14)
     val ink = if (light) Color(0xFF1E1B3A) else Color.White
     val sub = if (light) Color(0xFF1E1B3A).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.55f)
-    val ring = size * 0.72f
-    val host = seat == 0
-    val rim = when {
-        host -> Accent.copy(alpha = if (light) 0.85f else 0.9f)
-        light -> Color(0xFF1E1B3A).copy(alpha = 0.14f)
-        else -> Color.White.copy(alpha = 0.22f)
-    }
     if (member == null) {
-        val dash = if (light) Color(0xFF1E1B3A).copy(alpha = 0.32f) else Color.White.copy(alpha = 0.34f)
-        Column(
+        val dash = if (light) Color(0xFF7C3AED).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.35f)
+        Box(
             Modifier
                 .fillMaxSize()
-                .pressable(pressedScale = 0.94f, onClick = onTap),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Box(
-                Modifier
-                    .size(ring)
-                    .background(
-                        if (light) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.06f),
-                        CircleShape,
+                .clip(RoundedCornerShape(corner))
+                .background(if (light) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.05f))
+                .drawBehind {
+                    drawRoundRect(
+                        color = dash,
+                        cornerRadius = CornerRadius(corner.toPx()),
+                        style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))),
                     )
-                    .drawBehind {
-                        val stroke = 1.5.dp.toPx()
-                        drawCircle(
-                            color = dash,
-                            radius = (this.size.minDimension / 2f) - stroke / 2f,
-                            style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f))),
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                // The padlock is the whole message: this seat is held.
-                if (locked) XaniText("🔒", Type.LabelBold, color = sub, fontSizeOverride = 14f)
-                else XaniText("+", Type.LabelBold, color = sub, fontSizeOverride = 20f)
+                }
+                .pressable(pressedScale = 0.94f, onClick = onTap),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(size * 0.42f).clip(CircleShape).background(if (light) Color(0xFF7C3AED).copy(alpha = 0.12f) else Color.White.copy(alpha = 0.08f)),
+                    contentAlignment = Alignment.Center,
+                ) { XaniText("+", Type.LabelBold, color = sub, fontSizeOverride = 18f) }
+                Spacer(Modifier.height(rdp(4)))
+                XaniText(
+                    if (seat == 0) copy.t(Copy.LivePeopleHost) else "$seat",
+                    Type.Micro,
+                    color = sub,
+                    fontSizeOverride = 9f,
+                )
             }
-            Spacer(Modifier.height(rdp(5)))
-            XaniText(
-                if (host) copy.t(Copy.LivePeopleHost) else "$seat",
-                Type.Micro,
-                color = sub,
-                fontSizeOverride = 9f,
-            )
         }
         return
     }
     val p = member.user
     val name = p.fullName.ifBlank { p.username }.ifBlank { "…" }
-    Column(
+    Box(
         Modifier
             .fillMaxSize()
+            .clip(RoundedCornerShape(corner))
+            .background(if (light) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.08f))
+            .border(1.dp, if (seat == 0) Accent.copy(alpha = 0.8f) else (if (light) Color(0xFFDDD6FE) else Color.White.copy(alpha = 0.14f)), RoundedCornerShape(corner))
             .pressable(pressedScale = 0.95f, onClick = onTap),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(ring), contentAlignment = Alignment.Center) {
-            if (speaking) SpeakingWaves(Modifier.matchParentSize())
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(rdp(2))
-                    .clip(CircleShape)
-                    .background(if (light) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.08f))
-                    .border(1.25.dp, rim, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                PersonAvatar(
-                    p.id,
-                    name,
-                    p.avatarUrl,
-                    ring - rdp(4),
-                    frameUrl = p.frameUrl,
-                    frameMime = p.frameMime,
-                )
-            }
-            // 💎 received, perched on the rim.
-            Row(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = rdp(1), end = rdp(0))
-                    .clip(RoundedCornerShape(rdp(8)))
-                    .background(Color.Black.copy(alpha = if (light) 0.4f else 0.55f))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(rdp(8)))
-                    .padding(horizontal = rdp(4), vertical = rdp(1)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                XaniText("💎", Type.Micro, fontSizeOverride = 7f)
-                XaniText(formatCoins(member.displayDiamonds), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
-            }
-            // Mic, bottom-left on the rim.
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(rdp(1))
-                    .size(rdp(if (size >= rdp(60)) 16 else 14))
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                MicMark(muted = member.muted, size = rdp(if (size >= rdp(60)) 9 else 8))
-            }
-            if (host) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = rdp(0))
-                        .clip(RoundedCornerShape(rdp(6)))
-                        .background(Accent)
-                        .padding(horizontal = rdp(5), vertical = rdp(1)),
-                ) { XaniText(copy.t(Copy.LivePeopleHost), Type.Micro, color = Color.White, fontSizeOverride = 7f) }
+        Column(Modifier.fillMaxSize().padding(top = size * 0.16f, start = rdp(3), end = rdp(3)), horizontalAlignment = Alignment.CenterHorizontally) {
+            PersonAvatar(p.id, name, p.avatarUrl, size * 0.56f, frameUrl = p.frameUrl, frameMime = p.frameMime)
+            Spacer(Modifier.height(rdp(3)))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(2))) {
+                XaniText(name, Type.Micro, color = ink, fontSizeOverride = if (size >= rdp(60)) 10f else 8.5f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                LevelMark(if (seat == 0) p.receiverLevel else p.senderLevel, rdp(if (size >= rdp(60)) 11 else 9))
             }
         }
-        Spacer(Modifier.height(rdp(4)))
+        // 💎 received, top-right inside the box.
         Row(
-            Modifier.padding(horizontal = rdp(2)),
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = rdp(3), end = rdp(3))
+                .clip(RoundedCornerShape(rdp(8)))
+                .background(Color.Black.copy(alpha = if (light) 0.35f else 0.45f))
+                .padding(horizontal = rdp(4), vertical = rdp(1)),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(rdp(2)),
         ) {
-            XaniText(
-                name,
-                Type.Micro,
-                color = ink,
-                fontSizeOverride = if (size >= rdp(60)) 10f else 8.5f,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            LevelMark(if (host) p.receiverLevel else p.senderLevel, rdp(if (size >= rdp(60)) 11 else 9))
+            XaniText("💎", Type.Micro, fontSizeOverride = 7f)
+            XaniText(formatCoins(member.coins), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
+        }
+        // Mic, bottom-left.
+        Box(Modifier.align(Alignment.BottomStart).padding(rdp(3))) {
+            MicMark(muted = member.muted, size = rdp(if (size >= rdp(60)) 10 else 8))
+        }
+        if (seat == 0) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(rdp(3))
+                    .clip(RoundedCornerShape(rdp(6)))
+                    .background(Accent)
+                    .padding(horizontal = rdp(4), vertical = rdp(1)),
+            ) { XaniText(copy.t(Copy.LivePeopleHost), Type.Micro, color = Color.White, fontSizeOverride = 7f) }
         }
     }
 }
@@ -992,7 +781,6 @@ internal fun StageNotices(copy: Copy, modifier: Modifier = Modifier) {
                 "stage_denied" -> copy.t(Copy.LiveStageDenied)
                 "host_dropped" -> copy.t(Copy.LiveStageDropped)
                 "stage_full", "seat_taken" -> n.message.ifBlank { copy.t(Copy.LiveStageFull) }
-                "seat_locked" -> n.message.ifBlank { copy.t(Copy.LiveSeatLocked) }
                 "pk_sent" -> copy.t(Copy.PkSentNotice)
                 "pk_declined" -> copy.t(Copy.PkDeclined)
                 "pk_expired" -> copy.t(Copy.PkExpired)
@@ -1001,7 +789,6 @@ internal fun StageNotices(copy: Copy, modifier: Modifier = Modifier) {
                 "made_mod" -> copy.t(Copy.LiveMadeMod)
                 "mod_removed" -> copy.t(Copy.LiveModRemoved)
                 "mod_mute", "mod_unmute", "mod_block", "mod_unblock", "mod_kick" -> copy.t(Copy.LiveModDone)
-                "music_failed" -> copy.t(Copy.LiveMusicFailed)
                 else -> n.message
             }
             if (text.isNotBlank()) {

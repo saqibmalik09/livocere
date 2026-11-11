@@ -74,7 +74,6 @@ internal fun SellerHubScreen(copy: Copy, onBack: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var meKey by remember { mutableStateOf(0) }
     var disputeId by rememberSaveable { mutableStateOf(0L) }
-    var payrollId by rememberSaveable { mutableStateOf(0L) }
 
     LaunchedEffect(meKey) {
         val r = Xani.sellers.me()
@@ -84,13 +83,6 @@ internal fun SellerHubScreen(copy: Copy, onBack: () -> Unit) {
 
     if (disputeId > 0L) {
         SellerDisputeThread(copy, disputeId, onBack = { disputeId = 0L })
-        return
-    }
-    if (payrollId > 0L) {
-        SellerPayrollThread(copy, payrollId, asSeller = true, onBack = {
-            payrollId = 0L
-            meKey++
-        })
         return
     }
     BackHandler(onBack = onBack)
@@ -125,7 +117,7 @@ internal fun SellerHubScreen(copy: Copy, onBack: () -> Unit) {
                 ) {
                     listOf(
                         copy.t(Copy.SellerTabOverview), copy.t(Copy.SellerTabSend), copy.t(Copy.SellerTabRequests),
-                        copy.t(Copy.SellerTabHistory), copy.t(Copy.SellerTabTeam), copy.t(Copy.SellerPayrollTab),
+                        copy.t(Copy.SellerTabHistory), copy.t(Copy.SellerTabTeam),
                     ).forEachIndexed { i, label ->
                         SellerTab(label, tab == i) { tab = i }
                     }
@@ -135,8 +127,7 @@ internal fun SellerHubScreen(copy: Copy, onBack: () -> Unit) {
                     1 -> SellerSendTab(copy, m, onSent = { meKey++ })
                     2 -> SellerRequestsTab(copy, m, onDecided = { meKey++ })
                     3 -> SellerHistoryTab(copy)
-                    4 -> SellerTeamTab(copy)
-                    else -> SellerPayrollInboxTab(copy, onOpen = { payrollId = it })
+                    else -> SellerTeamTab(copy)
                 }
             }
         }
@@ -223,10 +214,6 @@ private fun SellerOverviewTab(copy: Copy, m: SellerMeData, onDispute: (Long) -> 
             StatRow(copy.t(Copy.SellerSentMonth), m.totals.sentMonth.toString())
             StatRow(copy.t(Copy.SellerSentTotal), "${m.totals.sentTotal} (${copy.t(Copy.SellerSends, "n" to m.totals.sendCount.toString())})")
             StatRow(copy.t(Copy.SellerToppedUp), m.totals.toppedUp.toString())
-            StatRow(
-                copy.t(Copy.SellerPayrollTotal),
-                "${m.totals.payrollTotal} (${copy.t(Copy.SellerPayrollCount, "n" to m.totals.payrollCount.toString())})",
-            )
         }
         if (m.policy.isNotEmpty()) {
             Spacer(Modifier.height(rdp(12)))

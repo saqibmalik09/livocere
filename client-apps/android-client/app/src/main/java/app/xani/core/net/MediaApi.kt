@@ -376,10 +376,6 @@ class MediaApi internal constructor(private val api: ApiClient) {
     suspend fun view(postId: Long): ApiResponse<Unit> =
         api.post("/v1/posts/$postId/view", JSONObject(), authenticated = true)
 
-    /** Counts one share of the post — the server dedupes per person. */
-    suspend fun share(postId: Long): ApiResponse<Unit> =
-        api.post("/v1/posts/$postId/share", JSONObject(), authenticated = true)
-
     /** [sort] is "top" (most liked) or "" / "new" for newest first. */
     suspend fun comments(
         postId: Long,

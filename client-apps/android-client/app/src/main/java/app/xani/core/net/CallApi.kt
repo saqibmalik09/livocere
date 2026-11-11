@@ -87,17 +87,10 @@ data class RoomJoinData(val url: String, val token: String, val room: String) {
 }
 
 @Immutable
-data class CallStartData(
-    val call: CallData,
-    val ice: IceConfigData,
-    val calleeOnline: Boolean,
-    val room: RoomJoinData?,
-    /** What this call costs its payer; null when it is free. */
-    val bill: CallBillData? = null,
-)
+data class CallStartData(val call: CallData, val ice: IceConfigData, val calleeOnline: Boolean, val room: RoomJoinData?)
 
 @Immutable
-data class CallAcceptData(val call: CallData, val ice: IceConfigData, val room: RoomJoinData?, val bill: CallBillData? = null)
+data class CallAcceptData(val call: CallData, val ice: IceConfigData, val room: RoomJoinData?)
 
 @Immutable
 data class LiveHostData(
@@ -141,8 +134,6 @@ data class LiveRoomData(
     val coverUrl: String = "",
     /** #RRGGBB chosen at go-live; the listing card gradient when there is no cover. */
     val tint: String = "",
-    /** Audio-room photo backdrop the host picked from their device; empty = wash. */
-    val bgUrl: String = "",
     /** Server clock, epoch ms. */
     val startedAtMs: Long = 0L,
     /** Server-computed seconds live at the time of this snapshot. */
@@ -165,19 +156,12 @@ data class LiveRoomData(
     val requests: Boolean = true,
     /** Active PK battle; null when idle. */
     val pk: PkData? = null,
-    /** Host asked the room to stay live if they leave. */
-    val keepOpen: Boolean = false,
-    /** Host has left with [keepOpen]; others may still join. */
-    val hostParked: Boolean = false,
-    /** Admin pinned this broadcast; the directory lists it first. */
-    val pinned: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
             id = json.id("id"), hostId = json.id("host_id"), kind = json.str("kind", "video"),
             title = json.str("title"), viewers = json.long("viewers"), live = json.bool("live", true),
             host = LiveHostData.from(json.obj("host")), coverUrl = json.str("cover_url"), tint = json.str("tint"),
-            bgUrl = json.str("bg_url"),
             startedAtMs = json.long("started_at_ms"), durationSeconds = json.long("duration_seconds"),
             peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
             audience = json.str("audience", "public"), locked = json.bool("locked"),
@@ -185,9 +169,6 @@ data class LiveRoomData(
             giftDiamonds = json.long("gift_diamonds"),
             seats = json.int("seats"), requests = json.bool("requests", true),
             pk = json.obj("pk")?.let(PkData::from),
-            keepOpen = json.bool("keep_open"),
-            hostParked = json.bool("host_parked"),
-            pinned = json.bool("pinned"),
         )
     }
 }
@@ -333,26 +314,12 @@ data class StageMemberData(
     val satAtMs: Long,
     val coins: Long,
     /**
-     * Diamonds the gift split actually credited to this person on stage —
-     * what the seat box shows. Falls back to [coins] against an older server
-     * that does not send it (see [displayDiamonds]).
-     */
-    val diamonds: Long = 0L,
-    /**
      * This person is publishing their camera. Their own choice, never the
      * host's: it stays false until they turn it on, so a tile draws the
      * profile picture and not a stranger's room.
      */
     val cam: Boolean = false,
 ) {
-    /**
-     * What the seat's 💎 box displays: the credited diamonds (70 for a
-     * 100-coin gift under a 70% split), never the sender's coin spend. An
-     * older server without the field sends no diamonds; the coin total keeps
-     * the box moving there rather than freezing it at 0.
-     */
-    val displayDiamonds: Long get() = if (diamonds > 0L) diamonds else coins
-
     companion object {
         fun from(json: JSONObject) = StageMemberData(
             user = LivePersonData.from(json.obj("user") ?: JSONObject()),
@@ -360,7 +327,6 @@ data class StageMemberData(
             muted = json.bool("muted"),
             satAtMs = json.long("sat_at_ms"),
             coins = json.long("coins"),
-            diamonds = json.long("diamonds"),
             cam = json.bool("cam"),
         )
     }
@@ -380,8 +346,6 @@ data class StageData(
     val rev: Long,
     /** Video: co-hosts may turn their camera on. Host's choice, default off. */
     val guestCam: Boolean = false,
-    /** Audio seats held by the host/a moderator: nobody can sit on these. */
-    val lockedSeats: Set<Int> = emptySet(),
 ) {
     /** Everyone but the host, by seat. */
     val guests: List<StageMemberData> get() = members.filter { it.seat != 0 }
@@ -401,7 +365,6 @@ data class StageData(
             members = json.objects("members").map(StageMemberData::from).sortedBy { it.seat },
             rev = json.long("rev"),
             guestCam = json.bool("guest_cam"),
-            lockedSeats = json.ints("locked_seats").toSet(),
         )
     }
 }
@@ -434,8 +397,6 @@ data class LivePersonData(
     val avatarUrl: String,
     /** host | guest | viewer */
     val role: String,
-    /** ISO-3166 alpha-2 country for the flag beside the name; empty = unknown (no flag). */
-    val country: String = "",
     val joinedAtMs: Long = 0L,
     /** The avatar frame this person is wearing; key or absolute URL. */
     val frameUrl: String = "",
@@ -456,7 +417,6 @@ data class LivePersonData(
             fullName = json.str("full_name"),
             avatarUrl = json.str("avatar_url"),
             role = json.str("role", "viewer"),
-            country = json.str("country"),
             joinedAtMs = json.long("joined_at_ms"),
             frameUrl = json.str("frame_url"),
             frameMime = json.str("frame_mime"),
@@ -533,11 +493,6 @@ data class LiveChatData(
     val myReaction: String = "",
     /** A system line the device words itself ("like": sent hearts); empty for typed lines. */
     val event: String = "",
-    /**
-     * Absolute URL of the admin join-toast frame when [event] is `"enter"` and
-     * Settings → Branding has the welcome banner active. Empty = plain strip.
-     */
-    val welcomeBanner: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LiveChatData(
@@ -550,7 +505,6 @@ data class LiveChatData(
             sticker = json.obj("sticker")?.let(StickerData::from)?.takeIf { it.id != 0L },
             to = json.obj("to")?.let(LivePersonData::from)?.takeIf { it.id != 0L },
             event = json.str("event"),
-            welcomeBanner = json.str("welcome_banner"),
         )
     }
 }
@@ -641,8 +595,6 @@ data class LiveStartData(
     val time: LiveTimeView? = null,
     /** The same go-live (client_id) was already open; this is that room, not a new one. */
     val resumed: Boolean = false,
-    val keepOpenAllowed: Boolean = false,
-    val keepOpenRoleIds: List<Int> = emptyList(),
 )
 
 @Immutable
@@ -667,7 +619,6 @@ data class LiveHeartbeatData(
     val live: Boolean,
     /** Host / co-host: the ledger's running figure. Null for viewers. */
     val time: LiveTimeView? = null,
-    val keepOpenRoleIds: List<Int> = emptyList(),
 )
 
 /** One call or live frame off the stream, already typed. */
@@ -712,13 +663,6 @@ sealed class CallEvent {
     data class LiveDirectory(val op: String, val room: LiveRoomData) : CallEvent()
     /** The host's link went quiet (`away=true`) or came back. */
     data class LiveHost(val roomId: Long, val away: Boolean) : CallEvent()
-    /** Host/room: don't-close-my-room toggle or park state moved. */
-    data class LiveKeepOpen(
-        val roomId: Long,
-        val keepOpen: Boolean,
-        val hostParked: Boolean,
-        val keepOpenRoleIds: List<Int> = emptyList(),
-    ) : CallEvent()
     /** One chat line in a room this device is in. */
     data class LiveChat(val message: LiveChatData) : CallEvent()
     /** A moderator removed me from the room; I may come back at [untilMs]. */
@@ -768,12 +712,6 @@ sealed class CallEvent {
             "live_ended" -> LiveEnded(data.id("room_id"), data.str("reason"), data.obj("summary")?.let(LiveSummaryData::from))
             "live_directory" -> data.obj("room")?.let { LiveDirectory(data.str("op", "upsert"), LiveRoomData.from(it)) }
             "live_host" -> LiveHost(data.id("room_id"), data.bool("away"))
-            "live_keep_open" -> LiveKeepOpen(
-                data.id("room_id"),
-                data.bool("keep_open"),
-                data.bool("host_parked"),
-                data.ints("keep_open_role_ids").filter { it > 0 },
-            )
             "live_chat" -> LiveChat(LiveChatData.from(data))
             "live_kicked" -> LiveKicked(data.id("room_id"), data.str("reason"), data.long("until_ms"))
             "live_muted" -> LiveMuted(data.id("room_id"), data.long("until_ms"))
@@ -801,7 +739,6 @@ class CallApi internal constructor(private val api: ApiClient) {
                 ice = IceConfigData.from(d.obj("ice") ?: JSONObject()),
                 calleeOnline = d.bool("callee_online"),
                 room = d.obj("room")?.let(RoomJoinData::from),
-                bill = CallBillData.from(d.obj("bill")),
             )
         }
 
@@ -821,7 +758,6 @@ class CallApi internal constructor(private val api: ApiClient) {
                 call = CallData.from(d.obj("call") ?: JSONObject()),
                 ice = IceConfigData.from(d.obj("ice") ?: JSONObject()),
                 room = d.obj("room")?.let(RoomJoinData::from),
-                bill = CallBillData.from(d.obj("bill")),
             )
         }
 
@@ -856,13 +792,6 @@ class CallApi internal constructor(private val api: ApiClient) {
      */
     suspend fun liveCover(jpeg: ByteArray): ApiResponse<String> =
         api.putBytes("/v1/live/cover", bytes = jpeg, contentType = "image/jpeg") { it.str("cover_url") }
-
-    /**
-     * Uploads an audio-room photo backdrop (raw JPEG, already compressed).
-     * Returns the storage key to pass as `bgUrl` in [liveStyle].
-     */
-    suspend fun liveBg(jpeg: ByteArray): ApiResponse<String> =
-        api.putBytes("/v1/live/bg", bytes = jpeg, contentType = "image/jpeg") { it.str("bg_url") }
 
     suspend fun liveStart(
         kind: String,
@@ -903,22 +832,8 @@ class CallApi internal constructor(private val api: ApiClient) {
                 stage = StageData.from(d.obj("stage")),
                 time = LiveTimeView.from(d.obj("time")),
                 resumed = d.bool("resumed"),
-                keepOpenAllowed = d.bool("keep_open_allowed"),
-                keepOpenRoleIds = d.ints("keep_open_role_ids").filter { it > 0 },
             )
         }
-
-    /**
-     * Host repaints the room mid-broadcast: a palette colour and/or a photo
-     * key from [liveBg]. The server fans a `live_style` frame to the room —
-     * one pick moves every surface. A colour without `bgUrl` clears a photo.
-     */
-    suspend fun liveStyle(roomId: Long, tint: String = "", bgUrl: String? = null): ApiResponse<Unit> =
-        api.post(
-            "/v1/live/rooms/$roomId/style",
-            jsonOf("tint" to tint.takeIf { it.isNotEmpty() }, "bg_url" to bgUrl),
-            authenticated = true,
-        ) { }
 
     // ─── stage: co-hosts (video) and seats (audio) ───────────────────────────
 
@@ -934,18 +849,6 @@ class CallApi internal constructor(private val api: ApiClient) {
                 if (requests != null) put("requests", requests)
                 if (guestCam != null) put("guest_cam", guestCam)
             },
-            authenticated = true,
-        ) { StageData.from(it.obj("stage")) }
-
-    /**
-     * Host or moderator holds seats: one seat (`seat`, 1-based) or every
-     * seat (`all`). A lock never ejects a sitting member — it bites once
-     * the seat is empty. Answers the fresh stage to settle at once.
-     */
-    suspend fun stageLock(roomId: Long, seat: Int = 0, locked: Boolean, all: Boolean = false): ApiResponse<StageData> =
-        api.post(
-            "/v1/live/rooms/$roomId/stage/lock",
-            jsonOf("seat" to seat, "locked" to locked, "all" to all),
             authenticated = true,
         ) { StageData.from(it.obj("stage")) }
 
@@ -1076,7 +979,6 @@ class CallApi internal constructor(private val api: ApiClient) {
                 room = LiveRoomData.from(d.obj("room") ?: JSONObject()),
                 live = d.bool("live", false),
                 time = LiveTimeView.from(d.obj("time")),
-                keepOpenRoleIds = d.ints("keep_open_role_ids").filter { it > 0 },
             )
         }
 
@@ -1110,9 +1012,6 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     suspend fun liveLeave(roomId: Long, mode: String): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/leave", jsonOf("mode" to mode), authenticated = true)
-
-    suspend fun liveKeepOpen(roomId: Long, enabled: Boolean): ApiResponse<Unit> =
-        api.post("/v1/live/rooms/$roomId/keep-open", jsonOf("enabled" to enabled), authenticated = true)
 
     suspend fun liveEnd(roomId: Long, reason: String = "host_ended"): ApiResponse<LiveSummaryData> =
         api.post("/v1/live/rooms/$roomId/end", jsonOf("reason" to reason), authenticated = true) { d ->

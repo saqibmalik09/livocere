@@ -2,7 +2,6 @@ package app.xani.feature.call
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
-import app.xani.core.net.CallBillData
 
 enum class CallPhase {
     /** Dialling: the invite is out, nobody has picked up. */
@@ -23,12 +22,7 @@ enum class CallPhase {
 }
 
 /** Why a call finished, in UI terms. */
-enum class CallOutcome {
-    None, Ended, Busy, NoAnswer, Declined, Missed, Lost, Failed, Unavailable,
-
-    /** A paid call the payer's wallet could no longer cover: the server ended it. */
-    NoFunds,
-}
+enum class CallOutcome { None, Ended, Busy, NoAnswer, Declined, Missed, Lost, Failed, Unavailable }
 
 @Immutable
 data class CallPeer(
@@ -66,20 +60,7 @@ data class CallUi(
     val participants: List<Long> = emptyList(),
     val outcome: CallOutcome = CallOutcome.None,
     val minimized: Boolean = false,
-    /** Paid calls: the price the server quoted at start / accept; null when free. */
-    val bill: CallBillData? = null,
-    /** What I have paid so far on this call (my currency), from `paid_charge` frames. */
-    val paidSoFar: Long = 0L,
-    /** What I have earned so far on this call (my currency), from `paid_charge` frames. */
-    val earnedSoFar: Long = 0L,
-    /** Units covered by the promotional allowance so far (free minutes / free call). */
-    val promoUnits: Int = 0,
-    /** The server's sentence when it refused to start the call (e.g. not enough coins). */
-    val refusal: String = "",
 ) {
     val active: Boolean get() = phase != CallPhase.Ended
     val inMedia: Boolean get() = phase == CallPhase.Connected || phase == CallPhase.Reconnecting
-
-    /** I am the one being charged for this call. */
-    val payer: Boolean get() = bill != null && bill.payerId != 0L && bill.payerId != peer.id
 }

@@ -39,17 +39,6 @@ object PushRouter {
     /** Live room the Home tab should open when its directory lists it. */
     val liveRequest = MutableStateFlow<Long?>(null)
 
-    /**
-     * In-app "watch this room": same path as a live push or share link.
-     * The shell lands on Home and Home opens the viewer. The person sheet stays
-     * up until that viewer is composed, so a search overlay is never what the
-     * tap lands on and the room audio never starts under a sheet.
-     */
-    fun requestLive(roomId: Long) {
-        if (roomId <= 0L) return
-        _pending.value = PushRoute.Live(roomId)
-    }
-
     fun parse(get: (String) -> String?): PushRoute? {
         fun id(key: String): Long? = get(key)?.toLongOrNull()?.takeIf { it > 0L }
         return when (get(EXTRA_DEST)) {

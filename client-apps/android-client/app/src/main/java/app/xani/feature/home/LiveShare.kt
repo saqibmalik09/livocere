@@ -49,20 +49,12 @@ internal object LiveShare {
         }
     }
 
-    /** "Watch {host} live on {app}"; the old "Watch me live" line when the name isn't known. */
-    private fun headline(copy: Copy, brand: Brand, hostName: String): String {
-        val name = hostName.trim()
-        return if (name.isEmpty()) copy.t(Copy.LiveShareBody, "app" to brand.name)
-        else copy.t(Copy.LiveShareBodyHost, "name" to name, "app" to brand.name)
-    }
-
     fun share(
         context: Context,
         scope: CoroutineScope,
         copy: Copy,
         brand: Brand,
         roomId: Long,
-        hostName: String = "",
         onDone: (() -> Unit)? = null,
     ) {
         scope.launch {
@@ -72,17 +64,16 @@ internal object LiveShare {
                 onDone?.invoke()
                 return@launch
             }
-            val subject = headline(copy, brand, hostName)
-            val body = "$subject\n$u"
-            // Copy first so a share cancel still leaves the message + link on the
-            // clipboard, matching the "link copied" expectation from the three-dot action.
+            // Copy first so a share cancel still leaves the link on the clipboard,
+            // matching the "link copied" expectation from the three-dot action.
             context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("live", body))
+                ?.setPrimaryClip(ClipData.newPlainText("live", u))
             Toast.makeText(context, copy.t(Copy.LiveShareLinkCopied), Toast.LENGTH_SHORT).show()
+            val body = "${copy.t(Copy.LiveShareBody, "app" to brand.name)}\n$u"
             runFeature(Unit) {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                    putExtra(Intent.EXTRA_SUBJECT, copy.t(Copy.LiveShareBody, "app" to brand.name))
                     putExtra(Intent.EXTRA_TEXT, body)
                 }
                 context.startActivity(Intent.createChooser(send, null))

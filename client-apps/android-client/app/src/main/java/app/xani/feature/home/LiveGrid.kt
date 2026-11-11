@@ -45,13 +45,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import app.xani.core.media.RemoteImage
-import app.xani.feature.call.LiveSession
 import app.xani.core.net.BannerData
 import app.xani.core.net.MediaConfig
 import app.xani.feature.main.LocalFeedBottomReserve
@@ -67,14 +64,6 @@ import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.fill
 import app.xani.ui.vector.stroke
 import kotlinx.coroutines.delay
-
-/** Live All group: in-PK, then video, then audio. Same flag the tile PK badge uses. */
-private fun liveAllRank(t: LiveTile): Int = when {
-    t.pk -> 0
-    t.kind == LiveKind.Video -> 1
-    t.kind == LiveKind.Audio -> 2
-    else -> 3
-}
 
 /**
  * Figma LIVE browse: category tabs, media/country filters, banner carousel,
@@ -98,12 +87,7 @@ internal fun LiveBrowsePane(
     var bannerIdx by remember { mutableIntStateOf(0) }
     val banners by BannerStore.items.collectAsState()
 
-    LaunchedEffect(Unit) {
-        BannerStore.load()
-        // Browsing lives is the moment before joining one: have the media
-        // engine built, so the tap goes straight to the connection.
-        LiveSession.prewarm()
-    }
+    LaunchedEffect(Unit) { BannerStore.load() }
 
     // Banner auto-advance — 3.2s loop; images already cached / prefetching.
     LaunchedEffect(banners.size) {
@@ -116,7 +100,7 @@ internal fun LiveBrowsePane(
     }
 
     val filtered = remember(tiles, category, media, country) {
-        val list = tiles.filter { t ->
+        tiles.filter { t ->
             (country == "ALL" || t.country == country) &&
                 when (media) {
                     LiveMedia.All -> true
@@ -124,21 +108,10 @@ internal fun LiveBrowsePane(
                     LiveMedia.Audio -> t.kind == LiveKind.Audio
                 } &&
                 when (category) {
-                    // Live = video rooms only; Audio = audio rooms only. Explore
-                    // stays "everything" (it is the trending/all tab).
-                    LiveCategory.Live -> t.kind == LiveKind.Video
                     LiveCategory.Pk -> t.pk
                     LiveCategory.Audio -> t.kind == LiveKind.Audio
                     else -> true
                 }
-        }
-        // Explore + All is mixed kinds. The directory is already viewers-then-
-        // started; a stable group sort keeps that order inside PK / video /
-        // audio. Dedicated PK / Video / Audio tabs stay in viewer order.
-        if (category == LiveCategory.Explore && media == LiveMedia.All) {
-            list.sortedBy(::liveAllRank)
-        } else {
-            list
         }
     }
     val selectedCountry = remember(country) {
@@ -461,11 +434,7 @@ private fun BannerCarousel(banners: List<BannerData>, index: Int, onDot: (Int) -
         banners.forEachIndexed { i, b ->
             val alpha by animateFloatAsState(if (i == index) 1f else 0f, tween(700), label = "banner$i")
             if (alpha > 0.01f) {
-                // Re-read MediaConfig each composition so a /v1/config
-                // media_base_url fix (e.g. pikachulive → wavetechnologies)
-                // is picked up on the next carousel tick, not stuck as a
-                // remembered 404 URL for the rest of the session.
-                val url = BannerStore.imageUrl(b.imageKey)
+                val url = remember(b.imageKey) { BannerStore.imageUrl(b.imageKey) }
                 RemoteImage(
                     url = url,
                     modifier = Modifier
@@ -512,21 +481,18 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
         Box(
             Modifier
                 .fillMaxWidth()
-                // Square: the tall portrait frame pushed the listing to barely
-                // two cards a screen. Covers are still uploaded at 3:4 and are
-                // centre-cropped into this one by ContentScale.Crop.
-                .aspectRatio(1f)
-            .drawWithCache {
-                val brush = Brush.linearGradient(
+                .aspectRatio(3f / 4f)
+                .drawWithCache {
+                    val brush = Brush.linearGradient(
                         colors = listOf(color, Color(0xFF0A0514)),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
-                )
-                onDrawBehind { drawRect(brush) }
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    onDrawBehind { drawRect(brush) }
                 },
         ) {
-            // The host's picture, cropped into the card frame. A host who
-            // picked no cover shows their profile picture, not a bare tint:
+            // The host's picture, stored at exactly this card's 3:4 frame. A host
+            // who picked no cover shows their profile picture, not a bare tint:
             // the listing is faces, and a coloured block reads as broken.
             val coverUrl = remember(tile.coverUrl, tile.avatarUrl) {
                 val cover = if (tile.coverUrl.startsWith("http")) tile.coverUrl else MediaConfig.url(tile.coverUrl.ifEmpty { null })
@@ -535,17 +501,17 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
             if (coverUrl.isNotEmpty()) {
                 RemoteImage(url = coverUrl, modifier = Modifier.fillMaxSize(), maxEdge = 720, fallback = Color.Transparent)
             }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val brush = Brush.verticalGradient(
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val brush = Brush.verticalGradient(
                             colors = listOf(Color.Transparent, Color(0xE60A0514)),
-                        startY = size.height * 0.45f,
-                    )
-                    onDrawBehind { drawRect(brush) }
-                },
-        )
+                            startY = size.height * 0.45f,
+                        )
+                        onDrawBehind { drawRect(brush) }
+                    },
+            )
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -562,27 +528,7 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     horizontalArrangement = Arrangement.spacedBy(rdp(4)),
                 ) {
                     Box(Modifier.size(rdp(4)).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
-                    // Audio rooms are "party" rooms; video stays "Live".
-                    val badgeKey = if (tile.kind == LiveKind.Audio) Copy.LivePartyBadge else Copy.LiveBadge
-                    XaniText(copy.t(badgeKey), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
-                }
-                // Admin-pinned broadcast: a small amber pill beside the LIVE
-                // tag. Presentation only — it changes nothing about the tap.
-                if (tile.pinned) {
-                    val pinnedDesc = copy.t(Copy.LivePinnedDesc)
-                    Row(
-                        Modifier
-                            .padding(start = rdp(5))
-                            .clip(RoundedCornerShape(rdp(6)))
-                            .background(Color(0xE6F59E0B))
-                            .padding(horizontal = rdp(8), vertical = rdp(3))
-                            .semantics { contentDescription = pinnedDesc },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(rdp(3)),
-                    ) {
-                        XaniText("📌", Type.Label, fontSizeOverride = 9f)
-                        XaniText(copy.t(Copy.LivePinned), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
-                    }
+                    XaniText(copy.t(Copy.LiveBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
                 }
                 Spacer(Modifier.weight(1f))
                 Box(
@@ -608,7 +554,7 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
             Row(
                 Modifier
                     .align(Alignment.BottomStart)
-                .padding(rdp(8))
+                    .padding(rdp(8))
                     .clip(RoundedCornerShape(rdp(10)))
                     .background(Color.Black.copy(alpha = 0.5f))
                     .padding(horizontal = rdp(7), vertical = rdp(3)),
@@ -622,8 +568,8 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                 Row(
                     Modifier
                         .align(Alignment.BottomEnd)
-                .padding(rdp(8))
-                .clip(RoundedCornerShape(rdp(10)))
+                        .padding(rdp(8))
+                        .clip(RoundedCornerShape(rdp(10)))
                         .background(Color(0xCC17112B))
                         .padding(horizontal = rdp(7), vertical = rdp(3)),
                     verticalAlignment = Alignment.CenterVertically,
@@ -639,81 +585,54 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                 }
             }
         }
-        // Fixed footer height so every card in a row is equally tall. The
-        // diamonds sit beside the host's name — centred in that row, so a
-        // long count can never drift on the Y axis or crowd the title — and
-        // the broadcast title has the whole second line to itself. The room
-        // for the taller footer comes out of the cover (aspect 1.15 above),
-        // not out of the card, so the card is no taller than before and the
-        // title pill can never be cut at the bottom again.
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .height(rdp(66))
-                .padding(horizontal = rdp(9)),
-            verticalArrangement = Arrangement.Center,
-        ) {
+        Column(Modifier.padding(rdp(10))) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 if (tile.avatarUrl.isNotEmpty()) {
-                    PersonAvatar(tile.hostId, tile.name, tile.avatarUrl, rdp(20))
+                    PersonAvatar(tile.hostId, tile.name, tile.avatarUrl, rdp(26))
                 } else {
                     Box(
                         Modifier
-                            .size(rdp(20))
+                            .size(rdp(26))
                             .clip(CircleShape)
                             .background(color),
                         contentAlignment = Alignment.Center,
                     ) {
-                        XaniText(tile.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
+                        XaniText(tile.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
                     }
                 }
-                Column(Modifier.weight(1f)) {
+                Column {
                     XaniText(
                         tile.name,
                         Type.LabelBold,
                         color = Color.White,
-                        fontSizeOverride = 11f,
+                        fontSizeOverride = 12f,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
-                    XaniText(
-                        tile.host,
-                        Type.Caption,
-                        color = Color.White.copy(alpha = 0.4f),
-                        fontSizeOverride = 9f,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(rdp(2)),
-                ) {
-                    XaniText("💎", Type.Caption, fontSizeOverride = 10f)
-                    XaniText(tile.diamonds, Type.LabelBold, color = Color(0xFFC4B5FD), fontSizeOverride = 10f, maxLines = 1)
+                    XaniText(tile.host, Type.Caption, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 10f)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(top = rdp(4))) {
-                // The title is whatever the host typed: one line, truncated
-                // inside the card, with no neighbour to collide with.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = rdp(6)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(rdp(6)))
                         .background(Color.White.copy(alpha = 0.07f))
-                        .padding(horizontal = rdp(7), vertical = rdp(1.5f)),
+                        .padding(horizontal = rdp(7), vertical = rdp(2)),
                 ) {
-            XaniText(
-                tile.category,
-                Type.Caption,
-                        color = Color.White.copy(alpha = 0.5f),
-                        fontSizeOverride = 9.5f,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
+                    XaniText(tile.category, Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 10f)
                 }
+                Spacer(Modifier.weight(1f))
+                XaniText("💎", Type.Caption, fontSizeOverride = 11f)
+                Spacer(Modifier.width(rdp(3)))
+                XaniText(tile.diamonds, Type.LabelBold, color = Color(0xFFC4B5FD), fontSizeOverride = 10f)
             }
         }
     }

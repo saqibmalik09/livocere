@@ -67,7 +67,7 @@ object MediaConfig {
         private set
 
     @Volatile
-    var maxVideoSeconds: Int = 60
+    var maxVideoSeconds: Int = 600
         private set
 
     // Fallbacks only, for the first launch before /v1/config answers. Kept equal
@@ -132,18 +132,13 @@ object MediaConfig {
     var firebaseWeb: FirebaseWebConfig? = null
         private set
 
-    /** Dashboard role ids that may leave a live without closing it. Empty = nobody. */
-    @Volatile
-    var keepOpenRoleIds: List<Int> = emptyList()
-        private set
-
     fun attach(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
         baseUrl = p.getString(KEY_BASE, "").orEmpty()
         webBaseUrl = p.getString(KEY_WEB, "").orEmpty()
-        maxVideoSeconds = p.getInt(KEY_VIDEO_SEC, 60)
+        maxVideoSeconds = p.getInt(KEY_VIDEO_SEC, 600)
         maxVideoBytes = p.getInt(KEY_VIDEO_MB, DEFAULT_MB.toInt()).toLong() shl 20
         maxImageBytes = p.getInt(KEY_IMAGE_MB, DEFAULT_MB.toInt()).toLong() shl 20
         maxCaption = p.getInt(KEY_CAPTION, 2200)
@@ -278,7 +273,6 @@ object MediaConfig {
         if (cfg.appName.isNotBlank()) appName = cfg.appName
         dashboardGoogleClientId = cfg.googleWebClientId.trim()
         if (cfg.firebaseWeb != null) firebaseWeb = cfg.firebaseWeb
-        keepOpenRoleIds = cfg.keepOpenRoleIds
         val fbJson = cfg.firebaseWeb?.let {
             JSONObject()
                 .put("apiKey", it.apiKey)

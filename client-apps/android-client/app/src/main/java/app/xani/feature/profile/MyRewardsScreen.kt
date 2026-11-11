@@ -36,7 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
-import app.xani.core.isolate.runFeature
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.RewardAmounts
 import app.xani.core.net.RewardCalendar
@@ -50,11 +49,7 @@ import app.xani.core.net.Xani
 import app.xani.feature.call.LiveSession
 import app.xani.feature.create.conditionSummary
 import app.xani.feature.create.fmtShort
-import app.xani.feature.create.limitKind
-import app.xani.feature.create.notEligibleWhy
 import app.xani.feature.create.roleMatches
-import app.xani.feature.gamerank.GameRankGate
-import app.xani.feature.gamerank.GameRankRewardsPane
 import app.xani.i18n.Copy
 import app.xani.ui.components.Spinner
 import app.xani.ui.components.XaniText
@@ -81,20 +76,7 @@ import java.util.UUID
 internal fun MyRewardsScreen(
     copy: Copy,
     onBack: () -> Unit,
-    initialMode: String = "live",
 ) {
-    // Three programs share this screen: live-time rewards, creator (post
-    // gift) rewards and the game winning ladder. The switch below flips
-    // panes; the live half is untouched. [initialMode] lets a caller land on
-    // one of them — the profile's rank card opens straight on "game".
-    var mode by remember { mutableStateOf(initialMode) }
-    // The game tab only exists for accounts with a ladder or a reward to
-    // show, decided by the same cached read the profile card uses, so a
-    // console with no levels configured leaves this screen as it was.
-    var gameOn by remember {
-        mutableStateOf(initialMode == "game" || GameRankGate.overview.value?.visible == true)
-    }
-    LaunchedEffect(Unit) { gameOn = gameOn || runFeature(false) { GameRankGate.visible() } }
     var range by remember { mutableStateOf("today") }
     var filter by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf(RewardSummary.Empty) }
@@ -106,9 +88,6 @@ internal fun MyRewardsScreen(
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    // The day-list request failed on the last load: the groups on screen are
-    // stale (or empty), so never dress the gap up as "no rewards".
-    var histFailed by remember { mutableStateOf(false) }
     var key by remember { mutableIntStateOf(0) }
     var detailId by remember { mutableStateOf(0L) }
     var toast by remember { mutableStateOf("") }
@@ -116,21 +95,11 @@ internal fun MyRewardsScreen(
     // reached vs remaining, straight from the same projection the live HUD
     // reads — never computed on the phone.
     var campaigns by remember { mutableStateOf<List<RewardCampaignStatus>>(emptyList()) }
-    // Campaign fetch outcome: "loading" | "ok" | "failed". A failed fetch
-    // must never read as "no campaigns" — the host may be eligible and
-    // merely offline — so the section distinguishes all three.
-    var campaignsState by remember { mutableStateOf("loading") }
-    var campaignsKey by remember { mutableIntStateOf(0) }
 
     // One coroutine per (range, filter, refresh): header and first page together.
     LaunchedEffect(range, filter, key) {
         loading = true
-        var home = Xani.rewards.me(range)
-        if (home.value == null) {
-            // One quick retry: a phone changing networks drops single requests.
-            delay(1_200)
-            home = Xani.rewards.me(range)
-        }
+        val home = Xani.rewards.me(range)
         val h = home.value
         if (h == null) {
             error = home.message
@@ -144,21 +113,17 @@ internal fun MyRewardsScreen(
         error = ""
         // "All" is keyset-paged with no date bound; the others are bounded by the range.
         val bounded = range != "all"
-        val histFrom = if (bounded) h.summary.from else ""
-        val histTo = if (bounded) h.summary.to else ""
-        var hist = Xani.rewards.history(from = histFrom, to = histTo, status = filter)
-        if (hist.value == null) {
-            delay(1_200)
-            hist = Xani.rewards.history(from = histFrom, to = histTo, status = filter)
-        }
+        val hist = Xani.rewards.history(
+            from = if (bounded) h.summary.from else "",
+            to = if (bounded) h.summary.to else "",
+            status = filter,
+        )
         val g = hist.value
         if (g != null) {
             groups = g.days
             cursor = g.cursor
-            histFailed = false
         } else {
             error = hist.message
-            histFailed = true
         }
         loading = false
     }
@@ -190,32 +155,9 @@ internal fun MyRewardsScreen(
     // reward landing updates the criteria list too. Only campaigns whose
     // role rules match this account are kept — someone else's campaign
     // shown as "not eligible" reads as a problem, not information.
-    // No role/mode presumption: the server fits each campaign's own allowed
-    // role and live type, so an audio-only or cohost campaign shows its real
-    // criteria instead of a false "role/type not allowed".
-    LaunchedEffect(key, campaignsKey) {
-        // Only flip to the spinner when there is nothing on screen: a
-        // background refresh (reward landed, manual retry) keeps the
-        // last-good cards visible instead of blinking them away.
-        if (campaigns.isEmpty()) campaignsState = "loading"
-        var r = Xani.rewards.eligibility()
-        if (r.value == null) {
-            delay(1_200)
-            r = Xani.rewards.eligibility()
-        }
-        val v = r.value
-        if (v != null) {
-            // distinctBy on the same pair the list is keyed by: an old
-            // progress snapshot predating period_key deserialises with an
-            // empty one, and two of those would collide again. The screen
-            // must not be able to die on a response shape, whatever ships.
-            campaigns = v.campaigns.filter { c -> c.roleMatches() }.distinctBy { it.campaignId to it.periodKey }
-            campaignsState = "ok"
-        } else if (campaigns.isEmpty()) {
-            // Nothing last-good to keep showing: say it failed and offer a
-            // retry — never an empty section that reads as "no campaigns".
-            campaignsState = "failed"
-        }
+    LaunchedEffect(key) {
+        val r = Xani.rewards.eligibility(role = "host", mode = "video")
+        r.value?.let { campaigns = it.campaigns.filter { c -> c.roleMatches() } }
     }
 
     var moreKey by remember { mutableIntStateOf(0) }
@@ -254,13 +196,10 @@ internal fun MyRewardsScreen(
     // Days = every day with a reward row ∪ every day with live time but no
     // reward (so a host sees "you were live 20m, no level reached" rather than
     // a hole). Newest first; the filter hides live-only days.
-    val days = remember(groups, summary, filter, histFailed) {
+    val days = remember(groups, summary, filter) {
         val byDay = LinkedHashMap<String, DayCard>()
-        for (g in groups) byDay[g.day] = DayCard(g.day, g.label, g.liveMs, g.totals, g.rewards.distinctBy { it.id })
-        // When the day list failed to load, don't build day cards from the
-        // header alone: they would show a "+total" with "no reward reached"
-        // under it. The error row + retry says what actually happened.
-        if (filter.isEmpty() && !histFailed) {
+        for (g in groups) byDay[g.day] = DayCard(g.day, g.label, g.liveMs, g.totals, g.rewards)
+        if (filter.isEmpty()) {
             for (d in summary.days) {
                 val cur = byDay[d.day]
                 if (cur == null) byDay[d.day] = DayCard(d.day, d.label, d.liveMs, d.added, emptyList())
@@ -284,36 +223,6 @@ internal fun MyRewardsScreen(
                 XaniText(copy.t(Copy.RewardsTitle), Type.H2, color = ProfileTokens.Text, fontSizeOverride = 18f, modifier = Modifier.weight(1f))
                 if (loading) Spinner(rdp(18), ProfileTokens.Accent)
             }
-
-            // Live-time rewards | Creator rewards | Game levels
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = rdp(16)).clip(RoundedCornerShape(rdp(14))).background(ProfileTokens.Bg2).padding(rdp(3)),
-            ) {
-                val tabs = buildList {
-                    add("live" to Copy.CreatorTabLive)
-                    add("creator" to Copy.CreatorTabCreator)
-                    if (gameOn) add("game" to Copy.GameRankTab)
-                }
-                tabs.forEach { (k, label) ->
-                    val on = mode == k
-                    Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(rdp(11)))
-                            .background(if (on) ProfileTokens.Bg else Color.Transparent)
-                            .pressable(onClick = { if (!on) mode = k })
-                            .padding(vertical = rdp(8)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        XaniText(copy.t(label), if (on) Type.LabelBold else Type.Label, color = if (on) ProfileTokens.Text else ProfileTokens.Sub, fontSizeOverride = 13f)
-                    }
-                }
-            }
-            Spacer(Modifier.height(rdp(10)))
-
-            if (mode == "creator") {
-                CreatorRewardsPane(copy)
-            } else if (mode == "game") {
-                GameRankRewardsPane(copy)
-            } else {
 
             // Today / Week / Month / All
             Row(
@@ -358,47 +267,14 @@ internal fun MyRewardsScreen(
                         }
                     }
                 }
-                item(key = "campaigns-h") {
-                    Spacer(Modifier.height(rdp(18)))
-                    XaniText(copy.t(Copy.RewardsCampaigns), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.padding(start = rdp(4)))
-                    Spacer(Modifier.height(rdp(8)))
-                }
-                when {
-                    // Keyed by campaign AND period: the server judges a
-                    // campaign per (campaign, period), so one campaign can
-                    // come back twice — the current period plus a legacy
-                    // period still resolving old pending rows. Two items with
-                    // the same key is a hard IllegalArgumentException out of
-                    // LazyColumn, which killed the whole screen for exactly
-                    // the accounts that had one. The pair is unique by
-                    // construction (rewards.targetSet keys on it).
-                    campaigns.isNotEmpty() -> campaigns.forEach { c ->
-                        item(key = "camp-${c.campaignId}-${c.periodKey}") { CampaignCard(copy, c) }
+                if (campaigns.isNotEmpty()) {
+                    item(key = "campaigns-h") {
+                        Spacer(Modifier.height(rdp(18)))
+                        XaniText(copy.t(Copy.RewardsCampaigns), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.padding(start = rdp(4)))
+                        Spacer(Modifier.height(rdp(8)))
                     }
-                    campaignsState == "loading" -> item(key = "camp-loading") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = rdp(10)), contentAlignment = Alignment.Center) {
-                            Spinner(rdp(18), ProfileTokens.Accent)
-                        }
-                    }
-                    campaignsState == "failed" -> item(key = "camp-failed") {
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(rdp(12))).background(ProfileTokens.DangerSoft).padding(rdp(12)),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            XaniText(copy.t(Copy.RewardsCampaignsFailed), Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 12f, modifier = Modifier.weight(1f))
-                            Box(
-                                Modifier.clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Bg2).pressable(onClick = { campaignsKey++ })
-                                    .padding(horizontal = rdp(12), vertical = rdp(6)),
-                            ) { XaniText(copy.t(Copy.TxnRetry), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 11f) }
-                        }
-                    }
-                    // A successful answer with genuinely nothing for this
-                    // account: say so plainly rather than a silent gap.
-                    else -> item(key = "camp-empty") {
-                        XaniText(
-                            copy.t(Copy.RewardsCampaignsNone), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f,
-                            modifier = Modifier.padding(start = rdp(4)),
-                        )
+                    campaigns.forEach { c ->
+                        item(key = "camp-${c.campaignId}") { CampaignCard(copy, c) }
                     }
                 }
                 if (error.isNotEmpty()) {
@@ -442,7 +318,7 @@ internal fun MyRewardsScreen(
                     }
                     Spacer(Modifier.height(rdp(8)))
                 }
-                if (!loading && days.isEmpty() && error.isEmpty()) {
+                if (!loading && days.isEmpty()) {
                     item(key = "empty") {
                         XaniText(
                             copy.t(if (range == "all" && filter.isEmpty()) Copy.RewardsEmpty else Copy.RewardsEmptyRange),
@@ -463,13 +339,8 @@ internal fun MyRewardsScreen(
                             )
                         }
                     }
-                    // Day-scoped: ledger ids are unique per day group, but a
-                    // page boundary can report the same reward under two days
-                    // and the merge below only dedupes within one day. The
-                    // day prefix makes a cross-day repeat impossible to
-                    // collide instead of fatal.
                     d.rewards.forEach { r ->
-                        item(key = "r-${d.day}-${r.id}") {
+                        item(key = "r-${r.id}") {
                             RewardRow(copy = copy, r = r, zone = zone, timeFmt = timeFmt, onClick = { detailId = r.id })
                         }
                     }
@@ -496,7 +367,6 @@ internal fun MyRewardsScreen(
                     )
                 }
             }
-            } // mode == "live"
         }
 
         if (toast.isNotEmpty()) {
@@ -557,13 +427,10 @@ private fun HeroCard(copy: Copy, summary: RewardSummary, enabled: Boolean) {
 }
 
 /**
- * One campaign and where the host stands — same standing the dashboard
- * shows: Eligible / Limit reached / In progress from server [eligible] and
- * [reason], each condition leaf, used/max counters, a progress bar toward
- * the next reward, and the current + next level only. The next payout is
- * previewed ONLY while the server still projects one (eligible + remaining
- * threshold) — a capped campaign shows "limit reached", never a countdown.
- * No client policy math.
+ * One campaign and where the host stands: an Eligible / In progress pill,
+ * each criterion marked reached (green) or still remaining (amber) with the
+ * server's required-vs-actual, then what it pays next. All figures are the
+ * server's own projection — the same one the live HUD explains.
  */
 @Composable
 private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
@@ -571,174 +438,34 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
         Modifier.fillMaxWidth().padding(bottom = rdp(6)).clip(RoundedCornerShape(rdp(14)))
             .background(ProfileTokens.Bg2).padding(horizontal = rdp(14), vertical = rdp(12)),
     ) {
-        // Server-rendered wording wins wherever present (criteria rows, the
-        // status line, the ladder level line, the progress pair): the policy
-        // owns the words, so a wording/criteria fix ships from the backend.
-        // Every local line below stays as the fallback for old servers.
-        val d = c.display
-        val serverStatus = d?.statusLine?.takeIf { it.isNotBlank() }
-        val capped = !c.eligible && limitKind(c.reason) != null
         Row(verticalAlignment = Alignment.CenterVertically) {
             XaniText(c.campaign, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13.5f, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(rdp(8)))
-            // The corner pill states only settled facts: green once every
-            // criterion is met, grey when a limit already refused more. While
-            // conditions are still being worked on there is NO pill — the
-            // ✓/✗ rows below say exactly what is missing, and an amber
-            // "In progress" badge on top read like a warning.
-            val pill = when {
-                c.eligible -> Triple(Color(0x1416A34A), Color(0xFF15803D), Copy.RewardsCampaignEligible)
-                capped -> Triple(Color(0x14777777), Color(0xFF666666), Copy.RewardsCampaignLimit)
-                else -> null
-            }
-            if (pill != null) {
-                val (bg, fg, label) = pill
-                Box(Modifier.clip(RoundedCornerShape(rdp(8))).background(bg).padding(horizontal = rdp(7), vertical = rdp(2))) {
-                    XaniText(copy.t(label), Type.Micro, color = fg, fontSizeOverride = 10f)
-                }
+            val (bg, fg, label) =
+                if (c.eligible) Triple(Color(0x1416A34A), Color(0xFF15803D), Copy.RewardsCampaignEligible)
+                else Triple(Color(0x14F59E0B), Color(0xFFB45309), Copy.RewardsCampaignProgress)
+            Box(Modifier.clip(RoundedCornerShape(rdp(8))).background(bg).padding(horizontal = rdp(7), vertical = rdp(2))) {
+                XaniText(copy.t(label), Type.Micro, color = fg, fontSizeOverride = 10f)
             }
         }
-        if (!c.eligible) {
-            Spacer(Modifier.height(rdp(5)))
-            // Server status line first; else notEligibleWhy, which already
-            // words caps as "… limit reached · earning resumes tomorrow".
-            XaniText(
-                serverStatus ?: notEligibleWhy(copy, c), Type.Caption,
-                color = if (capped) ProfileTokens.Sub else Color(0xFFB45309),
-                fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        // Used/max counters, in words — never a bare "2/2" the host has to decode.
-        val counters = buildList {
-            if (c.maxPerDay > 0) {
-                add(copy.t(Copy.RewardsTodayCount, "n" to minOf(c.rewardsToday, c.maxPerDay).toString(), "max" to c.maxPerDay.toString()))
-            }
-            if (c.maxTotal > 0) {
-                add(copy.t(Copy.RewardsPeriodCount, "n" to minOf(c.rewardsInPeriod, c.maxTotal).toString(), "max" to c.maxTotal.toString()))
-            }
-        }
-        if (counters.isNotEmpty()) {
-            Spacer(Modifier.height(rdp(4)))
-            XaniText(counters.joinToString(" · "), Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f)
-        }
-        // Criteria rows: server display.criteria when present (worded from
-        // the policy itself), else the local conditionSummary fallback.
-        val criteriaRows = if (d != null && d.criteria.isNotEmpty()) {
-            d.criteria.map { cr ->
-                cr.pass to buildString {
-                    append(cr.label)
-                    if (!cr.pass && cr.yours.isNotEmpty()) append(" (yours: ").append(cr.yours).append(')')
-                }
-            }
-        } else {
-            c.conditions.map { it.pass to conditionSummary(it) }
-        }
-        criteriaRows.forEach { (pass, text) ->
+        c.conditions.forEach { cond ->
             Spacer(Modifier.height(rdp(5)))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                XaniText(
-                    if (pass) "✓" else "✗", Type.LabelBold,
-                    color = if (pass) Color(0xFF16A34A) else Color(0xFFD97706),
-                    fontSizeOverride = 11.5f,
-                )
+                Box(Modifier.size(rdp(6)).clip(CircleShape).background(if (cond.pass) Color(0xFF16A34A) else Color(0xFFD97706)))
                 Spacer(Modifier.width(rdp(8)))
                 XaniText(
-                    text, Type.Caption,
-                    color = if (pass) ProfileTokens.Sub else Color(0xFFB45309),
+                    conditionSummary(cond), Type.Caption,
+                    color = if (cond.pass) ProfileTokens.Sub else Color(0xFFB45309),
                     fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        // Gift-level ladder standing, as the server worded it ("Level 3 ·
-        // 5000 diamonds per hour · 1 of 2 paid today · 2000 diamonds to
-        // Level 4"). Only ladder campaigns carry it.
-        val levelLine = d?.levelLine?.takeIf { it.isNotBlank() }
-        if (levelLine != null) {
-            Spacer(Modifier.height(rdp(7)))
-            // One fact per line. The server words the ladder standing as
-            // segments joined by " · " ("Level 3 · 5000 diamonds per hour ·
-            // 1 of 2 paid today · 2000 diamonds to Level 4") — on one line
-            // the level name, rate, paid count and next level blur into one
-            // confusing sentence. The separator is stable on every server
-            // version, so splitting here needs no API change; the first
-            // segment (the level itself) is emphasized.
-            levelLine.split(" · ").forEachIndexed { i, part ->
-                if (i > 0) Spacer(Modifier.height(rdp(2)))
-                XaniText(
-                    part, if (i == 0) Type.LabelBold else Type.Caption,
-                    color = if (i == 0) ProfileTokens.Text else ProfileTokens.Sub,
-                    fontSizeOverride = if (i == 0) 12f else 11.5f,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        // Current level (highest already earned), shown as a settled fact.
-        val current = c.levels.lastOrNull { it.paid || it.reached }
-        if (current != null) {
+        if (c.nextAmount > 0L && c.nextThresholdMs > 0L) {
             Spacer(Modifier.height(rdp(7)))
             XaniText(
-                "✓ ${copy.t(Copy.RewardsLevelCurrent)} · ${fmtAmount(current.asset, current.amount)} · ${fmtShort(current.thresholdMs)}",
-                Type.Caption, color = Color(0xFF15803D), fontSizeOverride = 11.5f, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        // Progress bar: drawn whenever a next target exists and no cap blocks
-        // it — a brand-new host sees a 0% bar with the target labeled, and an
-        // ineligible-but-in-progress host (qualifying days, face, gift level)
-        // sees how far along they are, not a blank card. A capped campaign
-        // never shows a bar: no countdown toward a payout a limit already
-        // refused. The server's display.progress pair wins (time toward the
-        // next threshold, else diamonds toward the next gift level); old
-        // servers without a display fall back to the verified/next-threshold
-        // figures already on the status.
-        val timePair = when {
-            capped -> null
-            d != null -> d.progress?.takeIf { it.targetMs > 0L }?.let { it.currentMs.coerceAtLeast(0L) to it.targetMs }
-            c.nextAmount > 0L && c.nextThresholdMs > 0L -> c.verifiedMs.coerceAtLeast(0L) to c.nextThresholdMs
-            else -> null
-        }
-        val diamondPair = if (capped || timePair != null) null
-        else d?.progress?.takeIf { it.targetDiamonds > 0L }?.let { it.currentDiamonds.coerceAtLeast(0L) to it.targetDiamonds }
-        val pair = timePair ?: diamondPair
-        if (pair != null) {
-            val (progCur, progTarget) = pair
-            Spacer(Modifier.height(rdp(6)))
-            val frac = (progCur.toFloat() / progTarget.toFloat()).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(rdp(6)).clip(RoundedCornerShape(rdp(3))).background(ProfileTokens.Bg)) {
-                Box(Modifier.fillMaxWidth(frac).height(rdp(6)).clip(RoundedCornerShape(rdp(3))).background(Color(0xFF16A34A)))
-            }
-            Spacer(Modifier.height(rdp(4)))
-            // Human label under the bar — "1h 20m / 3h" or "250K / 1M
-            // diamonds" — so the bar is readable without decoding anything.
-            XaniText(
-                if (timePair != null) "${fmtShort(progCur)} / ${fmtShort(progTarget)}"
-                else copy.t(Copy.RewardsProgressDiamonds, "cur" to compact(progCur), "target" to compact(progTarget)),
+                copy.t(Copy.RewardsEligibleNext, "amt" to fmtAmount(c.nextAsset, c.nextAmount), "t" to fmtShort(c.nextThresholdMs)),
                 Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f,
             )
-        }
-        // Next-reward line, ONLY while the server still projects one (eligible
-        // + remaining threshold): "Next: {amt} · {t} to go", or the plain
-        // first-time goal when nothing is earned yet. Ineligible campaigns
-        // already said why above; capped ones never tease here.
-        if (c.eligible && c.nextAmount > 0L && c.nextThresholdMs > 0L) {
-            Spacer(Modifier.height(rdp(4)))
-            // First time on this campaign (no progress, nothing paid): plain
-            // words about what to do — matches the server's own wording, and
-            // stands in for old servers that don't send a status line.
-            val firstTime = c.verifiedMs <= 0L && c.rewardsInPeriod == 0 && c.rewardsToday == 0
-            XaniText(
-                serverStatus ?: copy.t(
-                    if (firstTime) Copy.RewardsFirstGoal else Copy.RewardsNextProgress,
-                    "amt" to fmtAmount(c.nextAsset, c.nextAmount),
-                    // The first-time goal quotes the SAME target the bar
-                    // draws (server pair when present), so line and bar can
-                    // never disagree.
-                    "t" to fmtShort(if (firstTime) (timePair?.second ?: c.nextThresholdMs) else c.remainingMs.coerceAtLeast(0L)),
-                ),
-                Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 10.5f,
-            )
-        } else if (c.complete) {
-            Spacer(Modifier.height(rdp(6)))
-            XaniText(serverStatus ?: copy.t(Copy.RewardsAllReached), Type.Caption, color = Color(0xFF15803D), fontSizeOverride = 11.5f)
         }
     }
 }
@@ -960,7 +687,7 @@ private fun RewardDetailSheet(copy: Copy, id: Long, zone: ZoneId, onClose: () ->
                         if (r.issuedAtMs > 0L) Fact(copy.t(Copy.RewardsAddedAt), fmtTime(r.issuedAtMs, z, fullFmt))
                         if (r.claimedAtMs > 0L) Fact(copy.t(Copy.RewardsStatusClaimed), fmtTime(r.claimedAtMs, z, fullFmt))
                         if (r.balanceBefore != null && r.balanceAfter != null) Fact(copy.t(Copy.RewardsBalance), "${r.balanceBefore} → ${r.balanceAfter}")
-                        Fact(copy.t(Copy.RewardsRole), if (r.role == "cohost") copy.t(Copy.MyLiveCohost) else copy.t(Copy.RewardsHost))
+                        Fact(copy.t(Copy.RewardsRole), if (r.role == "cohost") copy.t(Copy.MyLiveCohost) else "Host")
                         if (r.note.isNotEmpty()) Fact("·", r.note)
                     }
                     if (d.timeline.isNotEmpty()) {

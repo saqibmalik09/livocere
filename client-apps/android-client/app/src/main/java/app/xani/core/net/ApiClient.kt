@@ -67,14 +67,6 @@ class ApiClient internal constructor(
         map: (JSONObject) -> T,
     ): ApiResponse<T> = send("POST", path, emptyMap(), body, authenticated, retries = 0, map = map)
 
-    /** A JSON PUT: a full replace, idempotent, so a transport failure replays once. */
-    suspend fun <T> put(
-        path: String,
-        body: JSONObject,
-        authenticated: Boolean = false,
-        map: (JSONObject) -> T,
-    ): ApiResponse<T> = send("PUT", path, emptyMap(), body, authenticated, retries = 1, map = map)
-
     /**
      * Idempotent by definition, so a transport failure is safe to replay once.
      *
@@ -111,8 +103,6 @@ class ApiClient internal constructor(
         bytes: ByteArray,
         sha256Hex: String = "",
         contentType: String = "application/octet-stream",
-        /** "PUT" by default; face verification POSTs its multipart capture. */
-        method: String = "PUT",
         map: (JSONObject) -> T,
     ): ApiResponse<T> {
         if (baseUrl.isBlank()) {
@@ -121,7 +111,7 @@ class ApiClient internal constructor(
         var bearer = tokens?.accessToken() ?: return ApiResponse.sessionExpired()
         var attempt = 0
         while (true) {
-            val raw = withContext(Dispatchers.IO) { executePut(path, bytes, sha256Hex, contentType, bearer, method) }
+            val raw = withContext(Dispatchers.IO) { executePut(path, bytes, sha256Hex, contentType, bearer) }
             if (raw.status == HttpURLConnection.HTTP_UNAUTHORIZED && attempt == 0) {
                 bearer = tokens?.renew(bearer) ?: return ApiResponse.sessionExpired()
                 attempt++
@@ -230,12 +220,11 @@ class ApiClient internal constructor(
         sha256Hex: String,
         contentType: String,
         bearer: String,
-        method: String = "PUT",
     ): RawResponse {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(buildUrl(path, emptyMap())).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
+                requestMethod = "PUT"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = UPLOAD_READ_TIMEOUT_MS
                 instanceFollowRedirects = false

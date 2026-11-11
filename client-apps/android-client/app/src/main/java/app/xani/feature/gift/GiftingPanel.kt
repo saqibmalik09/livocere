@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -41,7 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.xani.core.isolate.runFeature
-import app.xani.feature.social.CatalogThumb
+import app.xani.core.media.RemoteImage
 import app.xani.core.net.GiftingStatementData
 import app.xani.core.net.GiftingTotals
 import app.xani.core.net.LiveFeed
@@ -91,8 +92,6 @@ internal fun GiftingPanel(
     modifier: Modifier = Modifier,
     /** Dark (over a broadcast) or light (profile) palette. */
     dark: Boolean = true,
-    /** Live cards grow the list a little so the sheet can sit taller. */
-    tall: Boolean = false,
 ) {
     val me = userId == ProfileStore.currentUserId
     val ink = if (dark) Color.White else Color(0xFF1E0A50)
@@ -243,9 +242,8 @@ internal fun GiftingPanel(
         Box(Modifier.fillMaxWidth().padding(horizontal = rdp(16)).height(1.dp).background(line))
 
         // List — tall enough that a record is readable without a fight with
-        // the sheet's drag; the sheet grows with it. Live cards pass [tall]
-        // so the same panel sits a little higher over the room.
-        Box(Modifier.fillMaxWidth().height(rdp(if (tall) 430 else 380))) {
+        // the sheet's drag; the sheet grows with it.
+        Box(Modifier.fillMaxWidth().height(rdp(380))) {
             when {
                 isPrivate -> Centered(copy.t(Copy.GiftingPrivate), sub)
                 error.isNotEmpty() && s == null -> Column(
@@ -397,10 +395,12 @@ private fun PersonLine(
             XaniText(caption, Type.Caption, color = sub, fontSizeOverride = 11f, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (giftUrl.isNotEmpty()) {
-            CatalogThumb(
+            RemoteImage(
                 url = giftImageUrl(giftUrl),
                 modifier = Modifier.size(rdp(28)),
+                contentScale = ContentScale.Fit,
                 maxEdge = 120,
+                fallback = Color.Transparent,
             )
             Spacer(Modifier.width(rdp(8)))
         }

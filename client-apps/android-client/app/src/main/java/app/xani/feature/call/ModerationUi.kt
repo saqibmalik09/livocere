@@ -34,45 +34,31 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.xani.core.isolate.runFeature
 import app.xani.core.net.LiveBannedData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveModeratorData
 import app.xani.core.net.LivePersonData
-import app.xani.core.net.Perm
-import app.xani.core.net.PersonData
-import app.xani.core.net.Xani
-import app.xani.core.net.can
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.inbox.EmojiPickSheet
-import app.xani.feature.inbox.InboxController
 import app.xani.feature.inbox.QuickReactions
-import app.xani.feature.profile.CopyableHandle
-import app.xani.feature.profile.CopyableUserId
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonAvatar
 import app.xani.feature.social.PersonRouter
-import app.xani.feature.social.RoleTitlesMark
 import app.xani.i18n.Copy
 import app.xani.ui.components.LiveSheet
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
-import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /*
  * Room moderation and chat reactions, drawn. Everything reads the live
@@ -108,17 +94,12 @@ internal fun LiveUserSheet(
     val following = relations[user.id]?.following ?: false
     var pick by remember { mutableStateOf<String?>(null) } // mute | block | mod
     var tab by remember { mutableIntStateOf(0) }
-    var person by remember(user.id) { mutableStateOf<PersonData?>(null) }
     val name = user.fullName.ifBlank { user.username }.ifBlank { "…" }
-    LaunchedEffect(user.id) {
-        val r = withContext(Dispatchers.IO) { runFeature(null) { Xani.people.get(user.id) } }
-        r?.value?.let { person = it }
-    }
 
     LiveSheet(onClose = onClose) { close ->
         CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
         if (tab == 1) {
-            GiftingPanel(userId = user.id, copy = copy, roomId = ui?.roomId ?: 0L, tall = true, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
+            GiftingPanel(userId = user.id, copy = copy, roomId = ui?.roomId ?: 0L, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
             return@LiveSheet
         }
         Column(
@@ -139,41 +120,13 @@ internal fun LiveUserSheet(
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
-                CountryFlag(user.country)
                 LevelMark(user.senderLevel, rdp(18))
                 if (user.badgeUrl.isNotEmpty()) NameBadge(user.badgeUrl, user.badgeMime, rdp(18))
                 if (targetMod) ModTag()
             }
-            // Handle and account number share one line, each copyable on its
-            // own: this card is what a tap on any name or seat opens in both
-            // audio and video rooms, and the host's copy of it already runs
-            // close to the bottom of a small screen, so neither earns a row
-            // of its own. The pill's own tick is the confirmation — a room
-            // has no toast lane, and gifts own the rest of the screen.
-            Row(
-                Modifier.padding(top = rdp(4)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-            ) {
-                CopyableHandle(
-                    copy = copy,
-                    username = user.username,
-                    onCopied = {},
-                    modifier = Modifier.weight(1f, fill = false),
-                    background = Color.White.copy(alpha = 0.08f),
-                    labelColor = Color.White.copy(alpha = 0.7f),
-                    iconColor = Color.White.copy(alpha = 0.55f),
-                )
-                CopyableUserId(
-                    copy = copy,
-                    userId = user.id,
-                    onCopied = {},
-                    background = Color.White.copy(alpha = 0.08f),
-                    labelColor = Color.White.copy(alpha = 0.7f),
-                    iconColor = Color.White.copy(alpha = 0.55f),
-                )
+            if (user.username.isNotBlank()) {
+                XaniText("@${user.username}", Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
             }
-            RoleTitlesMark(person?.roleTitles.orEmpty())
 
             Row(Modifier.fillMaxWidth().padding(top = rdp(16)), horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
                 Pill(copy.t(Copy.LiveViewProfile), Modifier.weight(1f), fill = Color.White.copy(alpha = 0.08f), outline = Color.White.copy(alpha = 0.16f)) {
@@ -189,27 +142,6 @@ internal fun LiveUserSheet(
                     ) { FollowStore.set(user.id, !following) }
                     Pill(copy.t(Copy.LiveSendGift), Modifier.weight(1f), brush = Brush.linearGradient(listOf(Color(0xFFF59E0B), ModPink))) {
                         onGift(user.id); close()
-                    }
-                    if (can(Perm.Chat)) {
-                        // This person's DM thread. A lightweight PersonData is
-                        // enough here — requestChat only needs id/name/avatar
-                        // to find-or-create the row; the thread itself fills
-                        // in from the server like any other opened chat.
-                        Pill(copy.t(Copy.LiveOpenChat), Modifier.weight(1f), fill = Color.White.copy(alpha = 0.08f), outline = Color.White.copy(alpha = 0.16f)) {
-                            InboxController.shared.requestChat(
-                                PersonData(
-                                    id = user.id,
-                                    username = user.username,
-                                    fullName = user.fullName,
-                                    avatarUrl = user.avatarUrl,
-                                    verified = false,
-                                    followers = 0,
-                                    following = following,
-                                    followsYou = false,
-                                ),
-                            )
-                            close()
-                        }
                     }
                 }
             }
@@ -519,8 +451,6 @@ internal fun LiveChatReactOverlay(
                 likeLabel = copy.t(Copy.LiveSentLike),
                 enterLabel = copy.t(Copy.LiveEnteredRoom),
                 leaveLabel = copy.t(Copy.LiveLeftRoom),
-                giftLabel = { gift, to -> copy.t(Copy.LiveGiftSentLine, "gift" to gift, "to" to to) },
-                stickerLabel = { to -> copy.t(Copy.LiveStickerSentLine, "to" to to) },
             )
             Pill(copy.t(Copy.LiveViewProfile), Modifier.fillMaxWidth().padding(top = rdp(10)), fill = Color.White.copy(alpha = 0.08f), outline = Color.White.copy(alpha = 0.16f)) {
                 onClose(); onUser()
@@ -535,30 +465,6 @@ internal fun LiveChatReactOverlay(
             onDismiss = { more = false },
         )
     }
-}
-
-/**
- * A country flag beside a name on the user card. The code is ISO-3166 alpha-2;
- * the two letters map to the regional-indicator code points that a font draws
- * as a flag (PK → 🇵🇰) — the same technique as the Live directory tile's flag
- * and the dial-code picker, so no asset ships and no read happens here. A
- * blank or non-letter code draws nothing: an unknown country is simply no
- * flag, never a placeholder box. The glyph is fixed size and sits inline next
- * to the name; its [contentDescription] is the country's localized name for
- * screen readers.
- */
-@Composable
-internal fun CountryFlag(iso: String) {
-    val code = iso.trim().uppercase(Locale.US)
-        .takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } } ?: return
-    val flag = buildString { for (c in code) appendCodePoint(0x1F1E6 + (c - 'A')) }
-    val name = Locale("", code).displayCountry.ifBlank { code }
-    XaniText(
-        flag,
-        Type.Label,
-        fontSizeOverride = 15f,
-        modifier = Modifier.semantics { contentDescription = name },
-    )
 }
 
 /** Small green MOD tag beside a moderator's name. */

@@ -368,81 +368,12 @@ data class RewardCondition(val type: String, val required: String, val actual: S
     }
 }
 
-/** One criterion row, worded by the SERVER from the policy ("Platform role Star host"). */
-@Immutable
-data class RewardCriterion(val label: String, val pass: Boolean, val yours: String) {
-    companion object {
-        fun from(json: JSONObject) = RewardCriterion(
-            label = json.str("label"),
-            pass = json.bool("pass"),
-            yours = json.str("yours"),
-        )
-    }
-}
-
-/** The one bar worth drawing: time toward the next payout, or diamonds toward the next gift level. */
-@Immutable
-data class RewardDisplayProgress(
-    val currentMs: Long,
-    val targetMs: Long,
-    val currentDiamonds: Long,
-    val targetDiamonds: Long,
-) {
-    companion object {
-        fun from(json: JSONObject?): RewardDisplayProgress? {
-            json ?: return null
-            return RewardDisplayProgress(
-                currentMs = json.long("current_ms"),
-                targetMs = json.long("target_ms"),
-                currentDiamonds = json.long("current_diamonds"),
-                targetDiamonds = json.long("target_diamonds"),
-            )
-        }
-    }
-}
-
-/**
- * Server-rendered member-facing wording for one campaign: criteria rows, a
- * one-line standing, the gift-level ladder line and the progress pair — all
- * derived on the backend from the policy itself, so wording/criteria fixes
- * ship without an app release. Null on servers that predate the field; the
- * app then falls back to its own wording.
- */
-@Immutable
-data class RewardDisplay(
-    val criteria: List<RewardCriterion>,
-    val statusLine: String,
-    val levelLine: String,
-    val progress: RewardDisplayProgress?,
-) {
-    companion object {
-        fun from(json: JSONObject?): RewardDisplay? {
-            json ?: return null
-            return RewardDisplay(
-                criteria = json.objects("criteria").map(RewardCriterion::from),
-                statusLine = json.str("status_line"),
-                levelLine = json.str("level_line"),
-                progress = RewardDisplayProgress.from(json.obj("progress")),
-            )
-        }
-    }
-}
-
 /** Where I stand on one campaign right now: eligible, how far, what is next and when. */
 @Immutable
 data class RewardCampaignStatus(
     val campaignId: Long,
     val campaign: String,
     val periodKind: String,
-    /**
-     * The exact period this status is about. One campaign can come back more
-     * than once: the server judges it per (campaign, period), so a campaign
-     * whose period shape changed while an old-shape period is still open
-     * yields one status for the current period and one for the legacy one.
-     * campaignId alone is therefore NOT unique in a response — pair it with
-     * this before using it as a list key.
-     */
-    val periodKey: String,
     val eligible: Boolean,
     /** Machine reason when not eligible (ROLE_NOT_ELIGIBLE, CONDITION_FAILED, LIMIT_REACHED, …). */
     val reason: String,
@@ -454,9 +385,6 @@ data class RewardCampaignStatus(
     val nextDueAtMs: Long,
     val rewardsInPeriod: Int,
     val maxTotal: Int,
-    /** Rewards already paid today (business day) and the daily cap; 0 = no cap / old server. */
-    val rewardsToday: Int,
-    val maxPerDay: Int,
     val levels: List<RewardLevel>,
     val roles: List<String>,
     val modeRule: String,
@@ -467,8 +395,6 @@ data class RewardCampaignStatus(
      * QUALIFIED_DAYS rule) — 0 when the campaign has no such rule, not just
      * when today is empty; see levels[0].thresholdMs for the target itself. */
     val todayMs: Long,
-    /** Server-rendered wording (criteria/status/level/progress); null = old server → local wording. */
-    val display: RewardDisplay? = null,
 ) {
     /** All paid levels reached for this period: nothing more to earn until it rolls. */
     val complete: Boolean get() = nextThresholdMs <= 0L && eligible
@@ -478,7 +404,6 @@ data class RewardCampaignStatus(
             campaignId = json.id("campaign_id"),
             campaign = json.str("campaign"),
             periodKind = json.str("period_kind", "day"),
-            periodKey = json.str("period_key"),
             eligible = json.bool("eligible"),
             reason = json.str("reason"),
             verifiedMs = json.long("verified_ms"),
@@ -489,8 +414,6 @@ data class RewardCampaignStatus(
             nextDueAtMs = parseRfc3339Ms(json.str("next_due_at")),
             rewardsInPeriod = json.int("rewards_in_period"),
             maxTotal = json.int("max_total"),
-            rewardsToday = json.int("rewards_today"),
-            maxPerDay = json.int("max_per_day"),
             levels = json.objects("levels").map(RewardLevel::from),
             roles = json.strings("roles"),
             modeRule = json.str("mode_rule"),
@@ -498,7 +421,6 @@ data class RewardCampaignStatus(
             conditions = json.objects("conditions").map(RewardCondition::from),
             pending = json.objects("pending").map(RewardPending::from),
             todayMs = json.long("today_ms", 0L),
-            display = RewardDisplay.from(json.obj("display")),
         )
     }
 }

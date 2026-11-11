@@ -503,7 +503,6 @@ private struct LiveRoomView: View {
     @StateObject private var giftOverlay = GiftOverlayModel(roomId: 0)
     @State private var giftSheet = false
     @State private var lensOpen = false
-    @State private var exitSheet = false
     /// Next reward on the verified clock, plus the toast when one lands.
     @StateObject private var rewards = LiveRewardModel()
 
@@ -579,30 +578,7 @@ private struct LiveRoomView: View {
                     .clipShape(Capsule())
                     .overlay(Capsule().stroke(pillBorder, lineWidth: 1))
 
-                    if live.state?.keepOpenAllowed == true {
-                        Button(action: { LiveSession.shared.setKeepOpen(!(live.state?.keepOpen == true)) }) {
-                            HStack(spacing: 6 * scale) {
-                                Circle()
-                                    .fill(live.state?.keepOpen == true ? Color(rgb: 0x34D399) : Color(rgb: 0xEF4444))
-                                    .frame(width: 8 * scale, height: 8 * scale)
-                                AppText(Copy.t(.liveKeepOpen), style: Type.micro, color: ink, lineLimit: 1, sizeOverride: 10)
-                            }
-                            .padding(.horizontal, 10 * scale)
-                            .padding(.vertical, 8 * scale)
-                            .background(pill)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(pillBorder, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Button(action: {
-                        if live.state?.keepOpen == true && live.state?.keepOpenAllowed == true {
-                            exitSheet = true
-                        } else {
-                            LiveSession.shared.endLive()
-                        }
-                    }) {
+                    Button(action: { LiveSession.shared.endLive() }) {
                         CreateIco.close(ink, side: 14 * scale)
                             .frame(width: 36 * scale, height: 36 * scale)
                             .background(pill)
@@ -776,60 +752,6 @@ private struct LiveRoomView: View {
                 .zIndex(3)
             }
 
-            if exitSheet {
-                Color.black.opacity(0.45).ignoresSafeArea()
-                    .onTapGesture { exitSheet = false }
-                    .zIndex(5)
-                VStack(spacing: 10 * scale) {
-                    Spacer()
-                    VStack(alignment: .leading, spacing: 10 * scale) {
-                        AppText(Copy.t(.liveHostExitTitle), style: Type.labelBold, color: .white, sizeOverride: 17)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                        Button(action: {
-                            exitSheet = false
-                            LiveSession.shared.leave()
-                            onEnd()
-                        }) {
-                            VStack(alignment: .leading, spacing: 2 * scale) {
-                                AppText(Copy.t(.liveHostLeaveKeep), style: Type.labelBold, color: Color(rgb: 0x34D399), sizeOverride: 15)
-                                AppText(Copy.t(.liveHostLeaveKeepSub), style: Type.micro, color: Color.white.opacity(0.6), sizeOverride: 12)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14 * scale)
-                            .background(Color.white.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        Button(action: {
-                            exitSheet = false
-                            LiveSession.shared.endLive()
-                        }) {
-                            VStack(alignment: .leading, spacing: 2 * scale) {
-                                AppText(Copy.t(.liveHostEnd), style: Type.labelBold, color: Color(rgb: 0xEF4444), sizeOverride: 15)
-                                AppText(Copy.t(.liveHostEndSub), style: Type.micro, color: Color.white.opacity(0.6), sizeOverride: 12)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14 * scale)
-                            .background(Color.white.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        Button(action: { exitSheet = false }) {
-                            AppText(Copy.t(.liveHostStay), style: Type.labelBold, color: .white, sizeOverride: 15)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .padding(14 * scale)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(18 * scale)
-                    .background(Color(rgb: 0x17112B))
-                    .clipShape(RoundedRectangle(cornerRadius: 20 * scale, style: .continuous))
-                    .padding(.horizontal, 16 * scale)
-                    .padding(.bottom, insets.bottom + 12 * scale)
-                }
-                .zIndex(6)
-            }
-
             // The end card: the ledger's number and the server's counters.
             if endCard, let ui = live.state {
                 LiveEndCard(isVideo: config.isVideo, ui: ui) {
@@ -865,9 +787,6 @@ private struct LiveRoomView: View {
             rewards.stop()
             LiveSession.shared.leave()
             LensStore.live.reset()
-        }
-        .onChange(of: live.state == nil) { gone in
-            if gone && !endCard { onEnd() }
         }
         // Over: a start that never opened a room just leaves; a room that ran
         // shows its card first, whichever side ended it.

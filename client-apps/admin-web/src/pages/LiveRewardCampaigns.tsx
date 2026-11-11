@@ -25,7 +25,7 @@ type Vocab = {
   deliveries: string[]
   claim_rules: string[]
   change_behaviors: string[]
-  conditions: { type: string; ops: string[]; windows: string[]; numeric: boolean; boolean?: boolean; roles?: boolean }[]
+  conditions: { type: string; ops: string[]; windows: string[]; numeric: boolean; boolean?: boolean }[]
   condition_limits: { depth: number; groups: number; leaves: number }
   weekdays?: { id: number; name: string }[]
 }
@@ -361,7 +361,6 @@ const COND_WORDS: Record<string, { what: string; unit?: (n: number) => string }>
   LIVE_ROLE: { what: 'live role' },
   LIVE_MODE: { what: 'live mode' },
   USER_ROLE: { what: 'platform role' },
-  USER_ROLE_DAYS: { what: 'days holding the role', unit: (n) => `${n} days` },
   ACCOUNT_AGE: { what: 'account age', unit: (n) => `${n} days` },
   FACE_VERIFIED: { what: 'face verification' },
   RECEIVED_GIFT_VALUE: { what: 'gift coins received', unit: (n) => `${n} coins` },
@@ -397,11 +396,6 @@ function condWords(node: CondNode, userRoles: UserRole[], depth = 0): string {
   if (leaf.type === 'LIVE_ROLE') return `the user is live as ${list(setVals().map((x) => (x === 'cohost' ? 'co-host' : x)), 'or')}`
   if (leaf.type === 'LIVE_MODE') return `the live is ${list(setVals(), 'or')}`
   if (leaf.type === 'USER_ROLE') return `the user holds the platform role ${list(setVals().map((s) => userRoles.find((r) => r.slug === s)?.title || s), 'or')}`
-  if (leaf.type === 'USER_ROLE_DAYS') {
-    const roleWords = list((leaf.roles?.length ? leaf.roles : ['{role}']).map((s) => userRoles.find((r) => r.slug === s)?.title || s), 'or')
-    const days = leaf.value != null && leaf.value !== '' && !Number.isNaN(Number(leaf.value)) ? Number(leaf.value) : '{days}'
-    return leaf.op === 'lte' ? `the user is within their first ${days} days of holding the role ${roleWords}` : `the user has held the role ${roleWords} for at least ${days} days`
-  }
   if (leaf.type === 'FACE_VERIFIED') return 'the account’s face verification is approved (a reached reward is not added until it is)'
   const hasNum = leaf.value != null && leaf.value !== '' && !Number.isNaN(Number(leaf.value))
   const n = hasNum ? Number(leaf.value) : 0
@@ -859,7 +853,6 @@ function CampaignList() {
   const [error, setError] = useState('')
   const [name, setName] = useState('')
   const [desc, setDesc] = useState('')
-  const [copyFrom, setCopyFrom] = useState('')
   const [busy, setBusy] = useState(false)
   const load = useCallback(async () => {
     const r = await get<{ campaigns: Campaign[] }>('/v1/admin/rewards/campaigns?archived=1')
@@ -874,15 +867,13 @@ function CampaignList() {
   }, [load])
   const create = async () => {
     setBusy(true)
-    const r = await post<Campaign>('/v1/admin/rewards/campaigns', copyFrom ? { name, description: desc, copy_from: copyFrom } : { name, description: desc })
+    const r = await post<Campaign>('/v1/admin/rewards/campaigns', { name, description: desc })
     setBusy(false)
     if (!r.ok) {
       setError(r.message)
       return
     }
-    // A copy already carries a draft of the source's rule — open the campaign
-    // to review it; an empty campaign goes straight to the rule editor.
-    navigate(copyFrom ? `/live-rewards/campaigns/${r.data.id}` : `/live-rewards/campaigns/${r.data.id}/new`)
+    navigate(`/live-rewards/campaigns/${r.data.id}/new`)
   }
   return (
     <div>
@@ -902,29 +893,13 @@ function CampaignList() {
         <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
           One rule with every option: conditions, limits, claim windows, repeating rewards, rolling windows.
         </p>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr 1fr auto', gap: 8, alignItems: 'end' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr auto', gap: 8, alignItems: 'end' }}>
           <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} />
           <Field label="Description" value={desc} onChange={(e) => setDesc(e.target.value)} />
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Copy rules from</span>
-            <select className="admin-context-select" style={{ height: 'var(--field-h)' }} value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
-              <option value="">Start empty</option>
-              {(list || []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
           <Button size="sm" disabled={busy || name.trim().length === 0} onClick={() => void create()}>
             Create
           </Button>
         </div>
-        {copyFrom ? (
-          <p className="muted" style={{ fontSize: 11, marginTop: 6 }}>
-            The new campaign starts with a draft copy of that campaign’s newest rule (levels, conditions, limits). Nothing pays until you activate it; the source campaign is not changed.
-          </p>
-        ) : null}
       </Card>
       <Card>
         {!list ? (
@@ -1207,7 +1182,7 @@ function CampaignDetail() {
 
 // ─── editor ──────────────────────────────────────────────────────────────────
 
-type CondLeaf = { type: string; op: string; window?: string; window_n?: number; value: unknown; roles?: string[] }
+type CondLeaf = { type: string; op: string; window?: string; window_n?: number; value: unknown }
 type CondGroup = { all?: CondNode[]; any?: CondNode[] }
 type CondNode = CondLeaf | CondGroup
 
@@ -2113,7 +2088,6 @@ const COND_LABEL: Record<string, string> = {
   LIVE_ROLE: 'Live role (host / co-host)',
   LIVE_MODE: 'Live mode (audio / video)',
   USER_ROLE: 'User role (platform role)',
-  USER_ROLE_DAYS: 'Days holding a role',
   ACCOUNT_AGE: 'Account age (days)',
   FACE_VERIFIED: 'Face verified (approved face identity)',
   RECEIVED_GIFT_VALUE: 'Gift coins received',
@@ -2276,7 +2250,7 @@ function NodeEditor({ vocab, userRoles, node, onChange, depth, onRemove }: { voc
         value={leaf.type}
         onChange={(e) => {
           const s = vocab.conditions.find((c) => c.type === e.target.value)!
-          onChange(s.roles ? { type: s.type, op: s.ops[0], window: s.windows[0], value: condDefaultValue(s), roles: [] } : { type: s.type, op: s.ops[0], window: s.windows[0], value: condDefaultValue(s) })
+          onChange({ type: s.type, op: s.ops[0], window: s.windows[0], value: condDefaultValue(s) })
         }}
       >
         {vocab.conditions.map((c) => (
@@ -2312,20 +2286,6 @@ function NodeEditor({ vocab, userRoles, node, onChange, depth, onRemove }: { voc
       ) : (
         <input className="admin-context-select" placeholder="comma-separated values" value={values.join(',')} onChange={(e) => onChange({ ...leaf, value: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} />
       )}
-      {spec.roles ? (
-        <>
-          <span className="muted" style={{ fontSize: 12 }}>
-            days holding
-          </span>
-          <MultiPick
-            options={userRoles.map((r) => ({ value: r.slug, label: r.title }))}
-            value={leaf.roles || []}
-            single={false}
-            onChange={(vals) => onChange({ ...leaf, roles: vals })}
-            placeholder={userRoles.length ? 'pick roles' : 'loading roles…'}
-          />
-        </>
-      ) : null}
       {spec.windows.length > 1 ? (
         <select className="admin-context-select" value={leaf.window || spec.windows[0]} onChange={(e) => onChange({ ...leaf, window: e.target.value })}>
           {spec.windows.map((w) => (

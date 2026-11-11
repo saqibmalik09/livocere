@@ -372,20 +372,6 @@ class SessionManager internal constructor(
     fun expire() = expire(currentUserId)
 
     /**
-     * Ends one specific account's session by id, regardless of which account
-     * is active right now.
-     *
-     * For a push-delivered kick: the FCM message names the banned account
-     * ([userId]), but by the time it is handled on a multi-account device the
-     * foreground account may be a different, perfectly good one. [expire]'s
-     * id check already protects that case — this just exposes it by id.
-     */
-    fun expireAccount(userId: Long) {
-        if (userId == 0L) return
-        expire(userId)
-    }
-
-    /**
      * Ends [userId]'s session and falls back to another saved account.
      *
      * The id matters: this waits on the switch lock, so by the time it runs the

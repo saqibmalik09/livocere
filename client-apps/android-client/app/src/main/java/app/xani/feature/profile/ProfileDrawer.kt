@@ -149,11 +149,7 @@ internal fun ProfileDrawer(
                 Spacer(Modifier.width(rdp(12)))
                 Column(Modifier.weight(1f)) {
                     XaniText(snapshot.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f)
-                    CopyableHandle(
-                        copy = copy,
-                        username = snapshot.username,
-                        onCopied = onCopied,
-                    )
+                    XaniText("@${snapshot.username}", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
                     CopyableUserId(
                         copy = copy,
                         userId = ProfileStore.currentUserId,
@@ -198,59 +194,11 @@ internal fun ProfileDrawer(
                         ProfileIco.Path("M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z", ProfileTokens.Accent)
                     }
                 }
-                // Transfer and Exchange are tiles inside the wallet (My balance).
                 DrawerRow(copy.t(Copy.ProfileDiamonds), snapshot.diamonds, onClick = { onAction("diamonds") }) {
                     ProfileIco.Diamond(Color(0xFF555555), rdp(18))
                 }
                 DrawerRow(copy.t(Copy.ProfileTxnHistory), onClick = { onAction("txn") }) {
                     ProfileIco.Receipt(Color(0xFF555555), rdp(18))
-                }
-                // Face verification for the account itself (not tied to any
-                // role): one cheap status read labels the row. Shown while the
-                // engine is on, or whenever the account already has a record,
-                // so a verified host still sees their badge status if the
-                // feature is later paused.
-                var face by remember { androidx.compose.runtime.mutableStateOf<app.xani.core.net.FaceStatusData?>(null) }
-                LaunchedEffect(Unit) { face = Xani.face.status().value }
-                face?.let { f ->
-                    if (f.enabled || f.status != "none") {
-                        val (label, tint) = faceStatusLabel(copy, f)
-                        val ok = f.faceVerified || f.status == "verified"
-                        DrawerRow(
-                            copy.t(Copy.FaceTitle),
-                            label,
-                            iconTint = if (ok) ProfileTokens.Ok else Color(0xFF555555),
-                            iconBg = if (ok) ProfileTokens.Ok.copy(alpha = 0.12f) else Color(0xFFF5F5F5),
-                            subTint = tint,
-                            onClick = { onAction("face") },
-                        ) {
-                            if (ok) ProfileIco.Verified(rdp(20))
-                            else ProfileIco.Face(Color(0xFF555555))
-                        }
-                    }
-                }
-                // Paid chat & calls: one cached read; the row exists only while
-                // the console has the feature on.
-                var paidOn by remember { androidx.compose.runtime.mutableStateOf(app.xani.feature.paid.PaidContactGate.overview.value?.enabled == true) }
-                LaunchedEffect(Unit) { paidOn = app.xani.feature.paid.PaidContactGate.enabled() == true }
-                if (paidOn) {
-                    DrawerRow(copy.t(Copy.PaidTitle), onClick = { onAction("paid_contact") }) {
-                        // Speech bubble with a coin.
-                        ProfileIco.Path("M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 4v-4z", Color(0xFF555555))
-                    }
-                }
-                // Role commission is a tab inside My roles (profile shortcut box).
-                // Management: anyone holding a non-user role. Session already
-                // carries those seats; probe only catches a grant this login
-                // has not yet resynced.
-                var teamOn by remember {
-                    androidx.compose.runtime.mutableStateOf(Xani.session.currentAccess.hasTeamRole)
-                }
-                LaunchedEffect(Unit) { if (app.xani.feature.team.TeamGate.visible()) teamOn = true }
-                if (teamOn) {
-                    DrawerRow(copy.t(Copy.TeamTitle), onClick = { onAction("team") }) {
-                        ProfileIco.Path("M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z", Color(0xFF555555))
-                    }
                 }
                 // Wallet / Coins, Gifting record, My roles, My Live and My Rewards
                 // sit on the profile itself now (the shortcut boxes under the
@@ -260,7 +208,7 @@ internal fun ProfileDrawer(
                 if (Xani.session.can("mod.app_users") || Xani.session.can("screen.capture.manage")) {
                     DrawerRow(copy.t(Copy.ModTitle), onClick = { onAction("moderation") }) {
                         // Shield with a check: moderation.
-                        ProfileIco.Shield(Color(0xFF555555))
+                        ProfileIco.Path("M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z", Color(0xFF555555))
                     }
                 }
 
@@ -276,7 +224,7 @@ internal fun ProfileDrawer(
                 Box(Modifier.fillMaxWidth().padding(top = rdp(4)).height(rdp(1)).background(ProfileTokens.RowLine))
                 SectionLabel(copy.t(Copy.ProfileDrawerSupport))
                 DrawerRow(copy.t(Copy.ProfileHelpCentre), onClick = { onAction("help") }) {
-                    ProfileIco.Help(Color(0xFF555555))
+                    ProfileIco.Path("M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z", Color(0xFF555555))
                 }
                 DrawerRow(copy.t(Copy.ProfileReportProblem), onClick = { onAction("report") }) {
                     ProfileIco.Path("M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z", Color(0xFF555555))
@@ -336,7 +284,6 @@ private fun DrawerRow(
     sub: String? = null,
     iconTint: Color = Color(0xFF555555),
     iconBg: Color = Color(0xFFF5F5F5),
-    subTint: Color = ProfileTokens.Sub,
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
 ) {
@@ -358,7 +305,7 @@ private fun DrawerRow(
         Column(Modifier.weight(1f)) {
             XaniText(label, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
             if (!sub.isNullOrBlank()) {
-                XaniText(sub, Type.Caption, color = subTint, fontSizeOverride = 12f)
+                XaniText(sub, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
             }
         }
         ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(15))

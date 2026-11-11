@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
@@ -311,10 +311,9 @@ function PersonSearch() {
 function ScopeLabel({ p, tree }: { p: Policy; tree: Tree | null }) {
   const cats = useMemo(() => flattenTree(tree), [tree])
   if (p.scope_kind === 'global') return <>{t('global')}</>
-  if (p.scope_kind === 'category' || p.scope_kind === 'category_except') {
+  if (p.scope_kind === 'category') {
     const c = cats.find((x) => x.id === p.scope_id)
-    const name = c ? c.label.replace(/— /g, '') : `#${p.scope_id}`
-    return p.scope_kind === 'category_except' ? <>Everywhere except · {name}</> : <>Category · {name}</>
+    return <>Category · {c ? c.label.replace(/— /g, '') : `#${p.scope_id}`}</>
   }
   const g = cats.flatMap((c) => c.gifts).find((x) => x.id === p.scope_id)
   return <>Gift · {g ? g.title : `#${p.scope_id}`}</>
@@ -362,7 +361,6 @@ function Policies() {
             <option value="">All</option>
             <option value="eligibility">{t('eligibility')}</option>
             <option value="distribution">{t('distribution')}</option>
-            <option value="random_reward">{t('random_reward')}</option>
           </Select>
         </div>
         <div style={{ width: 160 }}>
@@ -380,7 +378,6 @@ function Policies() {
             <option value="global">{t('global')}</option>
             <option value="category">Category</option>
             <option value="gift">Gift</option>
-            <option value="category_except">Everywhere except a category</option>
           </Select>
         </div>
         <div style={{ flex: 1, minWidth: 180 }}>
@@ -393,11 +390,6 @@ function Policies() {
         </Link>
         <Link to="/gifting/policies/new?kind=distribution" style={{ textDecoration: 'none' }}>
           <Button size="sm">+ Where the value goes</Button>
-        </Link>
-        <Link to="/gifting/policies/new?kind=random_reward" style={{ textDecoration: 'none' }}>
-          <Button size="sm" variant="ghost">
-            + Random reward
-          </Button>
         </Link>
       </div>
       {error ? <div className="form-error">{error}</div> : null}
@@ -448,32 +440,18 @@ function Policies() {
   )
 }
 
-/** Prefill passed by "Copy as new policy": the body travels in router state so
- * the operator lands here with the rule intact and the scope freely choosable. */
-type PolicyCopyState = { copy?: { body: BuilderValue['body']; activation: string; name: string; description: string; priority: number } } | null
-
 function PolicyNew() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const location = useLocation()
   const vocab = useVocab()
   const { tree } = useTree()
-  const kindParam = params.get('kind')
-  const kind = (kindParam === 'distribution' || kindParam === 'random_reward' ? kindParam : 'eligibility') as BuilderValue['kind']
+  const kind = (params.get('kind') === 'distribution' ? 'distribution' : 'eligibility') as BuilderValue['kind']
   const [v, setV] = useState<BuilderValue>(() => {
     const b = emptyBuilder(kind)
     const sk = params.get('scope_kind')
-    if (sk === 'category' || sk === 'gift' || (sk === 'category_except' && kind === 'distribution')) {
+    if (sk === 'category' || sk === 'gift') {
       b.scope_kind = sk
       b.scope_id = params.get('scope_id') || ''
-    }
-    const copy = (location.state as PolicyCopyState)?.copy
-    if (copy) {
-      b.body = copy.body
-      b.activation = copy.activation || b.activation
-      b.name = copy.name
-      b.description = copy.description
-      b.priority = copy.priority
     }
     return b
   })
@@ -512,13 +490,7 @@ function PolicyNew() {
       </Link>
       <div className="page-head">
         <h1>New policy · {t(kind)}</h1>
-        <p>
-          {kind === 'eligibility'
-            ? 'Decide who may send which gift to whom, and when. Anything you do not set is inherited.'
-            : kind === 'random_reward'
-              ? "Give selected categories or gifts a weighted chance to pay part of the gift's value back to the sender, on top of the normal split."
-              : 'Decide how the value of a gift is shared between the receiver, the platform, cashback and uplines.'}
-        </p>
+        <p>{kind === 'eligibility' ? 'Decide who may send which gift to whom, and when. Anything you do not set is inherited.' : 'Decide how the value of a gift is shared between the receiver, the platform, cashback and uplines.'}</p>
       </div>
       <PolicyBuilder value={v} onChange={setV} vocab={vocab} tree={tree} />
       {error ? <div className="form-error" style={{ marginTop: 10 }}>{error}</div> : null}
@@ -536,7 +508,6 @@ function PolicyNew() {
 
 function PolicyDetail() {
   const { id = '' } = useParams()
-  const navigate = useNavigate()
   const { can } = useAuth()
   const vocab = useVocab()
   const { tree } = useTree()
@@ -691,11 +662,9 @@ function PolicyDetail() {
 
       {editing ? (
         <div style={{ marginBottom: 16 }}>
-          <Card title={editing.versionId ? 'Edit draft' : 'Edit (new version)'}>
+          <Card title={editing.versionId ? 'Edit draft' : 'New version'}>
             <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-              {editing.versionId
-                ? 'A draft can be edited until it is activated.'
-                : 'Active rules are not overwritten in place. Saving creates a new version; the current one keeps applying until you activate this one. Past gifts still point at the version that priced them.'}
+              {editing.versionId ? 'A draft can be edited until it is activated.' : 'Saving creates a new version. The current version keeps applying until the new one is activated; past gifts keep pointing at the version that priced them.'}
             </p>
           </Card>
           <div style={{ height: 12 }} />
@@ -728,25 +697,9 @@ function PolicyDetail() {
             </p>
           )}
           {manage && current ? (
-            <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-              {/* Active versions are immutable; Edit opens a new version prefilled from this one. */}
-              <Button size="sm" onClick={() => startEdit(current, false)}>
-                Edit
-              </Button>
-              {pol.kind !== 'program' ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    navigate(`/gifting/policies/new?kind=${pol.kind}`, {
-                      state: { copy: { body: current.body, activation: current.activation, name: `${pol.name} (copy)`, description: pol.description, priority: pol.priority } },
-                    })
-                  }
-                >
-                  Copy as new policy (pick a scope)
-                </Button>
-              ) : null}
-            </span>
+            <Button size="sm" onClick={() => startEdit(current, false)}>
+              Change (new version)
+            </Button>
           ) : null}
         </Card>
       )}
@@ -792,10 +745,6 @@ function PolicyDetail() {
                         Activate
                       </Button>
                     </span>
-                  ) : manage && v.status === 'active' ? (
-                    <Button size="sm" variant="ghost" onClick={() => startEdit(v, false)}>
-                      Edit
-                    </Button>
                   ) : manage && v.status === 'retired' ? (
                     <Button size="sm" variant="ghost" onClick={() => startEdit(v, false)}>
                       Copy as new
@@ -893,9 +842,9 @@ function CatalogTree() {
   )
 }
 
-function PolicyCount({ c, scope, id }: { c: { Eligibility: number; Distribution: number; RandomReward?: number }; scope: string; id?: string }) {
+function PolicyCount({ c, scope, id }: { c: { Eligibility: number; Distribution: number }; scope: string; id?: string }) {
   const to = `/gifting/policies?scope_kind=${scope}${id ? `&scope_id=${id}` : ''}`
-  if (!c.Eligibility && !c.Distribution && !c.RandomReward)
+  if (!c.Eligibility && !c.Distribution)
     return (
       <Link to={to} className="muted" style={{ fontSize: 11, textDecoration: 'none' }}>
         inherits
@@ -905,7 +854,6 @@ function PolicyCount({ c, scope, id }: { c: { Eligibility: number; Distribution:
     <Link to={to} style={{ textDecoration: 'none', display: 'inline-flex', gap: 4 }}>
       {c.Eligibility ? <Pill tone="ok">{c.Eligibility} who</Pill> : null}
       {c.Distribution ? <Pill tone="ok">{c.Distribution} split</Pill> : null}
-      {c.RandomReward ? <Pill tone="warn">{c.RandomReward} random</Pill> : null}
     </Link>
   )
 }
@@ -919,9 +867,6 @@ function NewPolicyLinks({ scope, id }: { scope: string; id?: string }) {
       </Link>
       <Link to={`/gifting/policies/new?kind=distribution${sid}`} className="status-pill" style={{ textDecoration: 'none', fontSize: 11 }}>
         + split
-      </Link>
-      <Link to={`/gifting/policies/new?kind=random_reward${sid}`} className="status-pill" style={{ textDecoration: 'none', fontSize: 11 }}>
-        + random
       </Link>
     </span>
   )

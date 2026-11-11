@@ -103,10 +103,6 @@ internal fun FeedPager(
     onFollow: (String) -> Unit,
     onPage: (Int) -> Unit,
     onComments: (FeedPost) -> Unit,
-    /** The gift button: open the quiet gift sheet for this post's creator. */
-    onGift: (FeedPost) -> Unit,
-    /** The share arrow: system share sheet + the server's share counter. */
-    onShare: (FeedPost) -> Unit,
     onSound: (FeedPost) -> Unit,
     /** The picture or the handle was tapped: open that account's profile. */
     onOpenProfile: (FeedPost) -> Unit = {},
@@ -174,8 +170,6 @@ internal fun FeedPager(
             onSave = { onSave(post.id) },
             onFollow = { onFollow(post.creator.handle) },
             onComments = { onComments(post) },
-            onGift = { onGift(post) },
-            onShare = { onShare(post) },
             onSound = { onSound(post) },
             onOpenProfile = { onOpenProfile(post) },
         )
@@ -205,8 +199,6 @@ private fun FeedPage(
     onSave: () -> Unit,
     onFollow: () -> Unit,
     onComments: () -> Unit,
-    onGift: () -> Unit,
-    onShare: () -> Unit,
     onSound: () -> Unit,
     onOpenProfile: () -> Unit,
 ) {
@@ -309,8 +301,7 @@ private fun FeedPage(
                 .padding(end = rdp(10), bottom = bottomReserve + rdp(24))
                 .graphicsLayer { alpha = chromeAlpha },
             horizontalAlignment = Alignment.CenterHorizontally,
-            // Six actions share the rail now; tighter rhythm keeps them all on screen.
-            verticalArrangement = Arrangement.spacedBy(rdp(4)),
+            verticalArrangement = Arrangement.spacedBy(rdp(20)),
         ) {
             Box(Modifier.padding(bottom = rdp(4))) {
                 Box(
@@ -372,15 +363,13 @@ private fun FeedPage(
                 }
             }
             Action(label = post.comments, onClick = onComments) { CommentIcon() }
-            // Gift the creator: a quiet sheet, no on-screen animation.
-            Action(label = "", onClick = onGift) { GiftIcon() }
             Action(
                 label = post.saves,
                 active = saved,
                 activeColor = Color(0xFFFBBF24),
                 onClick = onSave,
             ) { BookmarkIcon(saved) }
-            Action(label = post.shares, onClick = onShare) { ShareIcon() }
+            Action(label = post.shares, onClick = { }) { ShareIcon() }
             if (post.sound.isNotEmpty()) {
                 SoundDisc(
                     spinning = playing && !muted && !reduceMotion && !holding,
@@ -673,15 +662,12 @@ private fun Action(
         verticalArrangement = Arrangement.spacedBy(rdp(4)),
     ) {
         icon()
-        // No label (the gift button) → no empty text line stretching the rail.
-        if (label.isNotEmpty()) {
-            XaniText(
-                text = label,
-                style = Type.LabelBold,
-                color = if (active) activeColor else Color.White,
-                fontSizeOverride = 12f,
-            )
-        }
+        XaniText(
+            text = label,
+            style = Type.LabelBold,
+            color = if (active) activeColor else Color.White,
+            fontSizeOverride = 12f,
+        )
     }
 }
 
@@ -721,25 +707,6 @@ private fun BookmarkIcon(saved: Boolean) {
         ),
         viewport = 26f,
         modifier = Modifier.size(rdp(26), rdp(30)),
-    )
-}
-
-@Composable
-private fun GiftIcon() {
-    VectorCanvas(
-        shapes = listOf(
-            // Box body
-            VShape.D("M4 11h22v14H4V11z", stroke(Color.White, 1.8f)),
-            // Lid
-            VShape.D("M3 7h24v4H3V7z", stroke(Color.White, 1.8f)),
-            // Ribbon down the middle
-            VShape.D("M15 7v18", stroke(Color.White, 1.8f)),
-            // Bow
-            VShape.D("M15 7C13 7 10.5 6 10.5 4.2 10.5 3 11.6 2.5 12.5 3 14 3.8 15 7 15 7z", stroke(Color.White, 1.8f)),
-            VShape.D("M15 7C17 7 19.5 6 19.5 4.2 19.5 3 18.4 2.5 17.5 3 16 3.8 15 7 15 7z", stroke(Color.White, 1.8f)),
-        ),
-        viewport = 30f,
-        modifier = Modifier.size(rdp(30)),
     )
 }
 

@@ -161,15 +161,6 @@ data class Access(
     val hasMembership: Boolean get() = memberships.isNotEmpty()
 
     /**
-     * True when this account holds any role other than default `user` —
-     * a tree seat or a session grant. Management uses this so the drawer
-     * row does not wait on a second network round-trip.
-     */
-    val hasTeamRole: Boolean
-        get() = memberships.any { it.roleId != 1 && !it.roleSlug.equals("user", ignoreCase = true) } ||
-            roles.any { it.isNotBlank() && !it.equals("user", ignoreCase = true) }
-
-    /**
      * Scoped check. A permission held globally wins everywhere, which is what makes
      * a platform moderator able to act inside a room they were never assigned to.
      */
@@ -180,18 +171,6 @@ data class Access(
             }
 
     fun hasRole(role: String): Boolean = role in roles
-
-    /**
-     * True when this account holds any of [roleIds]. The default user role (1)
-     * is included the same way the server's memberships read is, so a dashboard
-     * list of "user" matches everyone.
-     */
-    fun holdsAnyRole(roleIds: Collection<Int>): Boolean {
-        if (roleIds.isEmpty()) return false
-        if (1 in roleIds) return true
-        if (memberships.any { it.roleId in roleIds }) return true
-        return false
-    }
 
     companion object {
         val None = Access()
@@ -226,10 +205,8 @@ data class Tokens(
         val Empty = Tokens("", "", 0L, 0L)
 
         fun from(json: JSONObject, nowMillis: Long): Tokens {
-            // Fallbacks match the server defaults (72h access, 72-day refresh)
-            // for a reply that omits them; the server's numbers always win.
-            val accessIn = json.long("access_expires_in", 72 * 3600L)
-            val refreshIn = json.long("refresh_expires_in", 72 * 24 * 3600L)
+            val accessIn = json.long("access_expires_in", 600L)
+            val refreshIn = json.long("refresh_expires_in", 72 * 3600L)
             return Tokens(
                 accessToken = json.str("access_token"),
                 refreshToken = json.str("refresh_token"),
@@ -270,7 +247,7 @@ data class AppConfig(
     val mediaBaseUrl: String = "",
     /** The site a shared link points at, e.g. https://example.com. */
     val webBaseUrl: String = "",
-    val maxVideoSeconds: Int = 60,
+    val maxVideoSeconds: Int = 600,
     val maxVideoMb: Int = 2048,
     val maxImageMb: Int = 25,
     val maxCaption: Int = 2200,
@@ -298,11 +275,6 @@ data class AppConfig(
      * initialise Messaging without shipping `google-services.json`.
      */
     val firebaseWeb: FirebaseWebConfig? = null,
-    /**
-     * Role ids that may leave a live they created without closing the room.
-     * Empty = nobody. Intersect with [Access.holdsAnyRole].
-     */
-    val keepOpenRoleIds: List<Int> = emptyList(),
 ) {
     companion object {
         fun from(json: JSONObject) = AppConfig(
@@ -313,7 +285,7 @@ data class AppConfig(
             codeResendSeconds = json.int("code_resend_seconds", 60),
             mediaBaseUrl = json.str("media_base_url").trimEnd('/'),
             webBaseUrl = json.str("web_base_url").trimEnd('/'),
-            maxVideoSeconds = json.int("media_max_video_seconds", 60),
+            maxVideoSeconds = json.int("media_max_video_seconds", 600),
             maxVideoMb = json.int("media_max_video_mb", 2048),
             maxImageMb = json.int("media_max_image_mb", 25),
             maxCaption = json.int("media_max_caption", 2200),
@@ -324,7 +296,6 @@ data class AppConfig(
             tagline = json.str("tagline"),
             usernameChangeDays = json.int("username_change_days", 30),
             firebaseWeb = json.obj("firebase_web")?.let(FirebaseWebConfig::from),
-            keepOpenRoleIds = json.ints("keep_open_role_ids").filter { it > 0 },
         )
     }
 }
@@ -388,26 +359,6 @@ data class AccountHint(
             maskedTo = json.str("masked_to"),
             channel = json.str("channel"),
             hasSocial = json.bool("has_social"),
-        )
-    }
-}
-
-/**
- * A pending account deletion. [pending] false means the account is not parked
- * for deletion; [purgeAt] is epoch millis for when it closes, and signing in
- * before then cancels it.
- */
-@Immutable
-data class AccountDeletion(
-    val pending: Boolean,
-    val purgeAt: Long,
-    val graceHours: Int,
-) {
-    companion object {
-        fun from(json: JSONObject) = AccountDeletion(
-            pending = json.bool("pending"),
-            purgeAt = json.epoch("purge_at"),
-            graceHours = json.int("grace_hours", 48),
         )
     }
 }

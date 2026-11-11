@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -60,16 +59,12 @@ import androidx.core.content.FileProvider
 import app.xani.core.isolate.runFeature
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensTray
-import app.xani.core.lens.snap.SnapAttribution
-import app.xani.core.lens.snap.SnapTermsDialog
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.inbox.LocalThumb
 import app.xani.feature.inbox.TextureHolder
 import app.xani.feature.inbox.captureDir
-import app.xani.feature.inbox.saveSharedMedia
 import app.xani.feature.upload.PostFormScreen
 import app.xani.feature.upload.TextPoster
-import app.xani.core.net.MediaConfig
 import app.xani.core.net.Perm
 import app.xani.core.net.can
 import app.xani.i18n.Copy
@@ -86,11 +81,7 @@ import java.io.File
 
 internal enum class CreateLane { Post, Live }
 
-/**
- * Figma modes: 60s · 15s · PHOTO (Text opens its own screen). FiveMin is
- * retired — posts cap at 60 seconds — but the value stays so a saved-state
- * restore from an older session still deserializes; it is snapped to Sixty.
- */
+/** Figma modes: 5m · 60s · 15s · PHOTO (Text opens its own screen) */
 internal enum class ShootMode { Fifteen, Sixty, FiveMin, Photo }
 
 /**
@@ -114,9 +105,6 @@ fun CreateScreen(
      */
     onMinimize: () -> Unit,
 ) {
-    // Snap's Terms of Service prompt (see SnapLegal) — a full-window overlay,
-    // renders nothing while no prompt is pending.
-    SnapTermsDialog(copy)
     var lane by rememberSaveable { mutableStateOf(CreateLane.Post) }
     var closing by remember { mutableStateOf(false) }
     // Going live and posting are each a permission: without Go Live the Live
@@ -195,8 +183,6 @@ private fun PostStudio(
     var front by rememberSaveable { mutableStateOf(false) }
     var flash by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(ShootMode.Fifteen) }
-    // A 5m selection restored from an app version that still offered it.
-    LaunchedEffect(Unit) { if (mode == ShootMode.FiveMin) mode = ShootMode.Sixty }
     var textPost by rememberSaveable { mutableStateOf(false) }
     var camOk by remember {
         mutableStateOf(
@@ -231,13 +217,12 @@ private fun PostStudio(
         if (!active || thumb != null) return@LaunchedEffect
         thumb = withContext(Dispatchers.IO) { lastGallery(context) }
     }
-    // A take may never outlive what the post pipeline accepts, whatever the mode.
     val capSec = when (mode) {
         ShootMode.FiveMin -> 300
         ShootMode.Sixty -> 60
         ShootMode.Fifteen -> 15
         else -> 0
-    }.let { if (it > 0) it.coerceAtMost(MediaConfig.maxVideoSeconds) else 0 }
+    }
     /** Where the take in progress is being written. */
     var clipFile by remember { mutableStateOf<File?>(null) }
     /** Set while the clip is being finalised, so a second tap cannot race it. */
@@ -309,39 +294,6 @@ private fun PostStudio(
     var micAsked by rememberSaveable { mutableStateOf(false) }
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startClip() }
 
-    // Save a capture to the gallery: the same MediaStore copy chat uses
-    // (Pictures / Movies). Android 8–9 still gate that behind the legacy
-    // write permission; Q+ needs none for the app's own inserts.
-    fun saveCapture(uri: Uri, video: Boolean) {
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) { saveSharedMedia(context, uri.toString(), video) }
-            android.widget.Toast.makeText(
-                context,
-                copy.t(if (ok) Copy.CreateSavedToGallery else Copy.CreateSaveFailed),
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
-    var pendingSave by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) }
-    val savePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val p = pendingSave ?: return@rememberLauncherForActivityResult
-        pendingSave = null
-        if (granted) saveCapture(p.first, p.second) else {
-            android.widget.Toast.makeText(context, copy.t(Copy.CreateSaveFailed), android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
-    fun requestSave(uri: Uri, video: Boolean) {
-        val needsLegacyWrite = Build.VERSION.SDK_INT < 29 &&
-            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (needsLegacyWrite) {
-            pendingSave = uri to video
-            savePerm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        } else {
-            saveCapture(uri, video)
-        }
-    }
-
     // Leaving mid-take drops it: the camera is about to be closed under the
     // encoder, and half a clip is not something to hand anyone.
     LaunchedEffect(active) {
@@ -403,15 +355,11 @@ private fun PostStudio(
     composing?.let { uri ->
         if (!previewed) {
             // Capture / pick → watch it back → Next → details form.
-            // Save is offered for what the camera just made (our own
-            // provider); a gallery pick is already in the gallery.
-            val captured = uri.authority == "${context.packageName}.files"
             MediaPreviewScreen(
                 copy = copy,
                 uri = uri,
                 onBack = { composing = null },
                 onNext = { previewed = true },
-                onSave = if (captured) { video -> requestSave(uri, video) } else null,
             )
             return
         }
@@ -465,11 +413,6 @@ private fun PostStudio(
             )
             if (grid) GridOverlay()
             if (flash) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
-            SnapAttribution(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(rdp(12)),
-            )
         }
 
         // Top bar — glass, Figma placement
@@ -538,7 +481,7 @@ private fun PostStudio(
                 elapsed = elapsed,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-            .statusBarsPadding()
+                    .statusBarsPadding()
                     .padding(top = rdp(108)),
             )
         }
@@ -691,9 +634,8 @@ private fun ModeRail(copy: Copy, mode: ShootMode, onPick: (ShootMode) -> Unit, o
         horizontalArrangement = Arrangement.spacedBy(rdp(4)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 60s · 15s · Photo · Text (Text opens its own screen). 5m is retired:
-        // posts cap at 60 seconds, so the mode is no longer offered.
-        listOf(ShootMode.Sixty, ShootMode.Fifteen, ShootMode.Photo).forEach { m ->
+        // Figma order: 5m · 60s · 15s · Photo · Text (Text opens its own screen)
+        listOf(ShootMode.FiveMin, ShootMode.Sixty, ShootMode.Fifteen, ShootMode.Photo).forEach { m ->
             val on = mode == m
             val label = when (m) {
                 ShootMode.FiveMin -> copy.t(Copy.Create5m)

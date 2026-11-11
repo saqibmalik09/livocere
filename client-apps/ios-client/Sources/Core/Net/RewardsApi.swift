@@ -322,8 +322,6 @@ struct RewardCampaignStatus: Decodable, Equatable, Identifiable {
     var modeRule = ""
     var delivery = "direct"
     var conditions: [RewardCondition] = []
-    /// Reached-but-unpaid levels and why they wait (status blocked/eligible, reason code).
-    var pending: [RewardPendingLevel] = []
     var id: Int64 { campaignId }
 
     /// All paid levels reached for this period: nothing more until it rolls.
@@ -331,7 +329,7 @@ struct RewardCampaignStatus: Decodable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case campaignId, campaign, periodKind, eligible, reason, verifiedMs, nextThresholdMs, remainingMs, nextAmount, nextAsset, nextDueAt
-        case rewardsInPeriod, maxTotal, levels, roles, modeRule, delivery, conditions, pending
+        case rewardsInPeriod, maxTotal, levels, roles, modeRule, delivery, conditions
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -342,19 +340,6 @@ struct RewardCampaignStatus: Decodable, Equatable, Identifiable {
         maxTotal = Int(c.int64(.maxTotal)); levels = (try? c.decodeIfPresent([RewardLevel].self, forKey: .levels)) ?? []
         roles = (try? c.decodeIfPresent([String].self, forKey: .roles)) ?? []; modeRule = c.str(.modeRule); delivery = c.str(.delivery, "direct")
         conditions = (try? c.decodeIfPresent([RewardCondition].self, forKey: .conditions)) ?? []
-        pending = (try? c.decodeIfPresent([RewardPendingLevel].self, forKey: .pending)) ?? []
-    }
-}
-
-/// One reached level that has not paid yet (`status` reached | blocked | eligible; `reason` says why it waits).
-struct RewardPendingLevel: Decodable, Equatable {
-    var thresholdMs: Int64 = 0
-    var status = ""
-    var reason = ""
-    private enum CodingKeys: String, CodingKey { case thresholdMs, status, reason }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        thresholdMs = c.int64(.thresholdMs); status = c.str(.status); reason = c.str(.reason)
     }
 }
 

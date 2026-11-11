@@ -14,158 +14,30 @@ import kotlinx.coroutines.flow.StateFlow
  * B2B catalogue) is just more rows in the same tables — nothing here is an
  * enum the renderer switches on.
  *
- * Every surface that owns a camera (Create, Go Live, later 1:1 / private
- * calls) reads the state through a [LensController]; the engine that renders
- * it is chosen by the host (Camera2 → [LensEngine], libwebrtc/LiveKit → the
- * video processor). Beauty tone applies to full-body skin via a same-frame
- * GPU mask; face ML only anchors eyes/warp and the skin-tone reference.
+ * Every surface that owns a camera (Create, Go Live, 1:1 calls) reads the
+ * state through a [LensController]; the engine that renders it is chosen by
+ * the host (Camera2 → [LensEngine], libwebrtc/LiveKit → the video processor).
  */
 data class Beauty(
-    /**
-     * Glam engine strength, 0..1: the GPUPixel-ported stage (variance-guided
-     * smoothing + LUT whitening) that runs on the frame before every other
-     * channel. One slider drives its smoothing and whitening together — the
-     * strong fair "live app" look. 0 skips the stage entirely.
-     */
-    val glam: Float = 0f,
-    /** Edge-preserving skin smoothing, 0..1 (Face Smooth). */
+    /** Edge-preserving skin smoothing, 0..1. */
     val smooth: Float = 0f,
-    /** Legacy midtone lift kept for Create presets; live uses [lightening]. */
+    /** Skin brightening, 0..1. */
     val whiten: Float = 0f,
-    /** Feature clarity / micro-contrast, 0..1 (Clarity). */
+    /** Micro-contrast on non-skin detail (hair, eyes, lashes), 0..1. */
     val sharpen: Float = 0f,
-    /** Eye enlargement, 0..0.3 — unused on live (reshape off). */
+    /** Eye enlargement, 0..0.3. */
     val eyes: Float = 0f,
-    /** Jaw slimming, 0..0.3 — unused on live (reshape off). */
+    /** Jaw slimming, 0..0.3. */
     val slim: Float = 0f,
-    /** Warm highlight glow, 0..1 — Create presets; mild in Auto. */
+    /** Warm "glow" lift on skin highlights, 0..1. */
     val glow: Float = 0f,
-    /** Luminous midtone brightness on skin, 0..1. */
-    val brightness: Float = 0f,
-    /** Complexion lightening / evenness, separate from [brightness], 0..1. */
-    val lightening: Float = 0f,
-    /** Reduce blotchy facial redness, 0..1. */
-    val redness: Float = 0f,
-    /** Subtle healthy pink blush on midtones, 0..1. */
-    val pinkness: Float = 0f,
-    /** Face-region contrast, 0..1 (not full-frame Looks contrast). */
-    val contrast: Float = 0f,
-    /** Natural pink tint on the lips only, 0..1 (Lip Pink). */
-    val lips: Float = 0f,
 ) {
-    val active: Boolean
-        get() = glam > 0f || smooth > 0f || whiten > 0f || sharpen > 0f || eyes > 0f || slim > 0f || glow > 0f ||
-            brightness > 0f || lightening > 0f || redness > 0f || pinkness > 0f || contrast > 0f || lips > 0f
-
-    /**
-     * Face ML still runs for tone: it seeds the skin-tone reference and the
-     * mouth area for lips. Glam alone deliberately does not need it — its
-     * smoothing/whitening is colour-driven, landmark-free.
-     */
-    val needsFace: Boolean
-        get() = eyes > 0f || slim > 0f || smooth > 0f || whiten > 0f || glow > 0f ||
-            brightness > 0f || lightening > 0f || redness > 0f || pinkness > 0f || contrast > 0f || lips > 0f
-
-    fun channel(ch: BeautyChannel): Float = when (ch) {
-        BeautyChannel.Glam -> glam
-        BeautyChannel.Brightness -> brightness
-        BeautyChannel.Lightening -> lightening
-        BeautyChannel.FaceSmooth -> smooth
-        BeautyChannel.Redness -> redness
-        BeautyChannel.Clarity -> sharpen
-        BeautyChannel.Pinkness -> pinkness
-        BeautyChannel.Contrast -> contrast
-        BeautyChannel.LipPink -> lips
-    }
-
-    fun withChannel(ch: BeautyChannel, value: Float): Beauty {
-        val v = value.coerceIn(0f, 1f)
-        return when (ch) {
-            BeautyChannel.Glam -> copy(glam = v)
-            BeautyChannel.Brightness -> copy(brightness = v)
-            BeautyChannel.Lightening -> copy(lightening = v)
-            BeautyChannel.FaceSmooth -> copy(smooth = v)
-            BeautyChannel.Redness -> copy(redness = v)
-            BeautyChannel.Clarity -> copy(sharpen = v)
-            BeautyChannel.Pinkness -> copy(pinkness = v)
-            BeautyChannel.Contrast -> copy(contrast = v)
-            BeautyChannel.LipPink -> copy(lips = v)
-        }
-    }
+    val active: Boolean get() = smooth > 0f || whiten > 0f || sharpen > 0f || eyes > 0f || slim > 0f || glow > 0f
+    val needsFace: Boolean get() = eyes > 0f || slim > 0f || smooth > 0f || whiten > 0f || glow > 0f
 
     companion object {
         val Off = Beauty()
-        /**
-         * Live default. Every tray channel carries a visible value here —
-         * tapping any circle with Auto on shows what Auto is doing, never a
-         * dead 0 — and the whitening channels are strong enough to read on
-         * camera, which hosts asked for explicitly.
-         *
-         * Glam (LUT whitening) is included MILD, not at the hard grade: the
-         * reported defect classes (chalk flash, white boundary hairs, dark
-         * socket rings, gate-flip pumping) all came from heavy
-         * whitening-with-exclusions, so Auto stays well under that while the
-         * manual slider still goes all the way up.
-         */
-        val Auto = Beauty(
-            glam = 0.18f,
-            smooth = 0.50f,
-            whiten = 0f,
-            sharpen = 0.12f,
-            glow = 0.06f,
-            brightness = 0.20f,
-            lightening = 0.20f,
-            redness = 0.18f,
-            pinkness = 0.15f,
-            contrast = 0.10f,
-            lips = 0.45f,
-        )
-
-        /**
-         * The Auto mix at an overall strength the tray's one slider drives.
-         * 50 reproduces [Auto]'s authored values exactly, 30 is the create
-         * camera's default, 100 doubles the mix (each channel clamped to its
-         * 0..1 range). The slider's shown value is `smooth * 100`, so the
-         * mapping round-trips. Per-channel circles still fine-tune on top.
-         */
-        fun autoAt(pct: Int): Beauty {
-            val f = pct.coerceIn(0, 100) / 50f
-            fun c(v: Float) = (v * f).coerceIn(0f, 1f)
-            return Beauty(
-                glam = c(Auto.glam),
-                smooth = c(Auto.smooth),
-                whiten = 0f,
-                sharpen = c(Auto.sharpen),
-                glow = c(Auto.glow),
-                brightness = c(Auto.brightness),
-                lightening = c(Auto.lightening),
-                redness = c(Auto.redness),
-                pinkness = c(Auto.pinkness),
-                contrast = c(Auto.contrast),
-                lips = c(Auto.lips),
-            )
-        }
-
-        /**
-         * Create-camera default: the Auto mix at a gentle overall strength
-         * (smoothing at 30), so the first frame flatters without reading as
-         * a filter. The post tray's Auto chip comes back to exactly this.
-         */
-        val AutoSoft = autoAt(30)
     }
-}
-
-/** Live beauty tray channels — UI 0..100 maps to [Beauty] 0..1. */
-enum class BeautyChannel {
-    Glam,
-    Brightness,
-    Lightening,
-    FaceSmooth,
-    Redness,
-    Clarity,
-    Pinkness,
-    Contrast,
-    LipPink,
 }
 
 /** Colour grade. All neutral at zero; `saturation`/`contrast` are deltas. */
@@ -238,38 +110,14 @@ data class MaskLayer(
 }
 
 data class LensState(
-    /** Auto beauty on by default for live and post; Off stays one tap in the tray. */
-    val beauty: Beauty = Beauty.Auto,
+    val beauty: Beauty = Beauty.Off,
     val lookId: String = LensCatalog.NaturalLook,
     val background: Background = Background.None,
     val masks: List<String> = emptyList(),
-    /**
-     * Publish the frame flipped horizontally (selfie mirror). On by default
-     * for both controllers — preview, recorded clip and published live video
-     * all show the familiar selfie view, and all match each other. Hosts can
-     * still flip live to true view (text legible for viewers) from the live
-     * video ⋯ menu. The renderers ignore it on the rear camera.
-     */
-    val mirror: Boolean = false,
-    /**
-     * Camera2's own ISO×exposure dark-scene flag (see Camera2Session.adapt),
-     * mirrored here so the GL pipeline's low-light temporal denoiser can run
-     * even with every slider at 0 — "no filters" must not mean "no noise
-     * cleanup". Not a beauty channel: it never gates a visible effect by
-     * itself, only whether [identity] may take the free passthrough.
-     */
-    val lowLight: Boolean = false,
 ) {
-    /**
-     * Nothing to do: the engine copies the frame through untouched.
-     * `mirror` is deliberately not part of this — it is geometry, applied on
-     * the passthrough path too, never a reason to run the effect chain.
-     * `lowLight` IS a reason: it is the only case where the identity frame
-     * still needs a GPU pass (temporal denoise) with every slider at 0.
-     */
+    /** Nothing to do: the engine copies the frame through untouched. */
     val identity: Boolean
-        get() = !beauty.active && lookId == LensCatalog.NaturalLook && background.isNone &&
-            masks.isEmpty() && !lowLight
+        get() = !beauty.active && lookId == LensCatalog.NaturalLook && background.isNone && masks.isEmpty()
 
     val needsFace: Boolean get() = beauty.needsFace || masks.isNotEmpty()
     val needsSegmentation: Boolean get() = !background.isNone
@@ -286,13 +134,6 @@ data class LensCaps(
     val workLongEdge: Int,
     /** Run the ML analysis every Nth frame. */
     val analyzeEvery: Int,
-    /**
-     * Run the semantic (hair/skin) segmenter that gates glam whitening.
-     * Independent, one-round-in-flight, so it never blocks a frame — this
-     * flag exists purely to keep a third ML model off Low-tier chips, which
-     * keep today's colour-heuristic-only glam gates unchanged.
-     */
-    val semantic: Boolean = false,
 ) {
     companion object {
         // analyzeEvery leans on the analyzer's one-round-in-flight guard: a
@@ -300,11 +141,9 @@ data class LensCaps(
         // frame" self-throttles to what the chip can do — and a fast chip gets
         // the freshest tracking instead of a fixed stale cadence.
         fun forDevice(tier: DeviceClass): LensCaps = when (tier) {
-            // Beauty-only no longer pays for contours; every-frame analysis is
-            // cheaper than every-2nd-frame with CONTOUR_MODE_ALL.
-            DeviceClass.Low -> LensCaps(background = false, masks = true, workLongEdge = 640, analyzeEvery = 1, semantic = false)
-            DeviceClass.Mid -> LensCaps(background = true, masks = true, workLongEdge = 960, analyzeEvery = 1, semantic = true)
-            DeviceClass.High -> LensCaps(background = true, masks = true, workLongEdge = 1280, analyzeEvery = 1, semantic = true)
+            DeviceClass.Low -> LensCaps(background = false, masks = true, workLongEdge = 640, analyzeEvery = 2)
+            DeviceClass.Mid -> LensCaps(background = true, masks = true, workLongEdge = 960, analyzeEvery = 1)
+            DeviceClass.High -> LensCaps(background = true, masks = true, workLongEdge = 1280, analyzeEvery = 1)
         }
     }
 }
@@ -313,7 +152,7 @@ data class LensCaps(
  * Shared, observable effect state for one camera surface. UI writes, the
  * renderer reads the latest value on every frame — no callbacks into GL.
  */
-class LensController(private val initial: LensState = LensState()) {
+class LensController(initial: LensState = LensState()) {
     private val _state = MutableStateFlow(initial)
     val state: StateFlow<LensState> = _state
 
@@ -324,19 +163,9 @@ class LensController(private val initial: LensState = LensState()) {
 
     fun setBeauty(b: Beauty) = update { it.copy(beauty = b) }
 
-    /** Independent live channel write; does not rewrite other channels. */
-    fun setBeautyChannel(ch: BeautyChannel, value01: Float) = update {
-        it.copy(beauty = it.beauty.withChannel(ch, value01))
-    }
-
     fun setLook(id: String) = update { it.copy(lookId = if (LensCatalog.look(id) != null) id else LensCatalog.NaturalLook) }
 
     fun setBackground(bg: Background) = update { it.copy(background = if (caps.background || bg.isNone) bg else it.background) }
-
-    fun setMirror(on: Boolean) = update { it.copy(mirror = on) }
-
-    /** Driven by Camera2Session's own dark-scene detector; see [LensState.lowLight]. */
-    fun setLowLight(on: Boolean) = update { it.copy(lowLight = on) }
 
     /**
      * One mask at a time, like every live app's tray: tapping a mask replaces
@@ -350,8 +179,7 @@ class LensController(private val initial: LensState = LensState()) {
 
     fun clearMasks() = update { it.copy(masks = emptyList()) }
 
-    /** Back to this controller's defaults (including its selfie-mirror default). */
-    fun reset() = update { initial }
+    fun reset() = update { LensState() }
 
     private inline fun update(f: (LensState) -> LensState) {
         while (true) {
@@ -362,34 +190,10 @@ class LensController(private val initial: LensState = LensState()) {
     }
 }
 
-/**
- * Debug-build-only pipeline introspection: which internal texture the
- * renderer draws instead of the finished frame. Tuning the beauty gates
- * blind (one APK per guess) is what made every fix break something else —
- * this makes the skin mask, tone map and semantic mask visible on-device.
- * 0 = off, 1 = same-frame skin mask, 2 = skin-tone map, 3 = semantic
- * hair/skin mask. Release builds never read it (guarded by BuildConfig.DEBUG).
- */
-object LensDebug {
-    const val Views = 4
-    @Volatile var view: Int = 0
-}
-
 /** Process-wide controllers: one per camera owner, so Create's picks do not leak into a live room. */
 object Lens {
-    // Selfie mirror ON by default on both: the cameras behave like every
-    // camera app's selfie view (your right hand shows on the screen side your
-    // right hand is on), and what is recorded/published matches the preview
-    // exactly (the renderers draw the same frame everywhere). Hosts can still
-    // flip live to true view from the live video ⋯ menu.
-    //
-    // Post starts with beauty on at a gentle strength (AutoSoft ≈ 30); the
-    // tray's Beauty toggle switches Off ↔ AutoSoft. Live keeps the full Auto
-    // default. Camera Kit still owns the camera either way when it's the
-    // active path — Off only means no lens is applied, frames pass through
-    // untouched — so Snap's pipeline is unaffected by this default.
-    val post = LensController(LensState(mirror = true, beauty = Beauty.AutoSoft))
-    val live = LensController(LensState(mirror = true))
+    val post = LensController()
+    val live = LensController()
 }
 
 /**
@@ -403,18 +207,20 @@ object LensCatalog {
 
     data class BeautyPreset(val id: String, val name: String, val beauty: Beauty, val glyph: String)
 
-    // Named presets kept for server packs / saved drafts; the tray on every
-    // surface now shows Off, Auto and per-channel 0–100 circles instead.
-    // No preset moves geometry (eyes / slim stay 0).
+    // No preset moves geometry (eyes / slim stay 0): a warped jaw or bulged
+    // eye on a moving face is the single loudest "cheap filter" tell, and the
+    // ask is clear, smooth, bright skin — not a different face. The Beauty
+    // fields stay for server packs that want them deliberately.
     val beauty: List<BeautyPreset> = listOf(
         BeautyPreset("b.off", "Off", Beauty.Off, "○"),
-        BeautyPreset("b.auto", "Auto", Beauty.Auto, "🪄"),
-        BeautyPreset("b.soft", "Soft", Beauty(smooth = 0.48f, whiten = 0.10f, sharpen = 0.16f, glow = 0.06f, brightness = 0.20f, lightening = 0.12f), "✦"),
-        BeautyPreset("b.natural", "Natural", Beauty(smooth = 0.56f, whiten = 0.14f, sharpen = 0.22f, glow = 0.10f, brightness = 0.28f, lightening = 0.18f), "✧"),
-        BeautyPreset("b.glow", "Glow", Beauty(smooth = 0.62f, whiten = 0.14f, sharpen = 0.20f, glow = 0.42f, brightness = 0.36f, lightening = 0.22f, pinkness = 0.10f), "✨"),
-        BeautyPreset("b.glam", "Glam", Beauty(smooth = 0.72f, whiten = 0.22f, sharpen = 0.26f, glow = 0.28f, brightness = 0.40f, lightening = 0.30f, redness = 0.18f, pinkness = 0.14f, contrast = 0.14f), "💄"),
-        BeautyPreset("b.porcelain", "Porcelain", Beauty(smooth = 0.82f, whiten = 0.26f, sharpen = 0.22f, glow = 0.30f, brightness = 0.42f, lightening = 0.40f, redness = 0.24f, pinkness = 0.10f, contrast = 0.12f), "🤍"),
-        BeautyPreset("b.sculpt", "Sculpt", Beauty(smooth = 0.50f, whiten = 0.10f, sharpen = 0.48f, glow = 0.08f, brightness = 0.22f, contrast = 0.28f), "🪞"),
+        // The one-tap answer: strong clean-up, real texture kept, bright skin.
+        BeautyPreset("b.auto", "Auto", Beauty(smooth = 0.60f, whiten = 0.26f, sharpen = 0.34f, glow = 0.16f), "🪄"),
+        BeautyPreset("b.soft", "Soft", Beauty(smooth = 0.48f, sharpen = 0.16f), "✦"),
+        BeautyPreset("b.natural", "Natural", Beauty(smooth = 0.62f, whiten = 0.18f, sharpen = 0.24f, glow = 0.12f), "✧"),
+        BeautyPreset("b.glow", "Glow", Beauty(smooth = 0.70f, whiten = 0.32f, sharpen = 0.28f, glow = 0.50f), "✨"),
+        BeautyPreset("b.glam", "Glam", Beauty(smooth = 0.80f, whiten = 0.40f, sharpen = 0.32f, glow = 0.40f), "💄"),
+        BeautyPreset("b.porcelain", "Porcelain", Beauty(smooth = 0.88f, whiten = 0.50f, sharpen = 0.36f, glow = 0.48f), "🤍"),
+        BeautyPreset("b.sculpt", "Sculpt", Beauty(smooth = 0.50f, whiten = 0.12f, sharpen = 0.52f, glow = 0.08f), "🪞"),
     )
 
     val looks: List<Look> = listOf(

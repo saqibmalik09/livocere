@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties, type For
 import { del, get, post } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
-import { MediaAsset } from '../ui/MediaAsset'
 import { PageLoader } from '../ui/Loader'
 
 type FrameLogRow = {
@@ -257,10 +256,11 @@ export function FramePurchasesPage() {
                   <td>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                       {r.preview_key ? (
-                        <MediaAsset
-                          url={mediaUrl(mediaBase, r.preview_key)}
+                        <img
+                          src={mediaUrl(mediaBase, r.preview_key)}
+                          alt=""
                           style={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}
-                          maxEdge={56}
+                          loading="lazy"
                         />
                       ) : null}
                       {r.item_title}

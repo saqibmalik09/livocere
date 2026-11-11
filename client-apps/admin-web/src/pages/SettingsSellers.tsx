@@ -5,7 +5,7 @@ import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 
-export type Control = {
+type Control = {
   name: string
   kind: 'bool' | 'int' | 'string' | 'enum'
   label: string
@@ -55,7 +55,7 @@ export function SettingsSellersPage() {
     setError('')
     setControls(r.data.controls || [])
     setValues(r.data.values || {})
-    if (rr.ok) setRoles((rr.data.items || []).filter((x) => x.status === 2))
+    if (rr.ok) setRoles((rr.data.items || []).filter((x) => x.status === 2 && x.id !== 1))
   }, [])
 
   useEffect(() => {
@@ -129,7 +129,7 @@ export function SettingsSellersPage() {
   )
 }
 
-export function ControlField({
+function ControlField({
   control: c,
   value,
   roles,
@@ -141,7 +141,7 @@ export function ControlField({
   onChange: (v: boolean | number | string) => void
 }) {
   // Role-id lists get a picker; the stored value stays a CSV string.
-  if (c.kind === 'string' && (c.name === 'role_ids' || c.name === 'target_role_ids' || c.name.endsWith('_role_ids'))) {
+  if (c.kind === 'string' && (c.name === 'role_ids' || c.name === 'target_role_ids')) {
     return <RolePicker label={c.label} help={c.help} value={String(value ?? '')} roles={roles} onChange={onChange} />
   }
   if (c.kind === 'bool') {

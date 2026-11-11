@@ -9,11 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,7 +40,6 @@ import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.WordmarkGradient
 import app.xani.ui.theme.rdp
-import kotlinx.coroutines.delay
 
 @Composable
 fun AuthChoiceScreen(
@@ -55,10 +50,6 @@ fun AuthChoiceScreen(
     onProvider: (String) -> Unit,
     onLogIn: () -> Unit,
     onHelp: () -> Unit,
-    // Which social provider owns the busy state ("" = none / email). The
-    // spinner sits on the button that was tapped, never on the email CTA
-    // while Google is signing in.
-    busyProvider: String = "",
 ) {
     SystemBarIcons()
     val context = LocalContext.current
@@ -148,46 +139,20 @@ fun AuthChoiceScreen(
                 PrimaryCta(
                     text = "Continue with Email",
                     enabled = !busy,
-                    loading = busy && busyProvider.isEmpty(),
+                    loading = busy,
                     onClick = onEmail,
                     leading = { MailIcon(size = rdp(20)) },
                 )
 
-                // While Google sign-in is in flight the button says so in
-                // words, not just a spinner: the system sheet can take a few
-                // seconds to appear and a silent button reads as a dead tap.
-                // The dots cycle so the label visibly moves the whole time.
-                val googleBusy = busyProvider == "google"
-                var connectingDots by remember { mutableIntStateOf(1) }
-                if (googleBusy) {
-                    LaunchedEffect(Unit) {
-                        while (true) {
-                            delay(350)
-                            connectingDots = connectingDots % 3 + 1
-                        }
-                    }
-                }
-                ProviderButton(
-                    label = if (googleBusy) "Connecting to Google" + ".".repeat(connectingDots) else "Continue with Google",
-                    onClick = { onProvider("google") },
-                    loading = googleBusy,
-                    enabled = !busy,
-                ) {
+                ProviderButton(label = "Continue with Google", onClick = { onProvider("google") }) {
                     GoogleIcon(size = rdp(20))
                 }
-                ProviderButton(
-                    label = "Continue with Apple",
-                    onClick = { onProvider("apple") },
-                    loading = busyProvider == "apple",
-                    enabled = !busy,
-                ) {
+                ProviderButton(label = "Continue with Apple", onClick = { onProvider("apple") }) {
                     AppleIcon(size = rdp(20))
                 }
                 ProviderButton(
                     label = "Continue with Facebook",
                     onClick = { onProvider("facebook") },
-                    loading = busyProvider == "facebook",
-                    enabled = !busy,
                 ) {
                     FacebookIcon(size = rdp(20))
                 }

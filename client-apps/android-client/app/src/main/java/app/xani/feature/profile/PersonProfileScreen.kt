@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,11 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import app.xani.core.device.DeviceClass
 import app.xani.core.media.RemoteImage
-import app.xani.core.net.CallEvent
-import app.xani.core.net.LiveFeed
 import app.xani.core.net.MediaConfig
 import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
@@ -69,19 +64,16 @@ import app.xani.feature.home.FeedRepo
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
-import app.xani.feature.notify.PushRouter
 import app.xani.feature.social.AvatarFrame
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonRouter
-import app.xani.feature.social.RoleTitlesMark
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /**
@@ -120,16 +112,8 @@ fun PersonProfileScreen(
     var pictureOpen by remember(userId) { mutableStateOf(false) }
     /** 0 posts grid, 1 gifting record. */
     var tab by remember(userId) { mutableIntStateOf(0) }
-    /** The account id was just put on the clipboard; shows the same strip the owner's profile uses. */
-    var copied by remember(userId) { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { slide.animateTo(0f, tween(260, easing = FastOutSlowInEasing)) }
-
-    LaunchedEffect(copied) {
-        if (!copied) return@LaunchedEffect
-        kotlinx.coroutines.delay(1800)
-        copied = false
-    }
 
     // The read that both paints the header and counts the visit.
     LaunchedEffect(userId) {
@@ -172,32 +156,6 @@ fun PersonProfileScreen(
     val followers = relation?.followers?.takeIf { it >= 0 } ?: person?.followers ?: 0
     val display = person?.fullName?.ifBlank { person?.username.orEmpty() }.orEmpty()
     val handle = person?.username?.let { "@$it" }.orEmpty()
-    // Watching a live is a permission; without it the badge stays hidden even
-    // if the profile payload names a room. Fail closed: 0 means draw nothing.
-    val canLive = can(Perm.LiveView)
-    var liveRoomId by remember(userId) { mutableLongStateOf(0L) }
-    LaunchedEffect(userId, person?.liveRoomId, canLive) {
-        if (!canLive) {
-            liveRoomId = 0L
-            return@LaunchedEffect
-        }
-        var current = person?.liveRoomId ?: 0L
-        liveRoomId = current
-        LiveFeed.call.collect { e ->
-            when (e) {
-                is CallEvent.LiveEnded -> if (e.roomId == current && current > 0L) {
-                    current = 0L
-                    liveRoomId = 0L
-                }
-                is CallEvent.LiveDirectory -> if (e.room.hostId == userId) {
-                    current = if (e.op == "remove" || !e.room.live) 0L else e.room.id
-                    liveRoomId = current
-                }
-                else -> Unit
-            }
-        }
-    }
-    val liveNow = canLive && liveRoomId > 0L && userId != ProfileStore.currentUserId
 
     Box(
         Modifier
@@ -232,7 +190,7 @@ fun PersonProfileScreen(
                         Modifier.fillMaxWidth().padding(start = rdp(24), end = rdp(24), top = rdp(18)),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(Modifier.padding(bottom = rdp(if (liveNow) 10 else 0))) {
+                        Box {
                             // A worn frame is drawn a third wider than the face
                             // and is the ring itself: the slot grows to hold it
                             // and the flat ring steps aside, so nothing clips.
@@ -242,7 +200,6 @@ fun PersonProfileScreen(
                                     .size(rdp(if (framed) 116 else 90))
                                     .then(
                                         if (framed) Modifier
-                                        else if (liveNow) Modifier.background(Color(0xFFEC4899), CircleShape).padding(rdp(3))
                                         else Modifier.background(ProfileTokens.AvatarRing, CircleShape).padding(rdp(3)),
                                     ),
                                 contentAlignment = Alignment.Center,
@@ -256,9 +213,7 @@ fun PersonProfileScreen(
                                         indication = null,
                                         interactionSource = remember { MutableInteractionSource() },
                                         onLongClick = { pictureOpen = true },
-                                        onClick = {
-                                            if (liveNow) PushRouter.requestLive(liveRoomId) else pictureOpen = true
-                                        },
+                                        onClick = { pictureOpen = true },
                                     ),
                                 )
                             }
@@ -266,18 +221,6 @@ fun PersonProfileScreen(
                                 ReadOnlyStatus(
                                     text = status,
                                     modifier = Modifier.align(Alignment.TopCenter).offset(y = (-32).dp),
-                                )
-                            }
-                            if (liveNow) {
-                                PersonLiveBadge(
-                                    label = copy.t(
-                                        if (person?.liveKind == "audio") Copy.LivePartyBadge else Copy.LiveBadge,
-                                    ),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .offset(y = rdp(6))
-                                        .zIndex(1f),
-                                    onClick = { PushRouter.requestLive(liveRoomId) },
                                 )
                             }
                         }
@@ -296,62 +239,16 @@ fun PersonProfileScreen(
                                 color = ProfileTokens.Text,
                                 fontSizeOverride = 20f,
                             )
-                            // Badge = face-verified identity only; the server's
-                            // `verified` field is email verification and does
-                            // not earn the check.
-                            if (person?.faceVerified == true) ProfileIco.Verified(rdp(16))
+                            if (person?.verified == true) ProfileIco.Verified(rdp(16))
                             LevelMark(person?.senderLevel, rdp(20))
                             LevelMark(person?.receiverLevel, rdp(20))
                         }
-                        // The handle, copyable on its own: it is the thing a
-                        // visitor is asked for to find this person again.
-                        CopyableHandle(
-                            copy = copy,
-                            username = person?.username.orEmpty(),
-                            onCopied = { copied = true },
+                        XaniText(
+                            handle,
+                            Type.Caption,
+                            color = ProfileTokens.Sub,
                             modifier = Modifier.padding(top = rdp(4)),
                         )
-                        // The account number, copyable — the same pill and the
-                        // same one tap as on the owner's own profile, so the id
-                        // people trade (support, gifting, invites) is never
-                        // something they have to read off the screen.
-                        CopyableUserId(
-                            copy = copy,
-                            userId = userId,
-                            onCopied = { copied = true },
-                            modifier = Modifier.padding(top = rdp(6)),
-                        )
-                        RoleTitlesMark(person?.roleTitles.orEmpty(), dark = false)
-
-                        if (liveNow) {
-                            val liveTitle = person?.liveTitle.orEmpty().ifBlank { copy.t(Copy.LiveNow) }
-                            val liveLabel = copy.t(
-                                if (person?.liveKind == "audio") Copy.LivePartyBadge else Copy.LiveBadge,
-                            )
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = rdp(10))
-                                    .clip(RoundedCornerShape(rdp(12)))
-                                    .background(Color(0x1FEC4899))
-                                    .border(rdp(1), Color(0x73EC4899), RoundedCornerShape(rdp(12)))
-                                    .pressable(pressedScale = 0.98f, onClick = { PushRouter.requestLive(liveRoomId) })
-                                    .padding(horizontal = rdp(12), vertical = rdp(8)),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
-                            ) {
-                                PersonLiveBadge(label = liveLabel, onClick = { PushRouter.requestLive(liveRoomId) })
-                                XaniText(
-                                    liveTitle,
-                                    Type.LabelBold,
-                                    color = ProfileTokens.Text,
-                                    fontSizeOverride = 13f,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
 
                         Row(
                             Modifier
@@ -445,24 +342,28 @@ fun PersonProfileScreen(
                             // Messaging is a permission: no chat, no button —
                             // Follow then takes the whole row.
                             if (can(Perm.Chat)) {
-                                Box(
+                                Row(
                                     Modifier
                                         .weight(1f)
                                         .height(rdp(42))
                                         .clip(shape)
-                                        .background(Color(0xFF2563EB))
+                                        .background(ProfileTokens.Bg2)
+                                        .border(rdp(1), ProfileTokens.BorderStrong, shape)
                                         .pressable(onClick = {
                                             person?.let {
                                                 InboxController.shared.requestChat(it)
                                                 PersonRouter.clear()
                                             }
                                         }),
-                                    contentAlignment = Alignment.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
                                 ) {
+                                    ProfileIco.Message(ProfileTokens.Text, rdp(16))
+                                    Spacer(Modifier.width(rdp(6)))
                                     XaniText(
                                         copy.t(Copy.ProfileMessage),
                                         Type.LabelBold,
-                                        color = Color.White,
+                                        color = ProfileTokens.Text,
                                         fontSizeOverride = 14f,
                                     )
                                 }
@@ -524,41 +425,6 @@ fun PersonProfileScreen(
         if (pictureOpen) {
             PicturePane(person = person, onClose = { pictureOpen = false })
         }
-
-        if (copied) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = rdp(24))
-                    .clip(RoundedCornerShape(rdp(20)))
-                    .background(Color(0xE6111111))
-                    .padding(horizontal = rdp(16), vertical = rdp(8)),
-            ) {
-                XaniText(copy.t(Copy.ProfileCopied), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
-            }
-        }
-    }
-}
-
-/** LIVE chip on somebody else's avatar: tap opens that host's room. Hidden when not live. */
-@Composable
-private fun PersonLiveBadge(
-    label: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier
-            .clip(RoundedCornerShape(rdp(8)))
-            .background(Color(0xE6EC4899))
-            .pressable(onClick = onClick)
-            .padding(horizontal = rdp(8), vertical = rdp(3)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(rdp(4)),
-    ) {
-        Box(Modifier.size(rdp(5)).clip(CircleShape).background(Color.White.copy(alpha = 0.9f)))
-        XaniText(label, Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
     }
 }
 

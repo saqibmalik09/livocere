@@ -45,13 +45,7 @@ internal fun rememberRewardEligibility(isVideo: Boolean, live: Boolean): RewardE
     var el by remember { mutableStateOf<RewardEligibility?>(null) }
     var key by remember { mutableStateOf(0) }
     LaunchedEffect(isVideo, key) {
-        var r = Xani.rewards.eligibility(role = "host", mode = if (isVideo) "video" else "audio")
-        if (r.value == null) {
-            // One quick retry: a single dropped request must not leave the
-            // HUD blank for a whole minute ("sometimes the line is missing").
-            delay(1_200)
-            r = Xani.rewards.eligibility(role = "host", mode = if (isVideo) "video" else "audio")
-        }
+        val r = Xani.rewards.eligibility(role = "host", mode = if (isVideo) "video" else "audio")
         r.value?.let { el = it }
     }
     LaunchedEffect(live) {
@@ -76,26 +70,16 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
     if (!el.enabled || el.campaigns.isEmpty()) return
     val next = el.next
     val (tint, text) = when {
-        // "after {t} live" is time STILL TO GO (remaining), never the
-        // cumulative cycle mark: next_threshold_ms is "the 3rd hour of the
-        // cycle", and a host who already has 2 paid hours would read
-        // "1000 after 3h live" as a 3-hour requirement no campaign has.
         next != null -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligible) + " · " + copy.t(
             Copy.RewardsEligibleNext,
             "amt" to "${next.nextAmount} ${next.nextAsset}",
-            "t" to fmtShort(next.remainingMs.coerceAtLeast(0L)),
+            "t" to fmtShort(next.nextThresholdMs),
         )
         el.campaigns.all { it.complete } -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligibleDone)
         else -> {
-            // Server reason wins: caps / face / role from the projection.
-            // QUALIFIED_DAYS alone may use the short policy line (no live counters).
             val bad = whyNotCampaign(el)
-            val limitOrFace = bad != null && (bad.reason.startsWith("MAX_") || bad.reason.startsWith("LEVEL_MAX_") ||
-                bad.reason == "MIN_INTERVAL" || bad.reason == "TIER_MAX_HOURS" || bad.reason == "FACE_NOT_VERIFIED")
-            val policy = if (limitOrFace) null else bad?.let { qualifiedDaysPolicy(copy, it) }
-            // A used-up cap is not "Not eligible" — say "limit reached" plainly.
-            val capLine = bad?.let { limitLine(copy, it) }
-            Color(0xFFD97706) to (capLine ?: policy ?: (copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)))
+            val policy = bad?.let { qualifiedDaysPolicy(copy, it) }
+            Color(0xFFD97706) to (policy ?: (copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)))
         }
     }
     Row(
@@ -108,14 +92,8 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
         Column(Modifier.weight(1f)) {
             XaniText(text, Type.LabelBold, color = tint, fontSizeOverride = 12f, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (next != null && next.levels.size > 1) {
-                // Each step shows the live time still to go from the verified
-                // total ("+55m → 1000  +1h 55m → 1000"), not the cumulative
-                // period mark — truthful for repeating hours and milestones
-                // alike. Paid or already-reached steps collapse to "✓ amount".
                 val ladder = next.levels.joinToString("  ") { l ->
-                    val toGo = (l.thresholdMs - next.verifiedMs).coerceAtLeast(0L)
-                    if (l.paid || toGo == 0L) "✓ ${l.amount}"
-                    else "+" + fmtShort(toGo) + " → " + l.amount
+                    (if (l.paid) "✓ " else "") + fmtShort(l.thresholdMs) + " → " + l.amount
                 }
                 XaniText(ladder, Type.Micro, color = tint.copy(alpha = 0.85f), fontSizeOverride = 10.5f, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -134,16 +112,8 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
         faceBlockedHudText(copy, el, verifiedMs)?.let { return it }
         // Nothing to earn right now: say why (cap reached, level not unlocked,
         // group off, …) instead of going silent — the host asked the screen.
-        // Server cap/face reasons win over the QUALIFIED_DAYS policy short-form.
         val bad = whyNotCampaign(el) ?: return null
-        // A used-up cap reads as its own clear line, not "Not eligible".
-        limitLine(copy, bad)?.let { return it }
-        val limitOrFace = bad.reason.startsWith("MAX_") || bad.reason.startsWith("LEVEL_MAX_") ||
-            bad.reason == "MIN_INTERVAL" || bad.reason == "TIER_MAX_HOURS" || bad.reason == "FACE_NOT_VERIFIED"
-        if (!limitOrFace) qualifiedDaysPolicy(copy, bad)?.let { return it }
-        // Last resort before the generic line: the server-rendered standing,
-        // when the backend sent one (old servers: null → unchanged wording).
-        bad.display?.statusLine?.takeIf { it.isNotBlank() }?.let { return it }
+        qualifiedDaysPolicy(copy, bad)?.let { return it }
         return copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)
     }
     val amt = "${next.nextAmount} ${next.nextAsset}"
@@ -277,44 +247,9 @@ private fun qualifiedDaysPolicy(copy: Copy, c: RewardCampaignStatus): String? {
     return base + " · " + copy.t(Copy.RewardsQualifyingReward, "amt" to "${c.nextAmount} ${c.nextAsset}")
 }
 
-/**
- * Which cap a reason code is: "day" | "week" | "month" | "period", or null
- * when the reason is not a cap at all. One list shared by the HUD, the chip
- * and My Rewards, so a limit is never worded two different ways.
- */
-internal fun limitKind(reason: String): String? = when (reason) {
-    "MAX_PER_DAY", "LEVEL_MAX_PER_DAY", "TIER_MAX_HOURS" -> "day"
-    "MAX_PER_WEEK", "LEVEL_MAX_PER_WEEK" -> "week"
-    "MAX_PER_MONTH", "LEVEL_MAX_PER_MONTH" -> "month"
-    "MAX_TOTAL", "LEVEL_MAX_TOTAL", "MIN_INTERVAL" -> "period"
-    else -> null
-}
-
-/**
- * A used-up cap as one clear line — "Daily reward limit reached · earning
- * resumes tomorrow" — never the "Not eligible" prefix: a capped host IS
- * eligible, today's budget is simply spent, and wording it as ineligibility
- * was the confusing part. Null when the reason is not a cap.
- */
-internal fun limitLine(copy: Copy, c: RewardCampaignStatus): String? = when (limitKind(c.reason)) {
-    "day" -> copy.t(Copy.RewardsLimitDay) + " · " + copy.t(Copy.RewardsResumesTomorrow)
-    "week" -> copy.t(Copy.RewardsLimitWeek)
-    "month" -> copy.t(Copy.RewardsLimitMonth)
-    "period" -> copy.t(Copy.RewardsNotEligibleLimit)
-    else -> null
-}
-
-/**
- * Server standing → one short line. Caps and face are taken from [reason]
- * first so a used-up max_total is never hidden behind a soft condition leaf;
- * everything else prefers the first failed condition (required vs actual).
- */
-internal fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
+/** Prefer the first failed condition (type + required vs actual); else the reason code. */
+private fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
     c ?: return copy.t(Copy.RewardsNotEligibleNone)
-    limitLine(copy, c)?.let { return it }
-    when (c.reason) {
-        "FACE_NOT_VERIFIED" -> return copy.t(Copy.RewardsNotEligibleFace)
-    }
     val failed = c.conditions.firstOrNull { !it.pass }
     if (failed != null) {
         if (failed.type == "FACE_VERIFIED") return copy.t(Copy.RewardsNotEligibleFace)
@@ -322,8 +257,12 @@ internal fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
     }
     return when (c.reason) {
         "ROLE_NOT_ALLOWED", "MODE_NOT_ALLOWED" -> copy.t(Copy.RewardsNotEligibleRole)
+        "FACE_NOT_VERIFIED" -> copy.t(Copy.RewardsNotEligibleFace)
         "USER_ROLE" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "platform role")
         "TIME_NOT_REACHED" -> copy.t(Copy.RewardsNotEligibleTime, "t" to fmtShort(c.remainingMs.coerceAtLeast(0L)))
+        "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL",
+        "TIER_MAX_HOURS", "LEVEL_MAX_TOTAL", "LEVEL_MAX_PER_DAY", "LEVEL_MAX_PER_WEEK", "LEVEL_MAX_PER_MONTH",
+        -> copy.t(Copy.RewardsNotEligibleLimit)
         // Gift-level ladder: no tier reached yet / the paying group is off.
         "RATE_NOT_UNLOCKED" -> copy.t(Copy.RewardsNotEligibleUnlock)
         "LADDER_OFF" -> copy.t(Copy.RewardsNotEligibleOff)

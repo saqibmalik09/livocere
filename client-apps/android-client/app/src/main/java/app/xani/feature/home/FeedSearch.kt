@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,12 +34,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
-import app.xani.core.net.AuthState
 import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
 import app.xani.feature.social.FollowStore
-import app.xani.feature.social.PersonAvatar
 import app.xani.feature.social.PersonRouter
 import app.xani.feature.social.PersonRow
 import app.xani.i18n.Copy
@@ -54,7 +50,29 @@ import app.xani.ui.vector.stroke
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Figma search page: white slide-up over the feed. Recents are queries and profiles this account opened. */
+private data class RecentSearch(val id: Int, val text: String, val thumbColor: Long?)
+private data class SearchSuggest(val text: String, val sub: String, val hot: Boolean)
+
+private val Recents = listOf(
+    RecentSearch(1, "trending dance challenge", null),
+    RecentSearch(2, "cooking with asmr", null),
+    RecentSearch(3, "", 0xFF7C3AED),
+    RecentSearch(4, "viral cat videos funny", null),
+    RecentSearch(5, "", 0xFFEC4899),
+)
+
+private val Suggestions = listOf(
+    SearchSuggest("trending sounds this week", "Related to your search", true),
+    SearchSuggest("funny fails compilation", "Just watched", true),
+    SearchSuggest("morning routine aesthetic", "", false),
+    SearchSuggest("street food pakistan", "", false),
+    SearchSuggest("diy home decor ideas", "Related to your search", false),
+    SearchSuggest("satisfying videos compilation", "", false),
+    SearchSuggest("cricket highlights today", "", false),
+    SearchSuggest("study with me lofi", "Related to your search", false),
+)
+
+/** Figma search page: white slide-up, recents + "You may like". */
 @Composable
 internal fun FeedSearchPage(
     copy: Copy,
@@ -63,13 +81,8 @@ internal fun FeedSearchPage(
     val enter = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val auth by Xani.session.state.collectAsState()
-    val uid = (auth as? AuthState.SignedIn)?.user?.id ?: 0L
     var query by remember { mutableStateOf("") }
-    // Real history only. A signed-out or fresh account sees an empty page, not sample names.
-    var recents by remember(uid) { mutableStateOf(SearchRecents.load(context, uid)) }
-    var showAllRecents by remember(uid) { mutableStateOf(false) }
+    var recents by remember { mutableStateOf(Recents) }
     // People results for the current query. Searches fire per keystroke after a
     // short settle so the list tracks typing without a request per character;
     // a stale answer (older query) is dropped by the key check.
@@ -156,9 +169,7 @@ internal fun FeedSearchPage(
                 Type.LabelBold,
                 color = Color(0xFF7C3AED),
                 fontSizeOverride = 14f,
-                modifier = Modifier.pressable(onClick = {
-                    if (trimmed.length >= 2) recents = SearchRecents.rememberQuery(context, uid, trimmed)
-                }),
+                modifier = Modifier.pressable(onClick = { }),
             )
         }
 
@@ -187,52 +198,33 @@ internal fun FeedSearchPage(
                 }
                 items(people, key = { it.id }) { p ->
                     // Tapping a hit opens that account's profile, which is also
-                    // what records the visit on their side, and keeps the query
-                    // and the profile in this account's real recent list.
-                    PersonRow(
-                        person = p,
-                        copy = copy,
-                        onOpen = {
-                            if (trimmed.length >= 2) SearchRecents.rememberQuery(context, uid, trimmed)
-                            recents = SearchRecents.rememberPerson(context, uid, it)
-                            PersonRouter.open(it.id)
-                        },
-                    )
+                    // what records the visit on their side.
+                    PersonRow(person = p, copy = copy, onOpen = { PersonRouter.open(it.id) })
                 }
                 item(key = "pad") { Spacer(Modifier.size(rdp(40))) }
             }
             return@Column
         }
 
-        val shown = if (showAllRecents) recents else recents.take(SearchRecents.PREVIEW)
         LazyColumn(Modifier.fillMaxSize()) {
-            items(shown, key = { it.key }) { r ->
+            items(recents.size, key = { recents[it].id }) { i ->
+                val r = recents[i]
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .pressable(onClick = {
-                            recents = SearchRecents.touch(context, uid, r)
-                            if (r.isPerson) PersonRouter.open(r.personId) else query = r.text
-                        })
+                        .pressable(onClick = { })
                         .padding(horizontal = rdp(18), vertical = rdp(11)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(rdp(12)),
                 ) {
-                    if (r.isPerson) {
-                        PersonAvatar(
-                            r.personId,
-                            r.text.ifBlank { r.username },
-                            r.avatarUrl,
-                            rdp(32),
-                        )
-                    } else {
-                        Box(
-                            Modifier
-                                .size(rdp(32))
-                                .clip(CircleShape)
-                                .background(Color(0xFFF3F3F3)),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                    Box(
+                        Modifier
+                            .size(rdp(32))
+                            .clip(if (r.thumbColor != null) RoundedCornerShape(rdp(8)) else CircleShape)
+                            .background(if (r.thumbColor != null) Color(r.thumbColor) else Color(0xFFF3F3F3)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (r.thumbColor == null) {
                             VectorCanvas(
                                 shapes = listOf(
                                     VShape.Circle(12f, 12f, 9f, stroke(Color(0xFF888888), 1.6f)),
@@ -243,16 +235,80 @@ internal fun FeedSearchPage(
                             )
                         }
                     }
+                    XaniText(
+                        r.text.ifEmpty { copy.t(Copy.HomeSearchRecent) },
+                        Type.Caption,
+                        color = Color(0xFF111111),
+                        fontSizeOverride = 15f,
+                        modifier = Modifier.weight(1f),
+                    )
+                    XaniText(
+                        "×",
+                        Type.Label,
+                        color = Color(0xFF888888),
+                        fontSizeOverride = 18f,
+                        modifier = Modifier.pressable(onClick = { recents = recents.filterNot { it.id == r.id } }),
+                    )
+                }
+            }
+            item(key = "seeMore") {
+                XaniText(
+                    copy.t(Copy.HomeSearchSeeMore) + " ▾",
+                    Type.Caption,
+                    color = Color(0xFF888888),
+                    fontSizeOverride = 14f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressable(onClick = { })
+                        .padding(vertical = rdp(10)),
+                    align = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+            item(key = "youMayLike") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = rdp(18))
+                        .padding(top = rdp(10), bottom = rdp(6)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    XaniText(copy.t(Copy.HomeSearchYouMayLike), Type.LabelBold, color = Color(0xFF111111), fontSizeOverride = 16f)
+                    Spacer(Modifier.weight(1f))
+                    XaniText(
+                        copy.t(Copy.HomeSearchRefresh),
+                        Type.LabelBold,
+                        color = Color(0xFF888888),
+                        fontSizeOverride = 13f,
+                        modifier = Modifier.pressable(onClick = { }),
+                    )
+                }
+            }
+            items(Suggestions.size, key = { "s$it" }) { i ->
+                val s = Suggestions[i]
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .pressable(onClick = { })
+                        .padding(horizontal = rdp(18), vertical = rdp(11)),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(14)),
+                ) {
+                    Box(
+                        Modifier
+                            .padding(top = rdp(6))
+                            .size(rdp(8))
+                            .clip(CircleShape)
+                            .background(if (s.hot) Color(0xFFEC4899) else Color(0xFFCCCCCC)),
+                    )
                     Column(Modifier.weight(1f)) {
                         XaniText(
-                            r.text,
-                            Type.Caption,
-                            color = Color(0xFF111111),
+                            s.text,
+                            if (s.hot) Type.LabelBold else Type.Caption,
+                            color = if (s.hot) Color(0xFFEC4899) else Color(0xFF111111),
                             fontSizeOverride = 15f,
                         )
-                        if (r.isPerson && r.username.isNotBlank()) {
+                        if (s.sub.isNotEmpty()) {
                             XaniText(
-                                "@${r.username}",
+                                s.sub,
                                 Type.Caption,
                                 color = Color(0xFF888888),
                                 fontSizeOverride = 12f,
@@ -260,30 +316,6 @@ internal fun FeedSearchPage(
                             )
                         }
                     }
-                    XaniText(
-                        "×",
-                        Type.Label,
-                        color = Color(0xFF888888),
-                        fontSizeOverride = 18f,
-                        modifier = Modifier.pressable(onClick = {
-                            recents = SearchRecents.remove(context, uid, r)
-                        }),
-                    )
-                }
-            }
-            if (!showAllRecents && recents.size > shown.size) {
-                item(key = "seeMore") {
-                    XaniText(
-                        copy.t(Copy.HomeSearchSeeMore) + " ▾",
-                        Type.Caption,
-                        color = Color(0xFF888888),
-                        fontSizeOverride = 14f,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pressable(onClick = { showAllRecents = true })
-                            .padding(vertical = rdp(10)),
-                        align = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
                 }
             }
             item(key = "pad") { Spacer(Modifier.size(rdp(40))) }

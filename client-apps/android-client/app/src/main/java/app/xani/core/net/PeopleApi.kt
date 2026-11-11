@@ -14,8 +14,6 @@ data class PersonData(
     val fullName: String,
     val avatarUrl: String,
     val verified: Boolean,
-    /** Passed face verification; only filled on the single-profile read. */
-    val faceVerified: Boolean = false,
     val followers: Int,
     /** The signed-in user follows this person. */
     val following: Boolean,
@@ -36,17 +34,6 @@ data class PersonData(
     /** Lifetime gifting totals, in coins: gifted out / received as gifts. */
     val sentCoins: Long = 0L,
     val receivedCoins: Long = 0L,
-    /** Live membership titles this person holds, as the profile header shows them. */
-    val roleTitles: List<String> = emptyList(),
-    /**
-     * Open live this person is hosting; 0 if they are not live (or the caller
-     * may not see the room). Filled only on the single-profile read.
-     */
-    val liveRoomId: Long = 0L,
-    /** video | audio; empty when [liveRoomId] is 0. */
-    val liveKind: String = "",
-    /** Broadcast title; empty when [liveRoomId] is 0 or the host set none. */
-    val liveTitle: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = PersonData(
@@ -55,7 +42,6 @@ data class PersonData(
             fullName = json.str("full_name"),
             avatarUrl = json.str("avatar_url"),
             verified = json.bool("verified"),
-            faceVerified = json.bool("face_verified"),
             followers = json.int("followers"),
             following = json.bool("following"),
             followsYou = json.bool("follows_you"),
@@ -70,10 +56,6 @@ data class PersonData(
             receiverLevel = LevelData.fromOrNull(json.obj("receiver_level")),
             sentCoins = json.long("sent_coins"),
             receivedCoins = json.long("received_coins"),
-            roleTitles = json.strings("role_titles"),
-            liveRoomId = json.id("live_room_id"),
-            liveKind = json.str("live_kind"),
-            liveTitle = json.str("live_title"),
         )
     }
 }

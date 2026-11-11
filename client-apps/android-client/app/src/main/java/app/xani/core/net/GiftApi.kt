@@ -23,7 +23,7 @@ data class GiftData(
     val soundMime: String,
     /** How long every viewer holds it on screen; 0 = animation's own length. */
     val durationMs: Int,
-    /** Dashboard lucky flag: this gift can draw a random coin win. Quantity uses the same count as any other gift. */
+    /** Lucky: the sheet keeps it selected and every tap sends again with a combo. */
     val lucky: Boolean,
 ) {
     val isSvga: Boolean get() = animationMime.contains("svga") || animationUrl.endsWith(".svga", ignoreCase = true)
@@ -115,34 +115,6 @@ data class LiveGiftEvent(
     val receiverLiveCoins: Long = 0L,
     /** Coins the sender got back on this gift, when a rule pays cashback. */
     val cashbackCoins: Long = 0L,
-    /**
-     * Coins the random-reward draw paid the sender on this gift, so the whole
-     * room can celebrate the win. 0 on every gift that did not win (nearly
-     * all of them), on legacy frames, and on the optimistic local preview.
-     */
-    val randomWinCoins: Long = 0L,
-    /**
-     * Absolute URL of the admin-styled toast frame for this win. Empty on
-     * every gift that did not win, on policies with no active banner, and on
-     * optimistic / legacy frames — the plain strip is then used.
-     */
-    val randomWinBanner: String = "",
-    /**
-     * Absolute URL of the dashboard's normal-gift room strip: an SVGA the
-     * device composites the two faces and the gift's picture into. Empty when
-     * no frame is configured, when it is switched off, on a gift that won the
-     * random draw (that is a lucky win and keeps its own strip), and on the
-     * optimistic local preview — the plain gift banner is then used.
-     */
-    val giftSendBanner: String = "",
-    /**
-     * Sprite image keys inside [giftSendBanner] that the gift's listing
-     * picture, the receiver's photo and the sender's photo replace. Empty
-     * lets the app match the artwork's own naming.
-     */
-    val giftSendGiftKey: String = "",
-    val giftSendReceiverKey: String = "",
-    val giftSendSenderKey: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LiveGiftEvent(
@@ -162,37 +134,6 @@ data class LiveGiftEvent(
             receiverTodayDiamonds = json.long("receiver_today_diamonds"),
             receiverLiveCoins = json.long("receiver_live_coins"),
             cashbackCoins = json.long("cashback_coins"),
-            randomWinCoins = json.long("random_win_coins"),
-            randomWinBanner = json.str("random_win_banner"),
-            giftSendBanner = json.str("gift_send_banner"),
-            giftSendGiftKey = json.str("gift_send_gift_key"),
-            giftSendReceiverKey = json.str("gift_send_receiver_key"),
-            giftSendSenderKey = json.str("gift_send_sender_key"),
-        )
-    }
-}
-
-/**
- * Someone walked into the room: the welcome strip slides in for everyone
- * (styled frame when the dashboard banner is active). Driven off the enter
- * chat line so there is no second fan-out.
- */
-@Immutable
-data class LiveWelcomeEvent(
-    val roomId: Long,
-    val user: LivePersonData,
-    /** Absolute URL of the admin toast frame; empty = plain strip. */
-    val bannerUrl: String = "",
-    val atMs: Long,
-    val receivedAtMs: Long = 0L,
-) {
-    companion object {
-        fun fromEnter(line: LiveChatData) = LiveWelcomeEvent(
-            roomId = line.roomId,
-            user = line.user,
-            bannerUrl = line.welcomeBanner,
-            atMs = line.atMs,
-            receivedAtMs = System.currentTimeMillis(),
         )
     }
 }
@@ -238,22 +179,9 @@ data class LiveEnterEvent(
 }
 
 /**
- * Absolute http(s) URL for a live-strip asset. Relative catalog keys are
- * prefixed with [MediaConfig.baseUrl]; already-absolute URLs pass through.
- * Empty in, empty out — the overlay then uses the plain chip.
- */
-private fun liveMediaUrl(raw: String): String {
-    val s = raw.trim()
-    if (s.isEmpty()) return ""
-    if (s.startsWith("http://") || s.startsWith("https://")) return s
-    return MediaConfig.url(s.trimStart('/')).ifEmpty { s }
-}
-
-/**
- * A player's game win, announced to every open LIVE: a short strip with the
- * winner's name and amount. Shown to everyone in those rooms, including the
- * winner. When Settings → Branding has an active game-win banner, [bannerUrl]
- * carries that frame for the styled left-slide toast.
+ * A player's game win, announced to every open room: a short centered strip
+ * with the winner's name and badges. The winner's own device drops it — their
+ * game already showed the win.
  */
 @Immutable
 data class LiveGameWinEvent(
@@ -261,41 +189,19 @@ data class LiveGameWinEvent(
     val user: LivePersonData,
     val amount: Long,
     val game: String,
-    /** Absolute URL of the admin toast frame; empty = plain chip. */
-    val bannerUrl: String = "",
-    /**
-     * When the frame is an SVGA, the sprite image keys the dashboard mapped to
-     * the winner's photo and the game's picture. Empty = the overlay looks for
-     * the artwork's own naming convention instead.
-     */
-    val avatarSlotKey: String = "",
-    val gameSlotKey: String = "",
-    /** Catalog listing / optional submitFlow toast image; empty = no icon. */
-    val gameImageUrl: String = "",
-    val showGameImage: Boolean = false,
-    val showGameName: Boolean = true,
     val atMs: Long,
     /** When THIS device parsed the frame; a stale replay never resurfaces. */
     val receivedAtMs: Long = 0L,
 ) {
     companion object {
-        fun from(json: JSONObject): LiveGameWinEvent {
-            val img = liveMediaUrl(json.str("game_image"))
-            return LiveGameWinEvent(
-                roomId = json.id("room_id"),
-                user = LivePersonData.from(json.obj("user") ?: JSONObject()),
-                amount = json.long("amount"),
-                game = json.str("game"),
-                bannerUrl = liveMediaUrl(json.str("game_win_banner")),
-                avatarSlotKey = json.str("game_win_avatar_key"),
-                gameSlotKey = json.str("game_win_game_key"),
-                gameImageUrl = img,
-                showGameImage = json.bool("show_game_image", img.isNotEmpty()),
-                showGameName = json.bool("show_game_name", true),
-                atMs = json.long("at_ms"),
-                receivedAtMs = System.currentTimeMillis(),
-            )
-        }
+        fun from(json: JSONObject) = LiveGameWinEvent(
+            roomId = json.id("room_id"),
+            user = LivePersonData.from(json.obj("user") ?: JSONObject()),
+            amount = json.long("amount"),
+            game = json.str("game"),
+            atMs = json.long("at_ms"),
+            receivedAtMs = System.currentTimeMillis(),
+        )
     }
 }
 
@@ -378,55 +284,11 @@ data class StickerCatalogData(val categories: List<StickerCategoryData>, val rev
     }
 }
 
-/**
- * The result of gifting a feed post: the sender's new [balance] (so the coin
- * pill can settle without waiting for the wallet stream) plus the gift title
- * and count for the confirmation line. No animation — a post gift is quiet.
- */
-@Immutable
-data class PostGiftResultData(
-    val title: String,
-    val count: Int,
-    val applied: Boolean,
-    val balance: Balance,
-)
-
 /** Typed gift endpoints. */
 class GiftApi internal constructor(private val api: ApiClient) {
 
     suspend fun catalog(): ApiResponse<GiftCatalogData> =
         api.get("/v1/gifts/catalog", authenticated = true) { GiftCatalogData.from(it) }
-
-    /**
-     * Sends [count] of gift [giftId] to the author of feed post [postId].
-     * [clientId] is the idempotency key: a retry lands the gift once and debits
-     * once. 409 `insufficient_funds` when the sender cannot cover it. The server
-     * credits the creator (or holds it for claim, per the dashboard) and updates
-     * creator projections in the same transaction — this call just pays and acks.
-     */
-    suspend fun sendToPost(
-        postId: Long,
-        giftId: Long,
-        clientId: String,
-        count: Int = 1,
-    ): ApiResponse<PostGiftResultData> =
-        api.post(
-            "/v1/posts/$postId/gift",
-            jsonOf(
-                "gift_id" to giftId.toString(),
-                "count" to count,
-                "client_id" to clientId,
-            ),
-            authenticated = true,
-        ) { d ->
-            val g = d.obj("gift") ?: JSONObject()
-            PostGiftResultData(
-                title = g.str("title"),
-                count = g.int("count", 1),
-                applied = g.bool("applied"),
-                balance = Balance.from(d.obj("balance") ?: JSONObject()),
-            )
-        }
 
     /** The chat sticker tray: dashboard categories with their active stickers. */
     suspend fun stickerCatalog(): ApiResponse<StickerCatalogData> =

@@ -68,37 +68,12 @@ export type DistributionBody = {
   remainder?: string
 }
 
-export type RandomRewardTier = { label?: string; bps: number; weight: number }
-
-export type RandomRewardBody = {
-  tiers?: RandomRewardTier[]
-  max_bps?: number
-  per_user_day_coins?: number
-  platform_guard_bps?: number
-  notify?: boolean
-  message?: string
-  /** Catalog media key for the styled win toast (PNG with avatar circle + text bar). */
-  banner_key?: string
-  /** When true and banner_key is set, apps show the styled frame; otherwise the plain toast. */
-  banner_active?: boolean
-  /**
-   * Running band. Setting any of the four switches the scope from "every
-   * gift is its own draw" to "a sender's gifts are judged together over
-   * window_days". All unset = the original per-gift behaviour.
-   */
-  window_days?: number
-  max_return_bps?: number
-  max_loss_bps?: number
-  accumulate_min_coins?: number
-  accumulate_min_gifts?: number
-}
-
 export type PolicyVersion = {
   id: string
   policy_id: string
   version_no: number
   status: 'draft' | 'active' | 'retired'
-  body: EligibilityBody | DistributionBody | RandomRewardBody
+  body: EligibilityBody | DistributionBody
   summary: string
   activation: string
   activated_by?: string
@@ -110,8 +85,8 @@ export type PolicyVersion = {
 
 export type Policy = {
   id: string
-  kind: 'eligibility' | 'distribution' | 'program' | 'random_reward'
-  scope_kind: 'global' | 'category' | 'gift' | 'category_except'
+  kind: 'eligibility' | 'distribution' | 'program'
+  scope_kind: 'global' | 'category' | 'gift'
   scope_id?: string
   name: string
   description: string
@@ -253,10 +228,8 @@ export type TreeGift = {
   animation_key?: string
   status: number
   sort_order: number
-  policies: PolicyCounts
+  policies: { Eligibility: number; Distribution: number }
 }
-
-export type PolicyCounts = { Eligibility: number; Distribution: number; RandomReward: number }
 
 export type TreeCategory = {
   id: string
@@ -265,12 +238,12 @@ export type TreeCategory = {
   status: number
   sort_order: number
   lucky: boolean
-  policies: PolicyCounts
+  policies: { Eligibility: number; Distribution: number }
   gifts: TreeGift[]
   children: TreeCategory[]
 }
 
-export type Tree = { categories: TreeCategory[]; global: PolicyCounts; version: number; rev: number }
+export type Tree = { categories: TreeCategory[]; global: { Eligibility: number; Distribution: number }; version: number; rev: number }
 
 export type Conversion = {
   version: number
@@ -326,25 +299,7 @@ export type Simulation = {
   rows: LedgerAllocation[]
   eligibility: Record<string, unknown>
   distribution: Record<string, unknown>
-  random_reward: RandomRewardResolved
   chain: { user_id: string; role_id: number; membership_id: string; depth: number }[]
-}
-
-export type RandomRewardResolved = {
-  Tiers: RandomRewardTier[] | null
-  MaxBps: number
-  PerUserDayCoins: number
-  PlatformGuardBps: number
-  Notify: boolean
-  Message: string
-  BannerKey: string
-  BannerActive: boolean
-  WindowDays: number
-  MaxReturnBps: number
-  MaxLossBps: number
-  AccumulateMinCoins: number
-  AccumulateMinGifts: number
-  sources: Record<string, string>
 }
 
 export type Explain = {
@@ -352,7 +307,6 @@ export type Explain = {
   scopes: string[]
   eligibility: Record<string, unknown> & { sources: Record<string, string> }
   distribution: Record<string, unknown> & { sources: Record<string, string> }
-  random_reward: RandomRewardResolved
   conversion: Conversion
 }
 
@@ -433,12 +387,10 @@ export const GIFTING_TEXT: Record<string, string> = {
   eligibility: 'Who can send',
   distribution: 'Where the value goes',
   program: 'Programs',
-  random_reward: 'Random reward',
   // scopes
   global: 'Everywhere',
   category: 'One category (and its sub-categories)',
   gift: 'One gift',
-  category_except: 'Everywhere except one category (and its sub-categories)',
   // statuses
   draft: 'Draft',
   active: 'Active',

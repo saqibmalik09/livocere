@@ -71,19 +71,7 @@ export function TextArea({ label, hint, error, id, style, ...rest }: AreaProps) 
   )
 }
 
-export function Card({
-  title,
-  children,
-  actions,
-  allowOverflow,
-}: {
-  title?: string
-  children: ReactNode
-  actions?: ReactNode
-  // Opt out of clipping so an absolutely-positioned child (e.g. a search
-  // suggestion dropdown) can extend past the card edge. Defaults to clipped.
-  allowOverflow?: boolean
-}) {
+export function Card({ title, children, actions }: { title?: string; children: ReactNode; actions?: ReactNode }) {
   return (
     <section
       style={{
@@ -94,7 +82,7 @@ export function Card({
         padding: 22,
         minWidth: 0,
         maxWidth: '100%',
-        overflow: allowOverflow ? 'visible' : 'hidden',
+        overflow: 'hidden',
       }}
     >
       {(title || actions) && (

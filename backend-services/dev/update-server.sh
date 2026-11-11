@@ -10,7 +10,7 @@
 #   1. git pull          in the checkout (e.g. ~/Xani)
 #   2. rsync             → /opt/xani/backend-services  (never touches .env)
 #   3. migrate           pending SQL (goose)
-#   4. build + restart   identity (xani-identity)
+#   4. build + restart   xani-face (if installed) then identity (xani-identity)
 #   5. build admin-web   npm run build → dist/  (same-origin /v1)
 #   6. reload nginx      (and pm2 xani-admin if that process exists)
 #
@@ -154,6 +154,9 @@ ensure_env "MEDIA_WORKERS" "1"
 set_env "MEDIA_MAX_VIDEO_SECONDS" "600"
 set_env "MEDIA_MAX_VIDEO_MB" "500"
 set_env "MEDIA_MAX_IMAGE_MB" "500"
+
+# Local xani-face sidecar (backend-services/face). Empty = Go default :7810.
+ensure_env "FACE_SVC_URL" "http://127.0.0.1:7810"
 
 # ─── RTC: TURN + SFU (secrets come from /opt/xani/rtc/.env) ──────────────────
 # Run infra/rtc/deploy.sh first so that file exists. We copy the shared secrets
@@ -360,6 +363,36 @@ EOF
 chmod 755 "$INSTALL_BIN"
 
 # ─── 5) restart + health ─────────────────────────────────────────────────────
+# Face sidecar first: identity workers call it with a 20s timeout. If xani-face
+# is down after a deploy, the 512-slot queue fills and every capture returns
+# face_busy ("Verification is busy…") with nothing useful in the identity log.
+# Restarting clears that backlog; healthz below fails the deploy if it stays dead.
+FACE_SERVICE="xani-face"
+FACE_PORT="${FACE_PORT:-7810}"
+SKIP_FACE="${SKIP_FACE:-0}"
+if [ "$SKIP_FACE" = "1" ]; then
+  echo "==> ${FACE_SERVICE} skipped (SKIP_FACE=1)"
+elif systemctl list-unit-files "${FACE_SERVICE}.service" >/dev/null 2>&1 \
+  && systemctl cat "${FACE_SERVICE}.service" >/dev/null 2>&1; then
+  echo "==> restart ${FACE_SERVICE}"
+  systemctl restart "$FACE_SERVICE" || true
+  FACE_OK=0
+  for _ in $(seq 1 30); do
+    if curl -fsS --max-time 2 "http://127.0.0.1:${FACE_PORT}/healthz" >/dev/null 2>&1; then
+      FACE_OK=1
+      echo "OK  ${FACE_SERVICE} healthz"
+      break
+    fi
+    sleep 1
+  done
+  if [ "$FACE_OK" != "1" ]; then
+    echo "WARN: ${FACE_SERVICE} not healthy on :${FACE_PORT} — face verify will show busy until it is." >&2
+    journalctl -u "$FACE_SERVICE" -n 40 --no-pager >&2 || true
+  fi
+else
+  echo "==> ${FACE_SERVICE}: unit not installed — skip (run backend-services/face/install.sh once)"
+fi
+
 echo "==> restart ${SERVICE}"
 systemctl daemon-reload
 systemctl restart "$SERVICE"

@@ -33,8 +33,6 @@ class Copy(private val lang: String) {
         const val HomeFollowEmpty = "home.follow_empty"
         const val LiveBadge = "home.live_badge"
         const val LivePartyBadge = "home.party_badge"
-        const val LivePinned = "home.live_pinned"
-        const val LivePinnedDesc = "home.live_pinned_desc"
         const val Home2x = "home.speed_2x"
         const val HomeCommentsCount = "home.comments_count"
         const val HomeReply = "home.reply"
@@ -115,13 +113,7 @@ class Copy(private val lang: String) {
         const val StoreShopEmpty = "store.shop_empty"
         const val StoreFreeEmpty = "store.free_empty"
         const val LiveEntranceJoined = "live.entrance_joined"
-        /** Styled join strip: "{name} has joined the room". */
-        const val LiveWelcomeJoined = "live.welcome_joined"
-        /** Second line of the plain join chip (name sits on the first line). */
-        const val LiveWelcomeJoinedLine = "live.welcome_joined_line"
         const val LiveSendGift = "live.send_gift"
-        /** Opens this person's DM thread — distinct from [LiveHostMessage], which posts to the room's public live chat. */
-        const val LiveOpenChat = "live.open_chat"
         const val LiveGiftsTitle = "live.gifts_title"
         const val LiveGiftSend = "live.gift_send"
         const val LiveGiftSendTo = "live.gift_send_to"
@@ -145,12 +137,6 @@ class Copy(private val lang: String) {
         const val LiveGiftEmpty = "live.gift_empty"
         const val LiveGiftLoading = "live.gift_loading"
         const val LiveGiftSentLine = "live.gift_sent_line"
-        /**
-         * The short line in the band of the dashboard's gift strip. The two
-         * names already sit in their own slots beside the faces, so this says
-         * only what happened — never "{from} sent {gift} to {to}" again.
-         */
-        const val LiveGiftStripLine = "live.gift_strip_line"
         const val LiveGiftHost = "live.gift_host"
         const val LiveGiftCombo = "live.gift_combo"
         const val LiveGiftLuckyHint = "live.gift_lucky_hint"
@@ -179,7 +165,6 @@ class Copy(private val lang: String) {
         const val GiftingLive = "gifting.live"
         const val GiftingCashback = "gifting.cashback"
         const val GiftingLuckyWon = "gifting.lucky_won"
-        const val GiftingLuckyWonLine = "gifting.lucky_won_line"
         const val LiveStickers = "live.stickers"
         const val LiveStickerTo = "live.sticker_to"
         const val LiveStickerSentLine = "live.sticker_sent_line"
@@ -272,9 +257,6 @@ class Copy(private val lang: String) {
         const val WithdrawNoRequests = "withdraw.no_requests"
         const val WithdrawCountry = "withdraw.country"
         const val WithdrawAll = "withdraw.all"
-        const val WithdrawViaSeller = "withdraw.via_seller"
-        const val WithdrawViaSellerSub = "withdraw.via_seller_sub"
-        const val SellerPayrollListEmpty = "seller.payroll_list_empty"
         const val BalanceTitle = "balance.title"
         const val BalanceCoins = "balance.coins"
         const val BalanceDiamonds = "balance.diamonds"
@@ -372,29 +354,6 @@ class Copy(private val lang: String) {
         const val SellerStatusOpen = "seller.status_open"
         const val SellerStatusResolved = "seller.status_resolved"
         const val SellerStatusDismissed = "seller.status_dismissed"
-        const val SellerPayrollBtn = "seller.payroll_btn"
-        const val SellerPayrollTitle = "seller.payroll_title"
-        const val SellerPayrollDone = "seller.payroll_done"
-        const val SellerPayrollTab = "seller.tab_payroll"
-        const val SellerPayrollChannel = "seller.payroll_channel"
-        const val SellerPayrollBank = "seller.payroll_bank"
-        const val SellerPayrollBinance = "seller.payroll_binance"
-        const val SellerPayrollOther = "seller.payroll_other"
-        const val SellerPayrollMethodName = "seller.payroll_method_name"
-        const val SellerPayrollMethodHint = "seller.payroll_method_hint"
-        const val SellerPayrollAccountNo = "seller.payroll_account_no"
-        const val SellerPayrollAccountHint = "seller.payroll_account_hint"
-        const val SellerPayrollNeedMethod = "seller.payroll_need_method"
-        const val SellerPayrollNeedAccount = "seller.payroll_need_account"
-        const val SellerPayrollEmpty = "seller.payroll_empty"
-        const val SellerPayrollApprove = "seller.payroll_approve"
-        const val SellerPayrollNeedShot = "seller.payroll_need_shot"
-        const val SellerPayrollPayProof = "seller.payroll_pay_proof"
-        const val SellerPayrollWindowClosed = "seller.payroll_window_closed"
-        const val SellerPayrollLimits = "seller.payroll_limits"
-        const val SellerPayrollOpen = "seller.payroll_open"
-        const val SellerPayrollTotal = "seller.payroll_total"
-        const val SellerPayrollCount = "seller.payroll_count"
 
         // Transfers (user → user)
         const val TransferTitle = "transfer.title"
@@ -467,10 +426,9 @@ class Copy(private val lang: String) {
         const val PostGiftEmpty = "post.gift_empty"
         const val PostShareBody = "post.share_body"
 
-        // Leaderboard: top creators / top gamers tabs
+        // Leaderboard: top creators tab
         const val LbCreators = "lb.creators"
         const val LbViews = "lb.views"
-        const val LbGamers = "lb.gamers"
 
         // Creator rewards (profile → Rewards → Creator)
         const val CreatorTabLive = "creator.tab_live"
@@ -497,15 +455,6 @@ class Copy(private val lang: String) {
         const val LiveShareLinkPending = "live.share_link_pending"
         const val LiveShareBody = "live.share_body"
         const val LiveShareBodyHost = "live.share_body_host"
-        const val LiveMusic = "live.music"
-        const val LiveMusicPick = "live.music_pick"
-        const val LiveMusicPlaying = "live.music_playing"
-        const val LiveMusicStop = "live.music_stop"
-        const val LiveMusicPause = "live.music_pause"
-        const val LiveMusicResume = "live.music_resume"
-        const val LiveMusicLoop = "live.music_loop"
-        const val LiveMusicVolume = "live.music_volume"
-        const val LiveMusicFailed = "live.music_failed"
         const val LiveClose = "live.close"
         const val LiveCloseSub = "live.close_sub"
         const val LiveCancelStay = "live.cancel_stay"
@@ -514,9 +463,6 @@ class Copy(private val lang: String) {
         const val LiveHostEnd = "live.host_end"
         const val LiveHostEndSub = "live.host_end_sub"
         const val LiveHostStay = "live.host_stay"
-        const val LiveKeepOpen = "live.keep_open"
-        const val LiveHostLeaveKeep = "live.host_leave_keep"
-        const val LiveHostLeaveKeepSub = "live.host_leave_keep_sub"
         const val LiveHostEnded = "live.host_ended"
         const val LiveConnectionLost = "live.connection_lost"
         const val LiveOk = "live.ok"
@@ -633,20 +579,6 @@ class Copy(private val lang: String) {
         const val RewardsLevels = "rewards.levels"
         const val RewardsConditions = "rewards.conditions"
         const val RewardsPendingWhy = "rewards.pending_why"
-        const val RewardsCampaignLimit = "rewards.campaign_limit"
-        const val RewardsLimitDay = "rewards.limit_day"
-        const val RewardsLimitWeek = "rewards.limit_week"
-        const val RewardsLimitMonth = "rewards.limit_month"
-        const val RewardsResumesTomorrow = "rewards.resumes_tomorrow"
-        const val RewardsTodayCount = "rewards.today_count"
-        const val RewardsPeriodCount = "rewards.period_count"
-        const val RewardsNextProgress = "rewards.next_progress"
-        const val RewardsAllReached = "rewards.all_reached"
-        const val RewardsLevelCurrent = "rewards.level_current"
-        const val RewardsFirstGoal = "rewards.first_goal"
-        const val RewardsProgressDiamonds = "rewards.progress_diamonds"
-        const val RewardsCampaignsFailed = "rewards.campaigns_failed"
-        const val RewardsCampaignsNone = "rewards.campaigns_none"
         const val LiveNoneLive = "live.none_live"
         const val LiveNoneLiveSub = "live.none_live_sub"
         const val LiveWatching = "live.watching"
@@ -682,11 +614,7 @@ class Copy(private val lang: String) {
         const val LiveEnteredRoom = "live.entered_room"
         const val LiveLeftRoom = "live.left_room"
         const val LiveGameWin = "live.game_win"
-        const val LiveGameWinAmount = "live.game_win_amount"
         const val LiveGameWinGame = "live.game_win_game"
-        /** Live win strip: "{name} has won {amount} in {game}". */
-        const val LiveGameWinHas = "live.game_win_has"
-        const val LiveGameWinHasAmount = "live.game_win_has_amount"
         const val ProfileSending = "profile.sending"
         const val LiveStageRemove = "live.stage_remove"
         const val LiveStageLeave = "live.stage_leave"
@@ -846,7 +774,6 @@ class Copy(private val lang: String) {
         const val CreateBeauty = "create.beauty"
         const val CreateLooks = "create.looks"
         const val CreateBackground = "create.background"
-        const val CreateBackgroundPhoto = "create.background_photo"
         const val CreateMasks = "create.masks"
         const val CreateBeautyAuto = "create.beauty_auto"
         const val CreateBeautyGlam = "create.beauty_glam"
@@ -926,10 +853,6 @@ class Copy(private val lang: String) {
         const val ProfileStatusTitle = "profile.status_title"
         const val ProfileCopied = "profile.copied"
         const val ProfileUserId = "profile.user_id"
-        /** Spoken label on the account-id copy control. */
-        const val ProfileCopyId = "profile.copy_id"
-        /** Spoken label on the handle copy control, beside the id's. */
-        const val ProfileCopyUsername = "profile.copy_username"
         const val ProfileUsernameLocked = "profile.username_locked"
         const val ProfileUsernameAgainIn = "profile.username_again_in"
         const val ProfileUsernameAvailable = "profile.username_available"
@@ -1025,8 +948,6 @@ class Copy(private val lang: String) {
         const val ProfileContentDisplay = "profile.content_display"
         const val ProfileDisplay = "profile.display"
         const val ProfileLanguage = "profile.language"
-        const val ProfileRegion = "profile.region"
-        const val ProfileRegionSearch = "profile.region_search"
         const val ProfileTranslation = "profile.translation"
         const val ProfileNotifications = "profile.notifications"
         const val NotifyMessages = "notify.messages"
@@ -1292,7 +1213,6 @@ class Copy(private val lang: String) {
         const val UploadNot916 = "upload.not_916"
         const val UploadReading = "upload.reading"
         const val UploadErrTooLong = "upload.err_too_long"
-        const val UploadErrTooLongSec = "upload.err_too_long_sec"
         const val UploadErrTooLarge = "upload.err_too_large"
         const val UploadErrUnsupported = "upload.err_unsupported"
         const val UploadErrUnreadable = "upload.err_unreadable"
@@ -1591,124 +1511,6 @@ class Copy(private val lang: String) {
         const val CallEarnedSoFar = "call.earned_so_far"
         const val TxnCatPaidContactPaid = "txn.cat.paid_contact_paid"
         const val TxnCatPaidContactEarned = "txn.cat.paid_contact_earned"
-
-        const val CommissionTitle = "commission.title"
-        const val CommissionLoadFailed = "commission.load_failed"
-        const val CommissionEmpty = "commission.empty"
-        const val CommissionTabMine = "commission.tab.mine"
-        const val CommissionTabDownline = "commission.tab.downline"
-        const val CommissionTabHistory = "commission.tab.history"
-        const val CommissionThisPeriod = "commission.this_period"
-        const val CommissionEstimate = "commission.estimate"
-        const val CommissionEstimateHint = "commission.estimate_hint"
-        const val CommissionBase = "commission.base"
-        const val CommissionHosts = "commission.hosts"
-        const val CommissionDepth = "commission.depth"
-        const val CommissionClaimedTotal = "commission.claimed_total"
-        const val CommissionClaimable = "commission.claimable"
-        const val CommissionClaimBtn = "commission.claim_btn"
-        const val CommissionClaimed = "commission.claimed"
-        const val CommissionClaimLater = "commission.claim_later"
-        const val CommissionDirect = "commission.direct"
-        const val CommissionLevels = "commission.levels"
-        const val CommissionLevelN = "commission.level_n"
-        const val CommissionLevelNone = "commission.level_none"
-        const val CommissionLevelTop = "commission.level_top"
-        const val CommissionRemaining = "commission.remaining"
-        const val CommissionDownlineGifting = "commission.downline_gifting"
-        const val CommissionNoDownline = "commission.no_downline"
-        const val CommissionSeeDownline = "commission.see_downline"
-        const val CommissionHideDownline = "commission.hide_downline"
-        const val CommissionHistoryEmpty = "commission.history_empty"
-        const val CommissionLoadMore = "commission.load_more"
-        const val CommissionStatusClaimable = "commission.status.claimable"
-        const val CommissionStatusClaimed = "commission.status.claimed"
-        const val CommissionStatusPaid = "commission.status.paid"
-        const val CommissionStatusExpired = "commission.status.expired"
-        const val CommissionPeriodDay = "commission.period.day"
-        const val CommissionPeriodWeek = "commission.period.week"
-        const val CommissionPeriodMonth = "commission.period.month"
-        const val CommissionEndsIn = "commission.ends_in"
-        const val CommissionEndsToday = "commission.ends_today"
-        const val CommissionSourceGifts = "commission.source.gifts"
-        const val CommissionSourcePaid = "commission.source.paid"
-        const val CommissionSourceBoth = "commission.source.both"
-        const val CommissionOwnOut = "commission.own_out"
-        const val CommissionTeamSending = "commission.team_sending"
-        const val CommissionSending = "commission.sending"
-        const val CommissionRangeDay = "commission.range.day"
-        const val CommissionRangeWeek = "commission.range.week"
-        const val CommissionRangeMonth = "commission.range.month"
-        const val CommissionRangeAll = "commission.range.all"
-        const val CommissionStandingPeriod = "commission.standing_period"
-        const val CommissionCountingSince = "commission.counting_since"
-        const val CommissionRemainingTo = "commission.remaining_to"
-        const val CommissionChecksTitle = "commission.checks_title"
-        const val CommissionCheckRunningOk = "commission.check.running_ok"
-        const val CommissionCheckRunningMiss = "commission.check.running_miss"
-        const val CommissionCheckRoleOk = "commission.check.role_ok"
-        const val CommissionCheckRoleMiss = "commission.check.role_miss"
-        const val CommissionCheckTreeOk = "commission.check.tree_ok"
-        const val CommissionCheckTreeMiss = "commission.check.tree_miss"
-        const val CommissionCheckDownlineOk = "commission.check.downline_ok"
-        const val CommissionCheckDownlineMiss = "commission.check.downline_miss"
-        const val CommissionCheckCountedOk = "commission.check.counted_ok"
-        const val CommissionCheckCountedMiss = "commission.check.counted_miss"
-        const val CommissionCheckReceivedOk = "commission.check.received_ok"
-        const val CommissionCheckReceivedMiss = "commission.check.received_miss"
-        const val CommissionCheckLevelOk = "commission.check.level_ok"
-        const val CommissionCheckLevelMiss = "commission.check.level_miss"
-
-        // Game winning ranking (profile progress pane + the gamers board)
-        const val GameRankTitle = "gamerank.title"
-        const val GameRankWinnings = "gamerank.winnings"
-        const val GameRankUnranked = "gamerank.unranked"
-        const val GameRankLevelNamed = "gamerank.level_named"
-        const val GameRankLevelPlain = "gamerank.level_plain"
-        const val GameRankTopLevel = "gamerank.top_level"
-        const val GameRankRemaining = "gamerank.remaining"
-        const val GameRankRemainingNamed = "gamerank.remaining_named"
-        const val GameRankEarned = "gamerank.earned"
-        const val GameRankClaimBtn = "gamerank.claim_btn"
-        const val GameRankClaimed = "gamerank.claimed"
-        const val GameRankBoardLevel = "gamerank.board_level"
-        const val GameRankBoardLevelNamed = "gamerank.board_level_named"
-        const val GameRankBoardEarned = "gamerank.board_earned"
-
-        // Game ranking inside My Rewards: the ladder, the claim card and the
-        // list of rewards the ladder (or the team) already granted.
-        const val GameRankTab = "gamerank.tab"
-        const val GameRankOff = "gamerank.off"
-        const val GameRankWins = "gamerank.wins"
-        const val GameRankClaimable = "gamerank.claimable"
-        const val GameRankClaimNeeded = "gamerank.claim_needed"
-        const val GameRankDirect = "gamerank.direct"
-        const val GameRankLadder = "gamerank.ladder"
-        const val GameRankLadderNeed = "gamerank.ladder_need"
-        const val GameRankStatusLocked = "gamerank.status.locked"
-        const val GameRankStatusReached = "gamerank.status.reached"
-        const val GameRankStatusClaimable = "gamerank.status.claimable"
-        const val GameRankStatusClaimed = "gamerank.status.claimed"
-        const val GameRankStatusPaid = "gamerank.status.paid"
-        const val GameRankStatusExpired = "gamerank.status.expired"
-        const val GameRankHistory = "gamerank.history"
-        const val GameRankHistoryEmpty = "gamerank.history_empty"
-        const val GameRankFromLevel = "gamerank.from_level"
-        const val GameRankFromAdmin = "gamerank.from_admin"
-
-        const val TeamTitle = "team.title"
-        const val TeamLoadFailed = "team.load_failed"
-        const val TeamEmpty = "team.empty"
-        const val TeamHint = "team.hint"
-        const val TeamPeople = "team.people"
-        const val TeamSent = "team.sent"
-        const val TeamReceived = "team.received"
-        const val TeamToday = "team.today"
-        const val TeamWeek = "team.week"
-        const val TeamMonth = "team.month"
-        const val TeamNoDays = "team.no_days"
-        const val TeamMemberEmpty = "team.member_empty"
-        const val TeamAll = "team.all"
     }
 }
 
@@ -1742,8 +1544,6 @@ private val En = mapOf(
     Copy.HomeFollowEmpty to "Follow creators to see their videos",
     Copy.LiveBadge to "LIVE",
     Copy.LivePartyBadge to "PARTY",
-    Copy.LivePinned to "Pinned",
-    Copy.LivePinnedDesc to "Pinned broadcast",
     Copy.Home2x to "2×",
     Copy.HomeCommentsCount to "{n} comments",
     Copy.HomeReply to "Reply",
@@ -1824,10 +1624,7 @@ private val En = mapOf(
     Copy.StoreShopEmpty to "Nothing in {name} right now.",
     Copy.StoreFreeEmpty to "Nothing free yet. Welcome packs land here.",
     Copy.LiveEntranceJoined to "{name} joined",
-    Copy.LiveWelcomeJoined to "{name} has joined the room",
-    Copy.LiveWelcomeJoinedLine to "has joined the room",
     Copy.LiveSendGift to "Send Gift",
-    Copy.LiveOpenChat to "Chat",
     Copy.LiveGiftsTitle to "Gifts",
     Copy.LiveGiftSend to "Send",
     Copy.LiveGiftSendTo to "Send to",
@@ -1879,7 +1676,6 @@ private val En = mapOf(
     Copy.GiftingLive to "LIVE",
     Copy.GiftingCashback to "+{n} back",
     Copy.GiftingLuckyWon to "You won {n} coins back!",
-    Copy.GiftingLuckyWonLine to "won {n} coins back 🎉",
     Copy.LiveStickers to "Stickers",
     Copy.LiveStickerTo to "To",
     Copy.LiveStickerSentLine to "sent {to} a sticker",
@@ -1972,9 +1768,6 @@ private val En = mapOf(
     Copy.WithdrawNoRequests to "No withdrawal requests yet.",
     Copy.WithdrawCountry to "Country: {c}",
     Copy.WithdrawAll to "All",
-    Copy.WithdrawViaSeller to "Withdraw via a seller",
-    Copy.WithdrawViaSellerSub to "Choose an allowed seller to pay you. Same diamond limits as official withdraw.",
-    Copy.SellerPayrollListEmpty to "No sellers are taking withdraws right now.",
     Copy.BalanceTitle to "My balance",
     Copy.BalanceCoins to "Coins",
     Copy.BalanceDiamonds to "Diamonds",
@@ -2079,7 +1872,6 @@ private val En = mapOf(
     Copy.PostShareBody to "Watch {name} on {app}",
     Copy.LbCreators to "Top creators",
     Copy.LbViews to "{n} views",
-    Copy.LbGamers to "Top gamers",
     Copy.CreatorTabLive to "Live",
     Copy.CreatorTabCreator to "Creator",
     Copy.CreatorEarned to "Creator earnings",
@@ -2150,29 +1942,6 @@ private val En = mapOf(
     Copy.SellerStatusOpen to "Open",
     Copy.SellerStatusDismissed to "Dismissed",
     Copy.SellerStatusResolved to "Resolved",
-    Copy.SellerPayrollBtn to "Withdraw",
-    Copy.SellerPayrollTitle to "Withdraw via @{name}",
-    Copy.SellerPayrollDone to "Withdraw sent. The seller will review it.",
-    Copy.SellerPayrollTab to "Withdrawals",
-    Copy.SellerPayrollChannel to "Payment method",
-    Copy.SellerPayrollBank to "Bank",
-    Copy.SellerPayrollBinance to "Binance",
-    Copy.SellerPayrollOther to "Other",
-    Copy.SellerPayrollMethodName to "Method name",
-    Copy.SellerPayrollMethodHint to "e.g. HBL, JazzCash, USDT TRC20",
-    Copy.SellerPayrollAccountNo to "Account number",
-    Copy.SellerPayrollAccountHint to "Account, IBAN, or wallet address",
-    Copy.SellerPayrollNeedMethod to "Enter the payment method name.",
-    Copy.SellerPayrollNeedAccount to "Enter the account number.",
-    Copy.SellerPayrollEmpty to "No withdraws yet.",
-    Copy.SellerPayrollApprove to "Confirm paid",
-    Copy.SellerPayrollNeedShot to "Attach a screenshot of the payment to approve.",
-    Copy.SellerPayrollPayProof to "Payment screenshot",
-    Copy.SellerPayrollWindowClosed to "Withdrawals are closed right now.",
-    Copy.SellerPayrollLimits to "{min} – {max} diamonds",
-    Copy.SellerPayrollOpen to "Open",
-    Copy.SellerPayrollTotal to "Withdrawals",
-    Copy.SellerPayrollCount to "{n} approved",
     Copy.TxnBy to "by {name}",
     Copy.TxnWith to "with {name}",
     Copy.LiveSaySomething to "Say something…",
@@ -2185,15 +1954,6 @@ private val En = mapOf(
     Copy.LiveShareLinkPending to "Link isn’t ready yet. Try again in a moment.",
     Copy.LiveShareBody to "Watch me live on {app}",
     Copy.LiveShareBodyHost to "Watch {name} live on {app}",
-    Copy.LiveMusic to "Music",
-    Copy.LiveMusicPick to "Choose a song from this phone",
-    Copy.LiveMusicPlaying to "Playing",
-    Copy.LiveMusicStop to "Stop",
-    Copy.LiveMusicPause to "Pause",
-    Copy.LiveMusicResume to "Resume",
-    Copy.LiveMusicLoop to "Loop",
-    Copy.LiveMusicVolume to "Volume",
-    Copy.LiveMusicFailed to "Couldn’t play this file",
     Copy.LiveClose to "Close",
     Copy.LiveCloseSub to "Leave this stream",
     Copy.LiveCancelStay to "Cancel, stay in stream",
@@ -2202,9 +1962,6 @@ private val En = mapOf(
     Copy.LiveHostEnd to "End LIVE",
     Copy.LiveHostEndSub to "Close the room for everyone",
     Copy.LiveHostStay to "Cancel, keep broadcasting",
-    Copy.LiveKeepOpen to "Don't close my room",
-    Copy.LiveHostLeaveKeep to "Leave room",
-    Copy.LiveHostLeaveKeepSub to "The room stays open. Others can still join.",
     Copy.LiveHostEnded to "The host has ended this live",
     Copy.LiveConnectionLost to "Your connection dropped and the live could not be rejoined",
     Copy.LiveOk to "OK",
@@ -2321,20 +2078,6 @@ private val En = mapOf(
     Copy.RewardsLevels to "Levels",
     Copy.RewardsConditions to "Conditions",
     Copy.RewardsPendingWhy to "Reached {t}, waiting: {r}",
-    Copy.RewardsCampaignLimit to "Limit reached",
-    Copy.RewardsLimitDay to "Daily reward limit reached",
-    Copy.RewardsLimitWeek to "Weekly reward limit reached",
-    Copy.RewardsLimitMonth to "Monthly reward limit reached",
-    Copy.RewardsResumesTomorrow to "earning resumes tomorrow",
-    Copy.RewardsTodayCount to "{n}/{max} rewards today",
-    Copy.RewardsPeriodCount to "{n}/{max} rewards this period",
-    Copy.RewardsNextProgress to "Next: {amt} · {t} to go",
-    Copy.RewardsAllReached to "All rewards reached for this period",
-    Copy.RewardsLevelCurrent to "Current",
-    Copy.RewardsFirstGoal to "Go live {t} to earn your first {amt}",
-    Copy.RewardsProgressDiamonds to "{cur} / {target} diamonds",
-    Copy.RewardsCampaignsFailed to "Couldn't load reward campaigns. Check your connection.",
-    Copy.RewardsCampaignsNone to "No reward campaigns for your account right now.",
     Copy.LiveNoneLive to "Nobody is live right now",
     Copy.LiveNoneLiveSub to "Go live and you'll show up here instantly.",
     Copy.LiveWatching to "{n} watching",
@@ -2370,10 +2113,7 @@ private val En = mapOf(
     Copy.LiveEnteredRoom to "has entered the room 👋",
     Copy.LiveLeftRoom to "has left the room",
     Copy.LiveGameWin to "won {amount} in {game} 🎉",
-    Copy.LiveGameWinAmount to "won {amount} 🎉",
     Copy.LiveGameWinGame to "a game",
-    Copy.LiveGameWinHas to "{name} has won {amount} in {game}",
-    Copy.LiveGameWinHasAmount to "{name} has won {amount}",
     Copy.ProfileSending to "Sending",
     Copy.LiveStageRemove to "Remove",
     Copy.LiveStageLeave to "Leave stage",
@@ -2533,7 +2273,6 @@ private val En = mapOf(
     Copy.CreateBeauty to "Beauty",
     Copy.CreateLooks to "Looks",
     Copy.CreateBackground to "Background",
-    Copy.CreateBackgroundPhoto to "From gallery",
     Copy.CreateMasks to "Masks",
     Copy.CreateBeautyAuto to "Auto",
     Copy.CreateBeautyGlam to "Glam",
@@ -2613,8 +2352,6 @@ private val En = mapOf(
     Copy.ProfileStatusTitle to "Status",
     Copy.ProfileCopied to "Copied to clipboard",
     Copy.ProfileUserId to "ID {n}",
-    Copy.ProfileCopyId to "Copy ID",
-    Copy.ProfileCopyUsername to "Copy username",
     Copy.ProfileUsernameLocked to "Username can be changed once every {n} days",
     Copy.ProfileUsernameAgainIn to "You can change your username again in {n} days",
     Copy.ProfileUsernameAvailable to "@{u} is available",
@@ -2715,8 +2452,6 @@ private val En = mapOf(
     Copy.ProfileContentDisplay to "Content & Display",
     Copy.ProfileDisplay to "Display",
     Copy.ProfileLanguage to "Language",
-    Copy.ProfileRegion to "Region",
-    Copy.ProfileRegionSearch to "Search countries",
     Copy.ProfileTranslation to "Translation",
     Copy.ProfileNotifications to "Notifications",
     Copy.NotifyMessages to "Messages",
@@ -3186,7 +2921,6 @@ private val En = mapOf(
     Copy.UploadNot916 to "Not 9:16 — it will be shown with bars in the feed.",
     Copy.UploadReading to "Reading file…",
     Copy.UploadErrTooLong to "Videos can be up to {min} minutes.",
-    Copy.UploadErrTooLongSec to "Videos can be up to {sec} seconds.",
     Copy.UploadErrTooLarge to "This file is too large ({max} MB max).",
     Copy.UploadErrUnsupported to "This format isn't supported.",
     Copy.UploadErrUnreadable to "This file couldn't be read.",
@@ -3275,119 +3009,6 @@ private val En = mapOf(
     Copy.CallEarnedSoFar to "You've earned {n} on this call",
     Copy.TxnCatPaidContactPaid to "Paid chat & calls",
     Copy.TxnCatPaidContactEarned to "Chat & call earnings",
-
-    Copy.CommissionTitle to "Commission",
-    Copy.CommissionLoadFailed to "Couldn't load commission. Pull to try again.",
-    Copy.CommissionEmpty to "No commission program matches your roles.",
-    Copy.CommissionTabMine to "Mine",
-    Copy.CommissionTabDownline to "Team sending",
-    Copy.CommissionTabHistory to "History",
-    Copy.CommissionThisPeriod to "This period so far",
-    Copy.CommissionEstimate to "Estimate",
-    Copy.CommissionEstimateHint to "From your downline this period. Final amount locks when the period ends.",
-    Copy.CommissionBase to "Downline total",
-    Copy.CommissionHosts to "Downline",
-    Copy.CommissionDepth to "Depth {n}",
-    Copy.CommissionClaimedTotal to "Claimed all time",
-    Copy.CommissionClaimable to "Ready to claim",
-    Copy.CommissionClaimBtn to "Claim",
-    Copy.CommissionClaimed to "{n} diamonds added to your wallet",
-    Copy.CommissionClaimLater to "Nothing to claim yet. Claim opens when this period closes.",
-    Copy.CommissionDirect to "Diamonds land automatically when the period closes.",
-    Copy.CommissionLevels to "Levels",
-    Copy.CommissionLevelN to "Level {n}",
-    Copy.CommissionLevelNone to "Below Level 1",
-    Copy.CommissionLevelTop to "Top level reached",
-    Copy.CommissionRemaining to "{n} more to the next level",
-    Copy.CommissionDownlineGifting to "Downline gifting by day",
-    Copy.CommissionNoDownline to "No downline in this program yet.",
-    Copy.CommissionSeeDownline to "Downline",
-    Copy.CommissionHideDownline to "Hide",
-    Copy.CommissionHistoryEmpty to "No closed periods yet.",
-    Copy.CommissionLoadMore to "Load more",
-    Copy.CommissionStatusClaimable to "To claim",
-    Copy.CommissionStatusClaimed to "Claimed",
-    Copy.CommissionStatusPaid to "Paid",
-    Copy.CommissionStatusExpired to "Expired",
-    Copy.CommissionPeriodDay to "Daily",
-    Copy.CommissionPeriodWeek to "This week",
-    Copy.CommissionPeriodMonth to "This month",
-    Copy.CommissionEndsIn to "Ends in {n} days",
-    Copy.CommissionEndsToday to "Ends today",
-    Copy.CommissionSourceGifts to "Gift diamonds",
-    Copy.CommissionSourcePaid to "Paid chat & calls",
-    Copy.CommissionSourceBoth to "Gifts + paid chat & calls",
-    Copy.CommissionOwnOut to "Your commission",
-    Copy.CommissionTeamSending to "Team sending",
-    Copy.CommissionSending to "Sending",
-    Copy.CommissionRangeDay to "Day",
-    Copy.CommissionRangeWeek to "Week",
-    Copy.CommissionRangeMonth to "Month",
-    Copy.CommissionRangeAll to "All",
-    Copy.CommissionStandingPeriod to "Level and commission are for this period",
-    Copy.CommissionCountingSince to "Counting since",
-    Copy.CommissionRemainingTo to "{n} more to Level {l} ({r})",
-    Copy.CommissionChecksTitle to "What's needed for commission",
-    Copy.CommissionCheckRunningOk to "Program is running",
-    Copy.CommissionCheckRunningMiss to "Program is off or has not started",
-    Copy.CommissionCheckRoleOk to "Your role qualifies",
-    Copy.CommissionCheckRoleMiss to "None of your roles qualifies",
-    Copy.CommissionCheckTreeOk to "You have a team position for this role",
-    Copy.CommissionCheckTreeMiss to "Your role has no team position yet, so nobody is counted under you",
-    Copy.CommissionCheckDownlineOk to "Members in your team: {n}",
-    Copy.CommissionCheckDownlineMiss to "No members in your team yet",
-    Copy.CommissionCheckCountedOk to "Counted members: {n}",
-    Copy.CommissionCheckCountedMiss to "None of your team members has a counted role",
-    Copy.CommissionCheckReceivedOk to "Team received since start: {n}",
-    Copy.CommissionCheckReceivedMiss to "Your team has received nothing since the start",
-    Copy.CommissionCheckLevelOk to "Hosts at a paying level: {n}",
-    Copy.CommissionCheckLevelMiss to "No host has reached Level 1 yet ({n} diamonds needed)",
-    Copy.TeamTitle to "My team",
-    Copy.TeamLoadFailed to "Couldn't load your team. Try again.",
-    Copy.TeamEmpty to "No one is under you yet.",
-    Copy.TeamHint to "People under you, with what they sent and received. Tap a role, then a person.",
-    Copy.TeamPeople to "{n} people",
-    Copy.TeamSent to "Sent",
-    Copy.TeamReceived to "Received",
-    Copy.TeamToday to "Today",
-    Copy.TeamWeek to "This week",
-    Copy.TeamMonth to "This month",
-    Copy.TeamNoDays to "No sending in this period.",
-    Copy.TeamMemberEmpty to "No one with this role under you.",
-    Copy.TeamAll to "Total members",
-    Copy.GameRankTitle to "Game ranking",
-    Copy.GameRankWinnings to "{n} won in games",
-    Copy.GameRankUnranked to "Not ranked yet",
-    Copy.GameRankLevelNamed to "Level {l} · {t}",
-    Copy.GameRankLevelPlain to "Level {l}",
-    Copy.GameRankTopLevel to "Top level reached",
-    Copy.GameRankRemaining to "Win {n} more to reach Level {l}",
-    Copy.GameRankRemainingNamed to "Win {n} more to reach {t}",
-    Copy.GameRankEarned to "{n} earned from ranking",
-    Copy.GameRankClaimBtn to "Claim {n}",
-    Copy.GameRankClaimed to "{n} added to your wallet",
-    Copy.GameRankBoardLevel to "Lv {l}",
-    Copy.GameRankBoardLevelNamed to "Lv {l} · {t}",
-    Copy.GameRankBoardEarned to "{n} earned",
-    Copy.GameRankTab to "Game levels",
-    Copy.GameRankOff to "Game ranking is not running yet.",
-    Copy.GameRankWins to "{n} wins",
-    Copy.GameRankClaimable to "Ready to claim",
-    Copy.GameRankClaimNeeded to "Reach a level, then claim your reward here.",
-    Copy.GameRankDirect to "Level rewards are added to your wallet automatically.",
-    Copy.GameRankLadder to "Levels",
-    Copy.GameRankLadderNeed to "Win {n}",
-    Copy.GameRankStatusLocked to "Locked",
-    Copy.GameRankStatusReached to "Reached",
-    Copy.GameRankStatusClaimable to "To claim",
-    Copy.GameRankStatusClaimed to "Claimed",
-    Copy.GameRankStatusPaid to "Added",
-    Copy.GameRankStatusExpired to "Expired",
-    Copy.GameRankHistory to "Ranking rewards",
-    Copy.GameRankHistoryEmpty to "No rewards yet. Win more in games to reach a level.",
-    Copy.GameRankFromLevel to "Level {l} reward",
-    Copy.GameRankFromAdmin to "Granted by the team",
-    Copy.LiveGiftStripLine to "sent a gift",
 )
 
 private val Zh = mapOf(
@@ -3408,8 +3029,6 @@ private val Zh = mapOf(
     Copy.HomeFollowEmpty to "关注创作者后即可看到他们的视频",
     Copy.LiveBadge to "直播",
     Copy.LivePartyBadge to "派对",
-    Copy.LivePinned to "置顶",
-    Copy.LivePinnedDesc to "置顶直播",
     Copy.GamesTitle to "游戏",
     Copy.GamesBody to "第三方游戏即将接入。",
     Copy.ComingSoon to "即将推出",
@@ -3433,56 +3052,9 @@ private val Zh = mapOf(
     Copy.ProfileStatus to "活在当下",
     Copy.ProfileBio to "创作者 · 舞者 · 追梦人",
     Copy.ProfileSave to "保存",
-    Copy.ProfileCopied to "已复制到剪贴板",
-    Copy.ProfileUserId to "ID {n}",
-    Copy.ProfileCopyId to "复制 ID",
-    Copy.ProfileCopyUsername to "复制用户名",
     Copy.FeatureUnavailable to "该功能暂时不可用。",
     Copy.LiveStickerSentLine to "给 {to} 发了一个贴纸",
     Copy.YouHandle to "@you_{wordmark}",
-    Copy.LiveMusic to "音乐",
-    Copy.LiveMusicPick to "从手机选择歌曲",
-    Copy.LiveMusicPlaying to "播放中",
-    Copy.LiveMusicStop to "停止",
-    Copy.LiveMusicPause to "暂停",
-    Copy.LiveMusicResume to "继续",
-    Copy.LiveMusicLoop to "循环",
-    Copy.LiveMusicVolume to "音量",
-    Copy.LiveMusicFailed to "无法播放此文件",
-    Copy.CreateBackgroundPhoto to "从相册选择",
-    Copy.GameRankTitle to "游戏排名",
-    Copy.GameRankWinnings to "游戏赢得 {n}",
-    Copy.GameRankUnranked to "暂未上榜",
-    Copy.GameRankLevelNamed to "等级 {l} · {t}",
-    Copy.GameRankLevelPlain to "等级 {l}",
-    Copy.GameRankTopLevel to "已达最高等级",
-    Copy.GameRankRemaining to "再赢 {n} 即可达到等级 {l}",
-    Copy.GameRankRemainingNamed to "再赢 {n} 即可达到 {t}",
-    Copy.GameRankEarned to "排名奖励已获得 {n}",
-    Copy.GameRankClaimBtn to "领取 {n}",
-    Copy.GameRankClaimed to "{n} 已加入你的钱包",
-    Copy.GameRankBoardLevel to "Lv {l}",
-    Copy.GameRankBoardLevelNamed to "Lv {l} · {t}",
-    Copy.GameRankBoardEarned to "已获得 {n}",
-    Copy.GameRankTab to "游戏等级",
-    Copy.GameRankOff to "游戏排名尚未开启。",
-    Copy.GameRankWins to "{n} 次获胜",
-    Copy.GameRankClaimable to "可领取",
-    Copy.GameRankClaimNeeded to "达到等级后在此领取奖励。",
-    Copy.GameRankDirect to "等级奖励会自动加入你的钱包。",
-    Copy.GameRankLadder to "等级",
-    Copy.GameRankLadderNeed to "赢得 {n}",
-    Copy.GameRankStatusLocked to "未解锁",
-    Copy.GameRankStatusReached to "已达成",
-    Copy.GameRankStatusClaimable to "待领取",
-    Copy.GameRankStatusClaimed to "已领取",
-    Copy.GameRankStatusPaid to "已到账",
-    Copy.GameRankStatusExpired to "已过期",
-    Copy.GameRankHistory to "排名奖励",
-    Copy.GameRankHistoryEmpty to "暂无奖励。在游戏中赢得更多即可达到等级。",
-    Copy.GameRankFromLevel to "等级 {l} 奖励",
-    Copy.GameRankFromAdmin to "由团队发放",
-    Copy.LiveGiftStripLine to "送出礼物",
 )
 
 private val Ar = mapOf(
@@ -3503,8 +3075,6 @@ private val Ar = mapOf(
     Copy.HomeFollowEmpty to "تابع صنّاع المحتوى لمشاهدة فيديوهاتهم",
     Copy.LiveBadge to "مباشر",
     Copy.LivePartyBadge to "حفلة",
-    Copy.LivePinned to "مثبت",
-    Copy.LivePinnedDesc to "بث مثبت",
     Copy.GamesTitle to "ألعاب",
     Copy.GamesBody to "دمج الألعاب من أطراف ثالثة قريبًا.",
     Copy.ComingSoon to "قريبًا",
@@ -3531,15 +3101,6 @@ private val Ar = mapOf(
     Copy.FeatureUnavailable to "هذا القسم غير متاح مؤقتًا.",
     Copy.LiveStickerSentLine to "أرسل ملصقًا إلى {to}",
     Copy.YouHandle to "@you_{wordmark}",
-    Copy.LiveMusic to "موسيقى",
-    Copy.LiveMusicPick to "اختر أغنية من هذا الهاتف",
-    Copy.LiveMusicPlaying to "قيد التشغيل",
-    Copy.LiveMusicStop to "إيقاف",
-    Copy.LiveMusicPause to "إيقاف مؤقت",
-    Copy.LiveMusicResume to "متابعة",
-    Copy.LiveMusicLoop to "تكرار",
-    Copy.LiveMusicVolume to "مستوى الصوت",
-    Copy.LiveMusicFailed to "تعذر تشغيل هذا الملف",
     Copy.ProfileSettings to "الإعدادات",
     Copy.ProfileDrawerAccount to "الحساب",
     Copy.ProfileSwitchAccounts to "تبديل الحسابات",
@@ -3587,9 +3148,6 @@ private val Ar = mapOf(
     Copy.ProfileGenderPreferNot to "أفضل عدم الذكر",
     Copy.ProfileWhatsOnMind to "بماذا تفكر؟",
     Copy.ProfileCopied to "تم النسخ",
-    Copy.ProfileUserId to "المعرف {n}",
-    Copy.ProfileCopyId to "نسخ المعرف",
-    Copy.ProfileCopyUsername to "نسخ اسم المستخدم",
     Copy.ProfileUsernameLocked to "يمكن تغيير اسم المستخدم مرة كل {n} يومًا",
     Copy.ProfileUsernameAgainIn to "يمكنك تغيير اسم المستخدم بعد {n} يومًا",
     Copy.ProfileUsernameAvailable to "@{u} متاح",
@@ -3669,7 +3227,6 @@ private val Ar = mapOf(
     Copy.StoreKindEntrance to "دخول",
     Copy.StoreKindVip to "كبار الشخصيات",
     Copy.StoreKindBubbles to "فقاعات الدردشة",
-    Copy.GiftingLuckyWonLine to "ربح {n} عملة 🎉",
     Copy.StoreTitle to "المتجر",
     Copy.StoreTabAll to "كل {name}",
     Copy.StoreTabMine to "{name} الخاصة بي",
@@ -3925,7 +3482,6 @@ private val Ar = mapOf(
     Copy.PostShareBody to "شاهد {name} على {app}",
     Copy.LbCreators to "أفضل المبدعين",
     Copy.LbViews to "{n} مشاهدة",
-    Copy.LbGamers to "أفضل اللاعبين",
     Copy.CreatorTabLive to "البث",
     Copy.CreatorTabCreator to "المبدع",
     Copy.CreatorEarned to "أرباح المبدع",
@@ -3949,32 +3505,6 @@ private val Ar = mapOf(
     Copy.SellerTabSellers to "البائعون",
     Copy.SellerTabMyRequests to "طلباتي",
     Copy.SellerRequestBtn to "طلب شحن",
-    Copy.SellerPayrollBtn to "سحب",
-    Copy.SellerPayrollTitle to "سحب عبر @{name}",
-    Copy.SellerPayrollDone to "تم إرسال طلب السحب. سيراجعه البائع.",
-    Copy.SellerPayrollTab to "السحوبات",
-    Copy.SellerPayrollChannel to "طريقة الدفع",
-    Copy.SellerPayrollBank to "بنك",
-    Copy.SellerPayrollBinance to "بينانس",
-    Copy.SellerPayrollOther to "أخرى",
-    Copy.SellerPayrollMethodName to "اسم الطريقة",
-    Copy.SellerPayrollMethodHint to "مثال: بنك، محفظة، USDT",
-    Copy.SellerPayrollAccountNo to "رقم الحساب",
-    Copy.SellerPayrollAccountHint to "رقم الحساب أو عنوان المحفظة",
-    Copy.SellerPayrollNeedMethod to "أدخل اسم طريقة الدفع.",
-    Copy.SellerPayrollNeedAccount to "أدخل رقم الحساب.",
-    Copy.SellerPayrollEmpty to "لا سحوبات بعد.",
-    Copy.SellerPayrollApprove to "تأكيد الدفع",
-    Copy.SellerPayrollNeedShot to "أرفق لقطة شاشة للدفع للموافقة.",
-    Copy.SellerPayrollPayProof to "لقطة شاشة الدفع",
-    Copy.SellerPayrollWindowClosed to "السحب مغلق حالياً.",
-    Copy.SellerPayrollLimits to "{min} – {max} ألماس",
-    Copy.SellerPayrollOpen to "فتح",
-    Copy.SellerPayrollTotal to "السحوبات",
-    Copy.SellerPayrollCount to "{n} مقبولة",
-    Copy.WithdrawViaSeller to "سحب عبر بائع",
-    Copy.WithdrawViaSellerSub to "اختر بائعاً مسموحاً ليدفع لك. نفس حدود الألماس للسحب الرسمي.",
-    Copy.SellerPayrollListEmpty to "لا بائعين يقبلون السحب الآن.",
     Copy.SellerNoTransfers to "لا عمليات إرسال بعد.",
     Copy.SellerNoRequests to "لا طلبات بعد.",
     Copy.HelpSubject to "الموضوع",
@@ -4101,123 +3631,6 @@ private val Ar = mapOf(
     Copy.CallEarnedSoFar to "كسبت {n} في هذه المكالمة",
     Copy.TxnCatPaidContactPaid to "الدردشة والمكالمات المدفوعة",
     Copy.TxnCatPaidContactEarned to "أرباح الدردشة والمكالمات",
-
-    Copy.CommissionTitle to "العمولة",
-    Copy.CommissionLoadFailed to "تعذر تحميل العمولة. اسحب للمحاولة مرة أخرى.",
-    Copy.CommissionEmpty to "لا يوجد برنامج عمولة يطابق أدوارك.",
-    Copy.CommissionTabMine to "لي",
-    Copy.CommissionTabDownline to "إرسال الفريق",
-    Copy.CommissionTabHistory to "السجل",
-    Copy.CommissionThisPeriod to "هذه الفترة حتى الآن",
-    Copy.CommissionEstimate to "التقدير",
-    Copy.CommissionEstimateHint to "من فريقك في هذه الفترة. المبلغ النهائي يُقفل عند انتهائها.",
-    Copy.CommissionBase to "إجمالي الفريق",
-    Copy.CommissionHosts to "الفريق",
-    Copy.CommissionDepth to "العمق {n}",
-    Copy.CommissionClaimedTotal to "المُطالب به كلياً",
-    Copy.CommissionClaimable to "جاهز للمطالبة",
-    Copy.CommissionClaimBtn to "مطالبة",
-    Copy.CommissionClaimed to "أُضيف {n} ألماسة إلى محفظتك",
-    Copy.CommissionClaimLater to "لا شيء للمطالبة بعد. تفتح المطالبة عند إغلاق الفترة.",
-    Copy.CommissionDirect to "تُضاف الألماس تلقائياً عند إغلاق الفترة.",
-    Copy.CommissionLevels to "المستويات",
-    Copy.CommissionLevelN to "المستوى {n}",
-    Copy.CommissionLevelNone to "دون المستوى 1",
-    Copy.CommissionLevelTop to "وصلت إلى أعلى مستوى",
-    Copy.CommissionRemaining to "يتبقى {n} للمستوى التالي",
-    Copy.CommissionDownlineGifting to "هدايا الفريق حسب اليوم",
-    Copy.CommissionNoDownline to "لا يوجد فريق في هذا البرنامج بعد.",
-    Copy.CommissionSeeDownline to "الفريق",
-    Copy.CommissionHideDownline to "إخفاء",
-    Copy.CommissionHistoryEmpty to "لا فترات مغلقة بعد.",
-    Copy.CommissionLoadMore to "تحميل المزيد",
-    Copy.CommissionStatusClaimable to "للمطالبة",
-    Copy.CommissionStatusClaimed to "تمت المطالبة",
-    Copy.CommissionStatusPaid to "مدفوع",
-    Copy.CommissionStatusExpired to "منتهٍ",
-    Copy.CommissionPeriodDay to "يومي",
-    Copy.CommissionPeriodWeek to "هذا الأسبوع",
-    Copy.CommissionPeriodMonth to "هذا الشهر",
-    Copy.CommissionEndsIn to "ينتهي خلال {n} أيام",
-    Copy.CommissionEndsToday to "ينتهي اليوم",
-    Copy.CommissionSourceGifts to "ألماس الهدايا",
-    Copy.CommissionSourcePaid to "الدردشة والمكالمات المدفوعة",
-    Copy.CommissionSourceBoth to "الهدايا + الدردشة والمدفوعات",
-    Copy.CommissionOwnOut to "عمولتك",
-    Copy.CommissionTeamSending to "إرسال الفريق",
-    Copy.CommissionSending to "الإرسال",
-    Copy.CommissionRangeDay to "يوم",
-    Copy.CommissionRangeWeek to "أسبوع",
-    Copy.CommissionRangeMonth to "شهر",
-    Copy.CommissionRangeAll to "الكل",
-    Copy.CommissionCountingSince to "يُحتسب منذ",
-    Copy.CommissionRemainingTo to "يتبقى {n} للمستوى {l} ({r})",
-    Copy.CommissionChecksTitle to "المطلوب للحصول على العمولة",
-    Copy.CommissionCheckRunningOk to "البرنامج يعمل",
-    Copy.CommissionCheckRunningMiss to "البرنامج متوقف أو لم يبدأ بعد",
-    Copy.CommissionCheckRoleOk to "دورك مؤهل",
-    Copy.CommissionCheckRoleMiss to "لا يوجد دور مؤهل لديك",
-    Copy.CommissionCheckTreeOk to "لديك موقع في الفريق لهذا الدور",
-    Copy.CommissionCheckTreeMiss to "دورك ليس له موقع في الفريق بعد، لذلك لا يُحتسب أحد تحتك",
-    Copy.CommissionCheckDownlineOk to "أعضاء فريقك: {n}",
-    Copy.CommissionCheckDownlineMiss to "لا يوجد أعضاء في فريقك بعد",
-    Copy.CommissionCheckCountedOk to "الأعضاء المحتسبون: {n}",
-    Copy.CommissionCheckCountedMiss to "لا يملك أي عضو في فريقك دورًا محتسبًا",
-    Copy.CommissionCheckReceivedOk to "ما استلمه الفريق منذ البداية: {n}",
-    Copy.CommissionCheckReceivedMiss to "لم يستلم فريقك شيئًا منذ البداية",
-    Copy.CommissionCheckLevelOk to "مضيفون في مستوى مدفوع: {n}",
-    Copy.CommissionCheckLevelMiss to "لم يصل أي مضيف إلى المستوى 1 بعد (المطلوب {n} ماسة)",
-    Copy.CommissionStandingPeriod to "المستوى والعمولة لهذه الفترة",
-    Copy.TeamTitle to "فريقي",
-    Copy.TeamLoadFailed to "تعذر تحميل فريقك. حاول مرة أخرى.",
-    Copy.TeamEmpty to "لا يوجد أحد تحتك بعد.",
-    Copy.TeamHint to "الأشخاص تحتك مع ما أرسلوه واستلموا. اضغط دوراً ثم شخصاً.",
-    Copy.TeamPeople to "{n} أشخاص",
-    Copy.TeamSent to "أُرسل",
-    Copy.TeamReceived to "استُلم",
-    Copy.TeamToday to "اليوم",
-    Copy.TeamWeek to "هذا الأسبوع",
-    Copy.TeamMonth to "هذا الشهر",
-    Copy.TeamNoDays to "لا إرسال في هذه الفترة.",
-    Copy.TeamMemberEmpty to "لا أحد بهذا الدور تحتك.",
-    Copy.TeamAll to "إجمالي الأعضاء",
-    Copy.CreateBackgroundPhoto to "من المعرض",
-    Copy.LiveKeepOpen to "لا تغلق غرفتي",
-    Copy.LiveHostLeaveKeep to "مغادرة الغرفة",
-    Copy.LiveHostLeaveKeepSub to "الغرفة تبقى مفتوحة ويمكن للآخرين الانضمام.",
-    Copy.GameRankTitle to "تصنيف الألعاب",
-    Copy.GameRankWinnings to "{n} من مكاسب الألعاب",
-    Copy.GameRankUnranked to "لا تصنيف بعد",
-    Copy.GameRankLevelNamed to "المستوى {l} · {t}",
-    Copy.GameRankLevelPlain to "المستوى {l}",
-    Copy.GameRankTopLevel to "وصلت إلى أعلى مستوى",
-    Copy.GameRankRemaining to "اربح {n} أخرى للوصول إلى المستوى {l}",
-    Copy.GameRankRemainingNamed to "اربح {n} أخرى للوصول إلى {t}",
-    Copy.GameRankEarned to "ربحت {n} من التصنيف",
-    Copy.GameRankClaimBtn to "استلام {n}",
-    Copy.GameRankClaimed to "أُضيف {n} إلى محفظتك",
-    Copy.GameRankBoardLevel to "مستوى {l}",
-    Copy.GameRankBoardLevelNamed to "مستوى {l} · {t}",
-    Copy.GameRankBoardEarned to "ربح {n}",
-    Copy.GameRankTab to "مستويات الألعاب",
-    Copy.GameRankOff to "تصنيف الألعاب غير مفعّل بعد.",
-    Copy.GameRankWins to "{n} فوز",
-    Copy.GameRankClaimable to "جاهز للاستلام",
-    Copy.GameRankClaimNeeded to "اوصل إلى مستوى ثم استلم مكافأتك من هنا.",
-    Copy.GameRankDirect to "تُضاف مكافآت المستويات إلى محفظتك تلقائيًا.",
-    Copy.GameRankLadder to "المستويات",
-    Copy.GameRankLadderNeed to "اربح {n}",
-    Copy.GameRankStatusLocked to "مقفل",
-    Copy.GameRankStatusReached to "تم الوصول",
-    Copy.GameRankStatusClaimable to "للاستلام",
-    Copy.GameRankStatusClaimed to "تم الاستلام",
-    Copy.GameRankStatusPaid to "أُضيف",
-    Copy.GameRankStatusExpired to "منتهي",
-    Copy.GameRankHistory to "مكافآت التصنيف",
-    Copy.GameRankHistoryEmpty to "لا مكافآت بعد. اربح أكثر في الألعاب للوصول إلى مستوى.",
-    Copy.GameRankFromLevel to "مكافأة المستوى {l}",
-    Copy.GameRankFromAdmin to "ممنوحة من الفريق",
-    Copy.LiveGiftStripLine to "أرسل هدية",
 )
 
 private val Bn = mapOf(
@@ -4238,8 +3651,6 @@ private val Bn = mapOf(
     Copy.HomeFollowEmpty to "ভিডিও দেখতে ক্রিয়েটরদের ফলো করুন",
     Copy.LiveBadge to "লাইভ",
     Copy.LivePartyBadge to "পার্টি",
-    Copy.LivePinned to "পিন করা",
-    Copy.LivePinnedDesc to "পিন করা লাইভ",
     Copy.GamesTitle to "গেমস",
     Copy.GamesBody to "তৃতীয় পক্ষের গেম শিগগিরই যুক্ত হবে।",
     Copy.ComingSoon to "শিগগিরই",
@@ -4266,15 +3677,6 @@ private val Bn = mapOf(
     Copy.FeatureUnavailable to "এই অংশটি এখন বন্ধ আছে।",
     Copy.LiveStickerSentLine to "{to}-কে একটি স্টিকার পাঠিয়েছে",
     Copy.YouHandle to "@you_{wordmark}",
-    Copy.LiveMusic to "গান",
-    Copy.LiveMusicPick to "ফোন থেকে একটি গান বেছে নিন",
-    Copy.LiveMusicPlaying to "বাজছে",
-    Copy.LiveMusicStop to "থামান",
-    Copy.LiveMusicPause to "বিরতি",
-    Copy.LiveMusicResume to "চালিয়ে যান",
-    Copy.LiveMusicLoop to "লুপ",
-    Copy.LiveMusicVolume to "ভলিউম",
-    Copy.LiveMusicFailed to "এই ফাইল চালানো যায়নি",
     Copy.ProfileSettings to "সেটিংস",
     Copy.ProfileDrawerAccount to "অ্যাকাউন্ট",
     Copy.ProfileSwitchAccounts to "অ্যাকাউন্ট বদলান",
@@ -4322,9 +3724,6 @@ private val Bn = mapOf(
     Copy.ProfileGenderPreferNot to "বলতে চাই না",
     Copy.ProfileWhatsOnMind to "কী ভাবছেন?",
     Copy.ProfileCopied to "কপি হয়েছে",
-    Copy.ProfileUserId to "আইডি {n}",
-    Copy.ProfileCopyId to "আইডি কপি করুন",
-    Copy.ProfileCopyUsername to "ইউজারনেম কপি করুন",
     Copy.ProfileUsernameLocked to "ইউজারনেম প্রতি {n} দিনে একবার বদলানো যায়",
     Copy.ProfileUsernameAgainIn to "ইউজারনেম আবার বদলাতে {n} দিন বাকি",
     Copy.ProfileUsernameAvailable to "@{u} খালি আছে",
@@ -4475,7 +3874,6 @@ private val Bn = mapOf(
     Copy.StoreKindEntrance to "এন্ট্রান্স",
     Copy.StoreKindVip to "ভিআইপি",
     Copy.StoreKindBubbles to "চ্যাট বাবল",
-    Copy.GiftingLuckyWonLine to "{n} কয়েন ফেরত জিতেছেন 🎉",
     Copy.StoreTitle to "স্টোর",
     Copy.StoreTabAll to "সব {name}",
     Copy.StoreTabMine to "আমার {name}",
@@ -4660,7 +4058,6 @@ private val Bn = mapOf(
     Copy.PostShareBody to "{app}-এ {name}-কে দেখুন",
     Copy.LbCreators to "শীর্ষ ক্রিয়েটর",
     Copy.LbViews to "{n} ভিউ",
-    Copy.LbGamers to "শীর্ষ গেমার",
     Copy.CreatorTabLive to "লাইভ",
     Copy.CreatorTabCreator to "ক্রিয়েটর",
     Copy.CreatorEarned to "ক্রিয়েটর আয়",
@@ -4684,32 +4081,6 @@ private val Bn = mapOf(
     Copy.SellerTabSellers to "সেলার",
     Copy.SellerTabMyRequests to "আমার অনুরোধ",
     Copy.SellerRequestBtn to "রিচার্জের অনুরোধ",
-    Copy.SellerPayrollBtn to "উত্তোলন",
-    Copy.SellerPayrollTitle to "@{name} এর মাধ্যমে উত্তোলন",
-    Copy.SellerPayrollDone to "উত্তোলনের অনুরোধ পাঠানো হয়েছে। সেলার দেখবেন।",
-    Copy.SellerPayrollTab to "উত্তোলন",
-    Copy.SellerPayrollChannel to "পেমেন্ট পদ্ধতি",
-    Copy.SellerPayrollBank to "ব্যাংক",
-    Copy.SellerPayrollBinance to "বাইনান্স",
-    Copy.SellerPayrollOther to "অন্যান্য",
-    Copy.SellerPayrollMethodName to "পদ্ধতির নাম",
-    Copy.SellerPayrollMethodHint to "যেমন HBL, JazzCash, USDT",
-    Copy.SellerPayrollAccountNo to "অ্যাকাউন্ট নম্বর",
-    Copy.SellerPayrollAccountHint to "অ্যাকাউন্ট, IBAN বা ওয়ালেট",
-    Copy.SellerPayrollNeedMethod to "পেমেন্ট পদ্ধতির নাম লিখুন।",
-    Copy.SellerPayrollNeedAccount to "অ্যাকাউন্ট নম্বর লিখুন।",
-    Copy.SellerPayrollEmpty to "এখনো কোনো উত্তোলন নেই।",
-    Copy.SellerPayrollApprove to "পেমেন্ট নিশ্চিত",
-    Copy.SellerPayrollNeedShot to "অনুমোদন করতে পেমেন্টের স্ক্রিনশট দিন।",
-    Copy.SellerPayrollPayProof to "পেমেন্ট স্ক্রিনশট",
-    Copy.SellerPayrollWindowClosed to "উত্তোলন এখন বন্ধ।",
-    Copy.SellerPayrollLimits to "{min} – {max} ডায়মন্ড",
-    Copy.SellerPayrollOpen to "খুলুন",
-    Copy.SellerPayrollTotal to "উত্তোলন",
-    Copy.SellerPayrollCount to "{n}টি অনুমোদিত",
-    Copy.WithdrawViaSeller to "সেলারের মাধ্যমে উত্তোলন",
-    Copy.WithdrawViaSellerSub to "অনুমোদিত সেলার বেছে নিন। অফিসিয়াল উত্তোলনের একই ডায়মন্ড সীমা।",
-    Copy.SellerPayrollListEmpty to "এখন কোনো সেলার উত্তোলন নিচ্ছেন না।",
     Copy.SellerNoTransfers to "এখনো কোনো পাঠানো নেই।",
     Copy.SellerNoRequests to "এখনো কোনো অনুরোধ নেই।",
     Copy.HelpSubject to "বিষয়",
@@ -4836,123 +4207,6 @@ private val Bn = mapOf(
     Copy.CallEarnedSoFar to "এই কলে আপনি {n} আয় করেছেন",
     Copy.TxnCatPaidContactPaid to "পেইড চ্যাট ও কল",
     Copy.TxnCatPaidContactEarned to "চ্যাট ও কল আয়",
-
-    Copy.CommissionTitle to "কমিশন",
-    Copy.CommissionLoadFailed to "কমিশন লোড হয়নি। আবার চেষ্টা করতে টানুন।",
-    Copy.CommissionEmpty to "আপনার রোলের সাথে মিলছে এমন কোনো কমিশন প্রোগ্রাম নেই।",
-    Copy.CommissionTabMine to "আমার",
-    Copy.CommissionTabDownline to "টিম সেন্ডিং",
-    Copy.CommissionTabHistory to "ইতিহাস",
-    Copy.CommissionThisPeriod to "এই পিরিয়ড এখন পর্যন্ত",
-    Copy.CommissionEstimate to "আনুমানিক",
-    Copy.CommissionEstimateHint to "এই পিরিয়ডে আপনার ডাউনলাইন থেকে। পিরিয়ড শেষে চূড়ান্ত হয়।",
-    Copy.CommissionBase to "ডাউনলাইন মোট",
-    Copy.CommissionHosts to "ডাউনলাইন",
-    Copy.CommissionDepth to "গভীরতা {n}",
-    Copy.CommissionClaimedTotal to "মোট ক্লেইম",
-    Copy.CommissionClaimable to "ক্লেইমের জন্য প্রস্তুত",
-    Copy.CommissionClaimBtn to "ক্লেইম",
-    Copy.CommissionClaimed to "আপনার ওয়ালেটে {n} ডায়মন্ড যোগ হয়েছে",
-    Copy.CommissionClaimLater to "এখন ক্লেইম করার কিছু নেই। পিরিয়ড বন্ধ হলে খুলবে।",
-    Copy.CommissionDirect to "পিরিয়ড বন্ধ হলে ডায়মন্ড নিজে থেকে যোগ হবে।",
-    Copy.CommissionLevels to "লেভেল",
-    Copy.CommissionLevelN to "লেভেল {n}",
-    Copy.CommissionLevelNone to "লেভেল ১ এর নিচে",
-    Copy.CommissionLevelTop to "সর্বোচ্চ লেভেলে পৌঁছেছেন",
-    Copy.CommissionRemaining to "পরের লেভেলে {n} বাকি",
-    Copy.CommissionDownlineGifting to "দিন অনুযায়ী ডাউনলাইন গিফট",
-    Copy.CommissionNoDownline to "এই প্রোগ্রামে এখনও ডাউনলাইন নেই।",
-    Copy.CommissionSeeDownline to "ডাউনলাইন",
-    Copy.CommissionHideDownline to "লুকান",
-    Copy.CommissionHistoryEmpty to "এখনও কোনো বন্ধ পিরিয়ড নেই।",
-    Copy.CommissionLoadMore to "আরও দেখুন",
-    Copy.CommissionStatusClaimable to "ক্লেইম করুন",
-    Copy.CommissionStatusClaimed to "ক্লেইম হয়েছে",
-    Copy.CommissionStatusPaid to "পেইড",
-    Copy.CommissionStatusExpired to "মেয়াদোত্তীর্ণ",
-    Copy.CommissionPeriodDay to "দৈনিক",
-    Copy.CommissionPeriodWeek to "এই সপ্তাহ",
-    Copy.CommissionPeriodMonth to "এই মাস",
-    Copy.CommissionEndsIn to "{n} দিনে শেষ",
-    Copy.CommissionEndsToday to "আজ শেষ",
-    Copy.CommissionSourceGifts to "গিফট ডায়মন্ড",
-    Copy.CommissionSourcePaid to "পেইড চ্যাট ও কল",
-    Copy.CommissionSourceBoth to "গিফট + পেইড চ্যাট ও কল",
-    Copy.CommissionOwnOut to "আপনার কমিশন",
-    Copy.CommissionTeamSending to "টিম সেন্ডিং",
-    Copy.CommissionSending to "সেন্ডিং",
-    Copy.CommissionRangeDay to "দিন",
-    Copy.CommissionRangeWeek to "সপ্তাহ",
-    Copy.CommissionRangeMonth to "মাস",
-    Copy.CommissionRangeAll to "সব",
-    Copy.CommissionCountingSince to "গণনা শুরু",
-    Copy.CommissionRemainingTo to "লেভেল {l} ({r}) পেতে আরও {n}",
-    Copy.CommissionChecksTitle to "কমিশনের জন্য যা দরকার",
-    Copy.CommissionCheckRunningOk to "প্রোগ্রাম চালু আছে",
-    Copy.CommissionCheckRunningMiss to "প্রোগ্রাম বন্ধ বা এখনও শুরু হয়নি",
-    Copy.CommissionCheckRoleOk to "আপনার রোল যোগ্য",
-    Copy.CommissionCheckRoleMiss to "আপনার কোনো রোল যোগ্য নয়",
-    Copy.CommissionCheckTreeOk to "এই রোলের জন্য টিমে আপনার অবস্থান আছে",
-    Copy.CommissionCheckTreeMiss to "আপনার রোলের এখনও টিমে অবস্থান নেই, তাই আপনার নিচে কেউ গণনা হয় না",
-    Copy.CommissionCheckDownlineOk to "আপনার টিমের সদস্য: {n}",
-    Copy.CommissionCheckDownlineMiss to "আপনার টিমে এখনও কোনো সদস্য নেই",
-    Copy.CommissionCheckCountedOk to "গণনাকৃত সদস্য: {n}",
-    Copy.CommissionCheckCountedMiss to "আপনার টিমের কারও গণনাযোগ্য রোল নেই",
-    Copy.CommissionCheckReceivedOk to "শুরু থেকে টিম পেয়েছে: {n}",
-    Copy.CommissionCheckReceivedMiss to "শুরু থেকে আপনার টিম কিছুই পায়নি",
-    Copy.CommissionCheckLevelOk to "পেইড লেভেলে থাকা হোস্ট: {n}",
-    Copy.CommissionCheckLevelMiss to "কোনো হোস্ট এখনও লেভেল 1-এ পৌঁছায়নি ({n} ডায়মন্ড দরকার)",
-    Copy.CommissionStandingPeriod to "লেভেল ও কমিশন এই পিরিয়ডের জন্য",
-    Copy.TeamTitle to "আমার টিম",
-    Copy.TeamLoadFailed to "টিম লোড হয়নি। আবার চেষ্টা করুন।",
-    Copy.TeamEmpty to "আপনার নিচে এখনও কেউ নেই।",
-    Copy.TeamHint to "আপনার ডাউনলাইনের সংখ্যা ও সেন্ডিং/রিসিভিং। একটি রোল, তারপর একজনকে ট্যাপ করুন।",
-    Copy.TeamPeople to "{n} জন",
-    Copy.TeamSent to "পাঠানো",
-    Copy.TeamReceived to "পাওয়া",
-    Copy.TeamToday to "আজ",
-    Copy.TeamWeek to "এই সপ্তাহ",
-    Copy.TeamMonth to "এই মাস",
-    Copy.TeamNoDays to "এই পিরিয়ডে কোনো সেন্ডিং নেই।",
-    Copy.TeamMemberEmpty to "এই রোলে আপনার নিচে কেউ নেই।",
-    Copy.TeamAll to "মোট সদস্য",
-    Copy.CreateBackgroundPhoto to "গ্যালারি থেকে",
-    Copy.LiveKeepOpen to "আমার রুম বন্ধ করবেন না",
-    Copy.LiveHostLeaveKeep to "রুম ছেড়ে যান",
-    Copy.LiveHostLeaveKeepSub to "রুম খোলা থাকবে, অন্যরা যোগ দিতে পারবে।",
-    Copy.GameRankTitle to "গেম র‍্যাঙ্কিং",
-    Copy.GameRankWinnings to "গেমে জেতা {n}",
-    Copy.GameRankUnranked to "এখনও র‍্যাঙ্ক হয়নি",
-    Copy.GameRankLevelNamed to "লেভেল {l} · {t}",
-    Copy.GameRankLevelPlain to "লেভেল {l}",
-    Copy.GameRankTopLevel to "সর্বোচ্চ লেভেলে পৌঁছেছেন",
-    Copy.GameRankRemaining to "লেভেল {l}-এ পৌঁছাতে আরও {n} জিতুন",
-    Copy.GameRankRemainingNamed to "{t}-এ পৌঁছাতে আরও {n} জিতুন",
-    Copy.GameRankEarned to "র‍্যাঙ্কিং থেকে {n} পেয়েছেন",
-    Copy.GameRankClaimBtn to "{n} ক্লেইম করুন",
-    Copy.GameRankClaimed to "আপনার ওয়ালেটে {n} যোগ হয়েছে",
-    Copy.GameRankBoardLevel to "লেভেল {l}",
-    Copy.GameRankBoardLevelNamed to "লেভেল {l} · {t}",
-    Copy.GameRankBoardEarned to "{n} পেয়েছেন",
-    Copy.GameRankTab to "গেম লেভেল",
-    Copy.GameRankOff to "গেম র‍্যাঙ্কিং এখনও চালু হয়নি।",
-    Copy.GameRankWins to "{n} বার জয়",
-    Copy.GameRankClaimable to "ক্লেইমের জন্য প্রস্তুত",
-    Copy.GameRankClaimNeeded to "একটি লেভেলে পৌঁছে এখান থেকে পুরস্কার ক্লেইম করুন।",
-    Copy.GameRankDirect to "লেভেলের পুরস্কার স্বয়ংক্রিয়ভাবে ওয়ালেটে যোগ হয়।",
-    Copy.GameRankLadder to "লেভেল",
-    Copy.GameRankLadderNeed to "{n} জিতুন",
-    Copy.GameRankStatusLocked to "লক",
-    Copy.GameRankStatusReached to "পৌঁছেছেন",
-    Copy.GameRankStatusClaimable to "ক্লেইম করুন",
-    Copy.GameRankStatusClaimed to "ক্লেইম হয়েছে",
-    Copy.GameRankStatusPaid to "যোগ হয়েছে",
-    Copy.GameRankStatusExpired to "মেয়াদ শেষ",
-    Copy.GameRankHistory to "র‍্যাঙ্কিং পুরস্কার",
-    Copy.GameRankHistoryEmpty to "এখনও কোনো পুরস্কার নেই। লেভেলে পৌঁছাতে গেমে আরও জিতুন।",
-    Copy.GameRankFromLevel to "লেভেল {l} পুরস্কার",
-    Copy.GameRankFromAdmin to "টিম থেকে দেওয়া",
-    Copy.LiveGiftStripLine to "উপহার পাঠিয়েছেন",
 )
 
 private val Fil = mapOf(
@@ -4973,8 +4227,6 @@ private val Fil = mapOf(
     Copy.HomeFollowEmpty to "I-follow ang mga creator para makita ang kanilang mga video",
     Copy.LiveBadge to "LIVE",
     Copy.LivePartyBadge to "PARTY",
-    Copy.LivePinned to "Naka-pin",
-    Copy.LivePinnedDesc to "Naka-pin na live",
     Copy.GamesTitle to "Mga Laro",
     Copy.GamesBody to "Malapit nang maidagdag ang mga laro mula sa iba.",
     Copy.ComingSoon to "Malapit na",
@@ -5001,15 +4253,6 @@ private val Fil = mapOf(
     Copy.FeatureUnavailable to "Hindi available ang bahaging ito sa ngayon.",
     Copy.LiveStickerSentLine to "nagpadala ng sticker kay {to}",
     Copy.YouHandle to "@you_{wordmark}",
-    Copy.LiveMusic to "Musika",
-    Copy.LiveMusicPick to "Pumili ng kanta mula sa phone na ito",
-    Copy.LiveMusicPlaying to "Tumutugtog",
-    Copy.LiveMusicStop to "Itigil",
-    Copy.LiveMusicPause to "I-pause",
-    Copy.LiveMusicResume to "Ipagpatuloy",
-    Copy.LiveMusicLoop to "I-loop",
-    Copy.LiveMusicVolume to "Volume",
-    Copy.LiveMusicFailed to "Hindi ma-play ang file na ito",
     Copy.ProfileSettings to "Mga Setting",
     Copy.ProfileDrawerAccount to "Account",
     Copy.ProfileSwitchAccounts to "Magpalit ng account",
@@ -5058,9 +4301,6 @@ private val Fil = mapOf(
     Copy.ProfileGenderPreferNot to "Ayaw sabihin",
     Copy.ProfileWhatsOnMind to "Ano ang iniisip mo?",
     Copy.ProfileCopied to "Nakopya",
-    Copy.ProfileUserId to "ID {n}",
-    Copy.ProfileCopyId to "Kopyahin ang ID",
-    Copy.ProfileCopyUsername to "Kopyahin ang username",
     Copy.ProfileUsernameLocked to "Maaaring palitan ang username isang beses bawat {n} araw",
     Copy.ProfileUsernameAgainIn to "Maaari mong palitan ang username pagkalipas ng {n} araw",
     Copy.ProfileUsernameAvailable to "Available ang @{u}",
@@ -5211,7 +4451,6 @@ private val Fil = mapOf(
     Copy.StoreKindEntrance to "Pasok",
     Copy.StoreKindVip to "VIP",
     Copy.StoreKindBubbles to "Mga chat bubble",
-    Copy.GiftingLuckyWonLine to "nanalo ng {n} coins pabalik 🎉",
     Copy.StoreTitle to "Tindahan",
     Copy.StoreTabAll to "Lahat ng {name}",
     Copy.StoreTabMine to "Aking {name}",
@@ -5396,7 +4635,6 @@ private val Fil = mapOf(
     Copy.PostShareBody to "Panoorin si {name} sa {app}",
     Copy.LbCreators to "Top creators",
     Copy.LbViews to "{n} views",
-    Copy.LbGamers to "Top gamers",
     Copy.CreatorTabLive to "Live",
     Copy.CreatorTabCreator to "Creator",
     Copy.CreatorEarned to "Kita ng creator",
@@ -5420,32 +4658,6 @@ private val Fil = mapOf(
     Copy.SellerTabSellers to "Mga seller",
     Copy.SellerTabMyRequests to "Aking mga request",
     Copy.SellerRequestBtn to "Humiling ng recharge",
-    Copy.SellerPayrollBtn to "Withdraw",
-    Copy.SellerPayrollTitle to "Withdraw sa @{name}",
-    Copy.SellerPayrollDone to "Naipadala ang withdraw. Susuriin ito ng seller.",
-    Copy.SellerPayrollTab to "Mga withdraw",
-    Copy.SellerPayrollChannel to "Paraaan ng bayad",
-    Copy.SellerPayrollBank to "Bangko",
-    Copy.SellerPayrollBinance to "Binance",
-    Copy.SellerPayrollOther to "Iba pa",
-    Copy.SellerPayrollMethodName to "Pangalan ng method",
-    Copy.SellerPayrollMethodHint to "Hal. HBL, JazzCash, USDT TRC20",
-    Copy.SellerPayrollAccountNo to "Account number",
-    Copy.SellerPayrollAccountHint to "Account, IBAN, o wallet address",
-    Copy.SellerPayrollNeedMethod to "Ilagay ang pangalan ng payment method.",
-    Copy.SellerPayrollNeedAccount to "Ilagay ang account number.",
-    Copy.SellerPayrollEmpty to "Wala pang withdraw.",
-    Copy.SellerPayrollApprove to "Kumpirmahing nabayaran",
-    Copy.SellerPayrollNeedShot to "Mag-attach ng screenshot ng bayad para i-approve.",
-    Copy.SellerPayrollPayProof to "Screenshot ng bayad",
-    Copy.SellerPayrollWindowClosed to "Sarado ang withdraw ngayon.",
-    Copy.SellerPayrollLimits to "{min} – {max} diamonds",
-    Copy.SellerPayrollOpen to "Buksan",
-    Copy.SellerPayrollTotal to "Mga withdraw",
-    Copy.SellerPayrollCount to "{n} naaprubahan",
-    Copy.WithdrawViaSeller to "Withdraw sa seller",
-    Copy.WithdrawViaSellerSub to "Pumili ng allowed seller na magbabayad sa iyo. Parehong diamond limits sa official withdraw.",
-    Copy.SellerPayrollListEmpty to "Walang seller na tumatanggap ng withdraw ngayon.",
     Copy.SellerNoTransfers to "Wala pang naipadala.",
     Copy.SellerNoRequests to "Wala pang request.",
     Copy.HelpSubject to "Paksa",
@@ -5572,120 +4784,6 @@ private val Fil = mapOf(
     Copy.CallEarnedSoFar to "Kumita ka ng {n} sa tawag na ito",
     Copy.TxnCatPaidContactPaid to "Bayad na chat at tawag",
     Copy.TxnCatPaidContactEarned to "Kita sa chat at tawag",
-
-    Copy.CommissionTitle to "Commission",
-    Copy.CommissionLoadFailed to "Hindi na-load ang commission. Hilahin para subukan ulit.",
-    Copy.CommissionEmpty to "Walang commission program na tumutugma sa iyong mga role.",
-    Copy.CommissionTabMine to "Akin",
-    Copy.CommissionTabDownline to "Team sending",
-    Copy.CommissionTabHistory to "Kasaysayan",
-    Copy.CommissionThisPeriod to "Panahong ito sa ngayon",
-    Copy.CommissionEstimate to "Tantiya",
-    Copy.CommissionEstimateHint to "Mula sa iyong downline ngayong period. Final kapag nagtapos ang period.",
-    Copy.CommissionBase to "Kabuuan ng downline",
-    Copy.CommissionHosts to "Downline",
-    Copy.CommissionDepth to "Lalim {n}",
-    Copy.CommissionClaimedTotal to "Na-claim kailanman",
-    Copy.CommissionClaimable to "Pwede nang i-claim",
-    Copy.CommissionClaimBtn to "I-claim",
-    Copy.CommissionClaimed to "Idinagdag ang {n} diamonds sa iyong wallet",
-    Copy.CommissionClaimLater to "Wala pang i-claim. Magbubukas ito kapag nagtapos ang period.",
-    Copy.CommissionDirect to "Awtomatikong idadagdag ang diamonds sa pagtatapos ng period.",
-    Copy.CommissionLevels to "Mga level",
-    Copy.CommissionLevelN to "Level {n}",
-    Copy.CommissionLevelNone to "Nasa ibaba ng Level 1",
-    Copy.CommissionLevelTop to "Nasa pinakamataas na level",
-    Copy.CommissionRemaining to "{n} pa papunta sa susunod na level",
-    Copy.CommissionDownlineGifting to "Regalo ng downline ayon sa araw",
-    Copy.CommissionNoDownline to "Wala pang downline sa programang ito.",
-    Copy.CommissionSeeDownline to "Downline",
-    Copy.CommissionHideDownline to "Itago",
-    Copy.CommissionHistoryEmpty to "Wala pang saradong period.",
-    Copy.CommissionLoadMore to "Magpakita pa",
-    Copy.CommissionStatusClaimable to "I-claim",
-    Copy.CommissionStatusClaimed to "Na-claim",
-    Copy.CommissionStatusPaid to "Binayaran",
-    Copy.CommissionStatusExpired to "Nag-expire",
-    Copy.CommissionPeriodDay to "Araw-araw",
-    Copy.CommissionPeriodWeek to "Linggong ito",
-    Copy.CommissionPeriodMonth to "Buwan na ito",
-    Copy.CommissionEndsIn to "Tatapos sa {n} araw",
-    Copy.CommissionEndsToday to "Tatapos ngayon",
-    Copy.CommissionSourceGifts to "Gift diamonds",
-    Copy.CommissionSourcePaid to "Bayad na chat at tawag",
-    Copy.CommissionSourceBoth to "Gifts + bayad na chat at tawag",
-    Copy.CommissionOwnOut to "Iyong commission",
-    Copy.CommissionTeamSending to "Team sending",
-    Copy.CommissionSending to "Sending",
-    Copy.CommissionRangeDay to "Araw",
-    Copy.CommissionRangeWeek to "Linggo",
-    Copy.CommissionRangeMonth to "Buwan",
-    Copy.CommissionRangeAll to "Lahat",
-    Copy.CommissionCountingSince to "Binibilang mula",
-    Copy.CommissionRemainingTo to "{n} pa papunta sa Level {l} ({r})",
-    Copy.CommissionChecksTitle to "Kailangan para sa komisyon",
-    Copy.CommissionCheckRunningOk to "Tumatakbo ang programa",
-    Copy.CommissionCheckRunningMiss to "Naka-off o hindi pa nagsisimula ang programa",
-    Copy.CommissionCheckRoleOk to "Kwalipikado ang role mo",
-    Copy.CommissionCheckRoleMiss to "Wala sa mga role mo ang kwalipikado",
-    Copy.CommissionCheckTreeOk to "May puwesto ka sa team para sa role na ito",
-    Copy.CommissionCheckTreeMiss to "Wala pang puwesto sa team ang role mo, kaya walang nabibilang sa ilalim mo",
-    Copy.CommissionCheckDownlineOk to "Mga miyembro sa team mo: {n}",
-    Copy.CommissionCheckDownlineMiss to "Wala pang miyembro sa team mo",
-    Copy.CommissionCheckCountedOk to "Mga binibilang na miyembro: {n}",
-    Copy.CommissionCheckCountedMiss to "Walang miyembro ng team mo ang may binibilang na role",
-    Copy.CommissionCheckReceivedOk to "Natanggap ng team mula simula: {n}",
-    Copy.CommissionCheckReceivedMiss to "Walang natanggap ang team mo mula simula",
-    Copy.CommissionCheckLevelOk to "Mga host sa may bayad na level: {n}",
-    Copy.CommissionCheckLevelMiss to "Wala pang host na umabot sa Level 1 ({n} diamonds ang kailangan)",
-    Copy.CommissionStandingPeriod to "Ang level at commission ay para sa period na ito",
-    Copy.TeamTitle to "My team",
-    Copy.TeamLoadFailed to "Hindi na-load ang team. Subukan ulit.",
-    Copy.TeamEmpty to "Wala pang nasa ilalim mo.",
-    Copy.TeamHint to "Mga tao sa ilalim mo, kasama ang sent at received. I-tap ang role, tapos ang tao.",
-    Copy.TeamPeople to "{n} tao",
-    Copy.TeamSent to "Sent",
-    Copy.TeamReceived to "Received",
-    Copy.TeamToday to "Ngayon",
-    Copy.TeamWeek to "Linggong ito",
-    Copy.TeamMonth to "Buwan na ito",
-    Copy.TeamNoDays to "Walang sending sa period na ito.",
-    Copy.TeamMemberEmpty to "Walang tao sa role na ito sa ilalim mo.",
-    Copy.TeamAll to "Kabuuang members",
-    Copy.CreateBackgroundPhoto to "Mula sa gallery",
-    Copy.GameRankTitle to "Game ranking",
-    Copy.GameRankWinnings to "{n} na napanalunan sa games",
-    Copy.GameRankUnranked to "Wala pang ranggo",
-    Copy.GameRankLevelNamed to "Level {l} · {t}",
-    Copy.GameRankLevelPlain to "Level {l}",
-    Copy.GameRankTopLevel to "Pinakamataas na level na",
-    Copy.GameRankRemaining to "Manalo pa ng {n} para sa Level {l}",
-    Copy.GameRankRemainingNamed to "Manalo pa ng {n} para sa {t}",
-    Copy.GameRankEarned to "{n} ang nakuha sa ranking",
-    Copy.GameRankClaimBtn to "I-claim ang {n}",
-    Copy.GameRankClaimed to "Idinagdag ang {n} sa iyong wallet",
-    Copy.GameRankBoardLevel to "Lv {l}",
-    Copy.GameRankBoardLevelNamed to "Lv {l} · {t}",
-    Copy.GameRankBoardEarned to "{n} nakuha",
-    Copy.GameRankTab to "Game levels",
-    Copy.GameRankOff to "Hindi pa tumatakbo ang game ranking.",
-    Copy.GameRankWins to "{n} panalo",
-    Copy.GameRankClaimable to "Puwede nang i-claim",
-    Copy.GameRankClaimNeeded to "Abutin ang isang level, i-claim ang reward dito.",
-    Copy.GameRankDirect to "Awtomatikong idinadagdag sa wallet ang mga reward ng level.",
-    Copy.GameRankLadder to "Mga level",
-    Copy.GameRankLadderNeed to "Manalo ng {n}",
-    Copy.GameRankStatusLocked to "Naka-lock",
-    Copy.GameRankStatusReached to "Naabot na",
-    Copy.GameRankStatusClaimable to "I-claim",
-    Copy.GameRankStatusClaimed to "Na-claim",
-    Copy.GameRankStatusPaid to "Naidagdag",
-    Copy.GameRankStatusExpired to "Expired",
-    Copy.GameRankHistory to "Mga reward sa ranking",
-    Copy.GameRankHistoryEmpty to "Wala pang reward. Manalo pa sa games para umabot sa level.",
-    Copy.GameRankFromLevel to "Reward sa Level {l}",
-    Copy.GameRankFromAdmin to "Binigay ng team",
-    Copy.LiveGiftStripLine to "nagpadala ng regalo",
 )
 
 private val Ru = mapOf(
@@ -5706,8 +4804,6 @@ private val Ru = mapOf(
     Copy.HomeFollowEmpty to "Подпишитесь на авторов, чтобы видеть их видео",
     Copy.LiveBadge to "ЭФИР",
     Copy.LivePartyBadge to "ВЕЧЕРИНКА",
-    Copy.LivePinned to "Закреплено",
-    Copy.LivePinnedDesc to "Закреплённая трансляция",
     Copy.GamesTitle to "Игры",
     Copy.GamesBody to "Сторонние игры появятся позже.",
     Copy.ComingSoon to "СКОРО",
@@ -5731,47 +4827,9 @@ private val Ru = mapOf(
     Copy.ProfileStatus to "Живу моментом",
     Copy.ProfileBio to "Автор · Танцор · Мечтатель",
     Copy.ProfileSave to "Сохранить",
-    Copy.ProfileCopied to "Скопировано в буфер обмена",
-    Copy.ProfileUserId to "ID {n}",
-    Copy.ProfileCopyId to "Копировать ID",
-    Copy.ProfileCopyUsername to "Копировать имя пользователя",
     Copy.FeatureUnavailable to "Раздел временно недоступен.",
     Copy.LiveStickerSentLine to "отправил(а) стикер {to}",
     Copy.YouHandle to "@you_{wordmark}",
-    Copy.CreateBackgroundPhoto to "Из галереи",
-    Copy.GameRankTitle to "Игровой рейтинг",
-    Copy.GameRankWinnings to "Выиграно в играх: {n}",
-    Copy.GameRankUnranked to "Пока без уровня",
-    Copy.GameRankLevelNamed to "Уровень {l} · {t}",
-    Copy.GameRankLevelPlain to "Уровень {l}",
-    Copy.GameRankTopLevel to "Достигнут высший уровень",
-    Copy.GameRankRemaining to "Выиграйте ещё {n} до уровня {l}",
-    Copy.GameRankRemainingNamed to "Выиграйте ещё {n} до «{t}»",
-    Copy.GameRankEarned to "Получено по рейтингу: {n}",
-    Copy.GameRankClaimBtn to "Получить {n}",
-    Copy.GameRankClaimed to "{n} зачислено в кошелёк",
-    Copy.GameRankBoardLevel to "Ур. {l}",
-    Copy.GameRankBoardLevelNamed to "Ур. {l} · {t}",
-    Copy.GameRankBoardEarned to "получено {n}",
-    Copy.GameRankTab to "Игровые уровни",
-    Copy.GameRankOff to "Игровой рейтинг пока не запущен.",
-    Copy.GameRankWins to "{n} побед",
-    Copy.GameRankClaimable to "Можно получить",
-    Copy.GameRankClaimNeeded to "Достигните уровня и получите награду здесь.",
-    Copy.GameRankDirect to "Награды за уровни зачисляются в кошелёк автоматически.",
-    Copy.GameRankLadder to "Уровни",
-    Copy.GameRankLadderNeed to "Выиграть {n}",
-    Copy.GameRankStatusLocked to "Закрыт",
-    Copy.GameRankStatusReached to "Достигнут",
-    Copy.GameRankStatusClaimable to "К получению",
-    Copy.GameRankStatusClaimed to "Получено",
-    Copy.GameRankStatusPaid to "Зачислено",
-    Copy.GameRankStatusExpired to "Истекло",
-    Copy.GameRankHistory to "Награды рейтинга",
-    Copy.GameRankHistoryEmpty to "Наград пока нет. Выигрывайте больше в играх, чтобы получить уровень.",
-    Copy.GameRankFromLevel to "Награда за уровень {l}",
-    Copy.GameRankFromAdmin to "Начислено командой",
-    Copy.LiveGiftStripLine to "отправил подарок",
 )
 
 private val Ur = mapOf(
@@ -5792,8 +4850,6 @@ private val Ur = mapOf(
     Copy.HomeFollowEmpty to "کریٹرز کو فالو کریں تاکہ ان کی ویڈیوز نظر آئیں",
     Copy.LiveBadge to "لائیو",
     Copy.LivePartyBadge to "پارٹی",
-    Copy.LivePinned to "پن کردہ",
-    Copy.LivePinnedDesc to "پن کردہ لائیو",
     Copy.GamesTitle to "گیمز",
     Copy.GamesBody to "تھرڈ پارٹی گیمز جلد آ رہی ہیں۔",
     Copy.ComingSoon to "جلد آرہا ہے",
@@ -5817,56 +4873,9 @@ private val Ur = mapOf(
     Copy.ProfileStatus to "لمحے میں جی رہا ہوں",
     Copy.ProfileBio to "کریٹر · ڈانسر · خواب دیکھنے والا",
     Copy.ProfileSave to "محفوظ",
-    Copy.ProfileCopied to "کلپ بورڈ پر کاپی ہو گیا",
-    Copy.ProfileUserId to "آئی ڈی {n}",
-    Copy.ProfileCopyId to "آئی ڈی کاپی کریں",
-    Copy.ProfileCopyUsername to "یوزر نیم کاپی کریں",
     Copy.FeatureUnavailable to "یہ حصہ عارضی طور پر دستیاب نہیں۔",
     Copy.LiveStickerSentLine to "نے {to} کو ایک اسٹیکر بھیجا",
     Copy.YouHandle to "@you_{wordmark}",
-    Copy.LiveMusic to "موسیقی",
-    Copy.LiveMusicPick to "اس فون سے گانا منتخب کریں",
-    Copy.LiveMusicPlaying to "چل رہا ہے",
-    Copy.LiveMusicStop to "روکیں",
-    Copy.LiveMusicPause to "وقفہ",
-    Copy.LiveMusicResume to "جاری رکھیں",
-    Copy.LiveMusicLoop to "لوپ",
-    Copy.LiveMusicVolume to "آواز",
-    Copy.LiveMusicFailed to "یہ فائل نہیں چل سکی",
-    Copy.CreateBackgroundPhoto to "گیلری سے",
-    Copy.GameRankTitle to "گیم رینکنگ",
-    Copy.GameRankWinnings to "گیمز میں {n} جیتے",
-    Copy.GameRankUnranked to "ابھی کوئی درجہ نہیں",
-    Copy.GameRankLevelNamed to "لیول {l} · {t}",
-    Copy.GameRankLevelPlain to "لیول {l}",
-    Copy.GameRankTopLevel to "سب سے اوپر کا لیول مل گیا",
-    Copy.GameRankRemaining to "لیول {l} کے لیے مزید {n} جیتیں",
-    Copy.GameRankRemainingNamed to "{t} کے لیے مزید {n} جیتیں",
-    Copy.GameRankEarned to "رینکنگ سے {n} ملے",
-    Copy.GameRankClaimBtn to "{n} حاصل کریں",
-    Copy.GameRankClaimed to "{n} آپ کے والیٹ میں شامل ہو گئے",
-    Copy.GameRankBoardLevel to "لیول {l}",
-    Copy.GameRankBoardLevelNamed to "لیول {l} · {t}",
-    Copy.GameRankBoardEarned to "{n} ملے",
-    Copy.GameRankTab to "گیم لیولز",
-    Copy.GameRankOff to "گیم رینکنگ ابھی شروع نہیں ہوئی۔",
-    Copy.GameRankWins to "{n} جیتیں",
-    Copy.GameRankClaimable to "حاصل کرنے کے لیے تیار",
-    Copy.GameRankClaimNeeded to "کوئی لیول حاصل کریں، پھر یہاں انعام لیں۔",
-    Copy.GameRankDirect to "لیول کے انعامات خود بخود والیٹ میں شامل ہوتے ہیں۔",
-    Copy.GameRankLadder to "لیولز",
-    Copy.GameRankLadderNeed to "{n} جیتیں",
-    Copy.GameRankStatusLocked to "بند",
-    Copy.GameRankStatusReached to "حاصل شدہ",
-    Copy.GameRankStatusClaimable to "حاصل کریں",
-    Copy.GameRankStatusClaimed to "حاصل ہو گیا",
-    Copy.GameRankStatusPaid to "شامل ہو گیا",
-    Copy.GameRankStatusExpired to "مدت ختم",
-    Copy.GameRankHistory to "رینکنگ انعامات",
-    Copy.GameRankHistoryEmpty to "ابھی کوئی انعام نہیں۔ لیول کے لیے گیمز میں مزید جیتیں۔",
-    Copy.GameRankFromLevel to "لیول {l} کا انعام",
-    Copy.GameRankFromAdmin to "ٹیم کی طرف سے",
-    Copy.LiveGiftStripLine to "تحفہ بھیجا",
 )
 
 private val Hi = mapOf(
@@ -5887,8 +4896,6 @@ private val Hi = mapOf(
     Copy.HomeFollowEmpty to "क्रिएटर्स को फ़ॉलो करें ताकि उनके वीडियो दिखें",
     Copy.LiveBadge to "लाइव",
     Copy.LivePartyBadge to "पार्टी",
-    Copy.LivePinned to "पिन किया",
-    Copy.LivePinnedDesc to "पिन किया लाइव",
     Copy.GamesTitle to "गेम्स",
     Copy.GamesBody to "थर्ड-पार्टी गेम्स जल्द आएँगी।",
     Copy.ComingSoon to "जल्द आ रहा है",
@@ -5912,56 +4919,9 @@ private val Hi = mapOf(
     Copy.ProfileStatus to "पल में जी रहा हूँ",
     Copy.ProfileBio to "क्रिएटर · डांसर · सपने देखने वाला",
     Copy.ProfileSave to "सेव",
-    Copy.ProfileCopied to "क्लिपबोर्ड पर कॉपी हो गया",
-    Copy.ProfileUserId to "आईडी {n}",
-    Copy.ProfileCopyId to "आईडी कॉपी करें",
-    Copy.ProfileCopyUsername to "यूज़रनेम कॉपी करें",
     Copy.FeatureUnavailable to "यह भाग अभी उपलब्ध नहीं है।",
     Copy.LiveStickerSentLine to "ने {to} को एक स्टिकर भेजा",
     Copy.YouHandle to "@you_{wordmark}",
-    Copy.LiveMusic to "संगीत",
-    Copy.LiveMusicPick to "इस फ़ोन से गाना चुनें",
-    Copy.LiveMusicPlaying to "चल रहा है",
-    Copy.LiveMusicStop to "रोकें",
-    Copy.LiveMusicPause to "विराम",
-    Copy.LiveMusicResume to "जारी रखें",
-    Copy.LiveMusicLoop to "लूप",
-    Copy.LiveMusicVolume to "आवाज़",
-    Copy.LiveMusicFailed to "यह फ़ाइल नहीं चल सकी",
-    Copy.CreateBackgroundPhoto to "गैलरी से",
-    Copy.GameRankTitle to "गेम रैंकिंग",
-    Copy.GameRankWinnings to "गेम्स में {n} जीते",
-    Copy.GameRankUnranked to "अभी कोई रैंक नहीं",
-    Copy.GameRankLevelNamed to "लेवल {l} · {t}",
-    Copy.GameRankLevelPlain to "लेवल {l}",
-    Copy.GameRankTopLevel to "सबसे ऊँचा लेवल मिल गया",
-    Copy.GameRankRemaining to "लेवल {l} के लिए {n} और जीतें",
-    Copy.GameRankRemainingNamed to "{t} के लिए {n} और जीतें",
-    Copy.GameRankEarned to "रैंकिंग से {n} मिले",
-    Copy.GameRankClaimBtn to "{n} लें",
-    Copy.GameRankClaimed to "{n} आपके वॉलेट में जुड़ गए",
-    Copy.GameRankBoardLevel to "लेवल {l}",
-    Copy.GameRankBoardLevelNamed to "लेवल {l} · {t}",
-    Copy.GameRankBoardEarned to "{n} मिले",
-    Copy.GameRankTab to "गेम लेवल",
-    Copy.GameRankOff to "गेम रैंकिंग अभी शुरू नहीं हुई है।",
-    Copy.GameRankWins to "{n} जीत",
-    Copy.GameRankClaimable to "लेने के लिए तैयार",
-    Copy.GameRankClaimNeeded to "कोई लेवल पाएँ, फिर यहाँ इनाम लें।",
-    Copy.GameRankDirect to "लेवल के इनाम अपने आप वॉलेट में जुड़ जाते हैं।",
-    Copy.GameRankLadder to "लेवल",
-    Copy.GameRankLadderNeed to "{n} जीतें",
-    Copy.GameRankStatusLocked to "बंद",
-    Copy.GameRankStatusReached to "पा लिया",
-    Copy.GameRankStatusClaimable to "लेना है",
-    Copy.GameRankStatusClaimed to "ले लिया",
-    Copy.GameRankStatusPaid to "जुड़ गया",
-    Copy.GameRankStatusExpired to "समय समाप्त",
-    Copy.GameRankHistory to "रैंकिंग इनाम",
-    Copy.GameRankHistoryEmpty to "अभी कोई इनाम नहीं। लेवल पाने के लिए गेम्स में और जीतें।",
-    Copy.GameRankFromLevel to "लेवल {l} का इनाम",
-    Copy.GameRankFromAdmin to "टीम की ओर से",
-    Copy.LiveGiftStripLine to "उपहार भेजा",
 )
 
 private val Fr = mapOf(
@@ -5982,8 +4942,6 @@ private val Fr = mapOf(
     Copy.HomeFollowEmpty to "Abonnez-vous pour voir leurs vidéos",
     Copy.LiveBadge to "LIVE",
     Copy.LivePartyBadge to "FÊTE",
-    Copy.LivePinned to "Épinglé",
-    Copy.LivePinnedDesc to "Diffusion épinglée",
     Copy.GamesTitle to "Jeux",
     Copy.GamesBody to "Les jeux tiers arrivent bientôt.",
     Copy.ComingSoon to "BIENTÔT",
@@ -6010,56 +4968,9 @@ private val Fr = mapOf(
     Copy.ProfileStatus to "Je vis l’instant",
     Copy.ProfileBio to "Créateur · Danseur · Rêveur",
     Copy.ProfileSave to "Enregistrer",
-    Copy.ProfileCopied to "Copié dans le presse-papiers",
-    Copy.ProfileUserId to "ID {n}",
-    Copy.ProfileCopyId to "Copier l’ID",
-    Copy.ProfileCopyUsername to "Copier le nom d’utilisateur",
     Copy.FeatureUnavailable to "Cette section est temporairement indisponible.",
     Copy.LiveStickerSentLine to "a envoyé un sticker à {to}",
     Copy.YouHandle to "@you_{wordmark}",
-    Copy.LiveMusic to "Musique",
-    Copy.LiveMusicPick to "Choisir une chanson sur ce téléphone",
-    Copy.LiveMusicPlaying to "En lecture",
-    Copy.LiveMusicStop to "Arrêter",
-    Copy.LiveMusicPause to "Pause",
-    Copy.LiveMusicResume to "Reprendre",
-    Copy.LiveMusicLoop to "Boucle",
-    Copy.LiveMusicVolume to "Volume",
-    Copy.LiveMusicFailed to "Impossible de lire ce fichier",
-    Copy.CreateBackgroundPhoto to "Depuis la galerie",
-    Copy.GameRankTitle to "Classement des jeux",
-    Copy.GameRankWinnings to "{n} gagnés dans les jeux",
-    Copy.GameRankUnranked to "Pas encore classé",
-    Copy.GameRankLevelNamed to "Niveau {l} · {t}",
-    Copy.GameRankLevelPlain to "Niveau {l}",
-    Copy.GameRankTopLevel to "Niveau maximum atteint",
-    Copy.GameRankRemaining to "Gagnez {n} de plus pour le niveau {l}",
-    Copy.GameRankRemainingNamed to "Gagnez {n} de plus pour {t}",
-    Copy.GameRankEarned to "{n} gagnés grâce au classement",
-    Copy.GameRankClaimBtn to "Récupérer {n}",
-    Copy.GameRankClaimed to "{n} ajoutés à votre portefeuille",
-    Copy.GameRankBoardLevel to "Niv. {l}",
-    Copy.GameRankBoardLevelNamed to "Niv. {l} · {t}",
-    Copy.GameRankBoardEarned to "{n} gagnés",
-    Copy.GameRankTab to "Niveaux de jeu",
-    Copy.GameRankOff to "Le classement des jeux n'est pas encore actif.",
-    Copy.GameRankWins to "{n} victoires",
-    Copy.GameRankClaimable to "Prêt à récupérer",
-    Copy.GameRankClaimNeeded to "Atteignez un niveau, puis récupérez votre récompense ici.",
-    Copy.GameRankDirect to "Les récompenses de niveau sont ajoutées automatiquement à votre portefeuille.",
-    Copy.GameRankLadder to "Niveaux",
-    Copy.GameRankLadderNeed to "Gagner {n}",
-    Copy.GameRankStatusLocked to "Verrouillé",
-    Copy.GameRankStatusReached to "Atteint",
-    Copy.GameRankStatusClaimable to "À récupérer",
-    Copy.GameRankStatusClaimed to "Récupéré",
-    Copy.GameRankStatusPaid to "Ajouté",
-    Copy.GameRankStatusExpired to "Expiré",
-    Copy.GameRankHistory to "Récompenses du classement",
-    Copy.GameRankHistoryEmpty to "Aucune récompense pour l'instant. Gagnez plus dans les jeux pour atteindre un niveau.",
-    Copy.GameRankFromLevel to "Récompense du niveau {l}",
-    Copy.GameRankFromAdmin to "Attribuée par l'équipe",
-    Copy.LiveGiftStripLine to "a envoyé un cadeau",
 )
 
 private val Nl = mapOf(
@@ -6080,8 +4991,6 @@ private val Nl = mapOf(
     Copy.HomeFollowEmpty to "Volg makers om hun video’s te zien",
     Copy.LiveBadge to "LIVE",
     Copy.LivePartyBadge to "FEEST",
-    Copy.LivePinned to "Vastgezet",
-    Copy.LivePinnedDesc to "Vastgezette livestream",
     Copy.GamesTitle to "Games",
     Copy.GamesBody to "Games van derden komen binnenkort.",
     Copy.ComingSoon to "BINNENKORT",
@@ -6105,48 +5014,7 @@ private val Nl = mapOf(
     Copy.ProfileStatus to "Leef het moment",
     Copy.ProfileBio to "Maker · Danser · Dromer",
     Copy.ProfileSave to "Bewaar",
-    Copy.ProfileCopied to "Gekopieerd naar klembord",
-    Copy.ProfileUserId to "ID {n}",
-    Copy.ProfileCopyId to "ID kopiëren",
-    Copy.ProfileCopyUsername to "Gebruikersnaam kopiëren",
     Copy.FeatureUnavailable to "Dit onderdeel is tijdelijk niet beschikbaar.",
     Copy.LiveStickerSentLine to "stuurde {to} een sticker",
     Copy.YouHandle to "@you_{wordmark}",
-    Copy.CreateBackgroundPhoto to "Uit de galerij",
-    Copy.LiveKeepOpen to "Huwag isara ang room ko",
-    Copy.LiveHostLeaveKeep to "Umalis sa room",
-    Copy.LiveHostLeaveKeepSub to "Bukas pa ang room. Puwedeng sumali ang iba.",
-    Copy.GameRankTitle to "Spelklassering",
-    Copy.GameRankWinnings to "{n} gewonnen in games",
-    Copy.GameRankUnranked to "Nog geen niveau",
-    Copy.GameRankLevelNamed to "Niveau {l} · {t}",
-    Copy.GameRankLevelPlain to "Niveau {l}",
-    Copy.GameRankTopLevel to "Hoogste niveau bereikt",
-    Copy.GameRankRemaining to "Win nog {n} voor niveau {l}",
-    Copy.GameRankRemainingNamed to "Win nog {n} voor {t}",
-    Copy.GameRankEarned to "{n} verdiend met de klassering",
-    Copy.GameRankClaimBtn to "{n} ophalen",
-    Copy.GameRankClaimed to "{n} toegevoegd aan je wallet",
-    Copy.GameRankBoardLevel to "Niv. {l}",
-    Copy.GameRankBoardLevelNamed to "Niv. {l} · {t}",
-    Copy.GameRankBoardEarned to "{n} verdiend",
-    Copy.GameRankTab to "Spelniveaus",
-    Copy.GameRankOff to "Spelklassering loopt nog niet.",
-    Copy.GameRankWins to "{n} keer gewonnen",
-    Copy.GameRankClaimable to "Klaar om op te halen",
-    Copy.GameRankClaimNeeded to "Bereik een niveau en haal je beloning hier op.",
-    Copy.GameRankDirect to "Niveaubeloningen worden automatisch aan je wallet toegevoegd.",
-    Copy.GameRankLadder to "Niveaus",
-    Copy.GameRankLadderNeed to "Win {n}",
-    Copy.GameRankStatusLocked to "Vergrendeld",
-    Copy.GameRankStatusReached to "Bereikt",
-    Copy.GameRankStatusClaimable to "Ophalen",
-    Copy.GameRankStatusClaimed to "Opgehaald",
-    Copy.GameRankStatusPaid to "Toegevoegd",
-    Copy.GameRankStatusExpired to "Verlopen",
-    Copy.GameRankHistory to "Klasseringsbeloningen",
-    Copy.GameRankHistoryEmpty to "Nog geen beloningen. Win meer in games om een niveau te bereiken.",
-    Copy.GameRankFromLevel to "Beloning niveau {l}",
-    Copy.GameRankFromAdmin to "Gegeven door het team",
-    Copy.LiveGiftStripLine to "stuurde een cadeau",
 )

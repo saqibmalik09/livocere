@@ -78,8 +78,6 @@ enum class ProfileRoute {
     Home,
     Edit,
     Settings,
-    Language,
-    Region,
     Password,
     Stats,
     Visits,
@@ -91,10 +89,6 @@ enum class ProfileRoute {
     Recharge,
     SellerHub,
     CoinSellers,
-    Transfer,
-    Exchange,
-    PaidContact,
-    Commission,
     Share,
     Notifications,
     Blocked,
@@ -104,12 +98,8 @@ enum class ProfileRoute {
     Roles,
     Moderation,
     FindFriends,
-    DeleteAccount,
     MyLive,
     MyRewards,
-    Face,
-    SellerPayroll,
-    Team,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */
@@ -191,12 +181,6 @@ data class ProfileSnapshot(
      * number always changes when the balance does.
      */
     val coinsValue: Long,
-    /**
-     * Exact diamonds for screens that show the owner's total live (the host's
-     * own broadcast counter): moves with every wallet event, including live-time
-     * rewards, where the compact string may not.
-     */
-    val diamondsValue: Long = 0L,
     val usernameCooldownDays: Int,
     /** Gifting rungs the owner has reached; null = none yet (nothing drawn). */
     val senderLevel: LevelData? = null,
@@ -575,10 +559,7 @@ object ProfileStore {
                 bio = if (keepTyped) current.bio else data.bio,
                 status = if (keepTyped) current.status else data.status,
                 gender = if (keepTyped) current.gender else data.gender.toGender(current.gender),
-                // The check badge is the ID badge: it means the account passed
-                // face verification, nothing less. Email verification is a
-                // login concern and must never put the badge on a profile.
-                verified = data.faceVerified,
+                verified = data.emailVerified,
                 // The picture is never locally authored beyond the upload's own
                 // preview, so the server's key always wins here.
                 avatarUrl = data.avatarUrl,
@@ -587,7 +568,6 @@ object ProfileStore {
                 beans = compact(data.balance.beans),
                 balanceCoins = compact(data.balance.coins),
                 coinsValue = data.balance.coins,
-                diamondsValue = data.balance.diamonds,
                 usernameCooldownDays = data.usernameCooldownDays,
                 followers = compact(data.followers.toLong()),
                 following = compact(data.following.toLong()),
@@ -654,7 +634,6 @@ object ProfileStore {
                 beans = compact(balance.beans),
                 balanceCoins = compact(balance.coins),
                 coinsValue = balance.coins,
-                diamondsValue = balance.diamonds,
             )
         }
     }

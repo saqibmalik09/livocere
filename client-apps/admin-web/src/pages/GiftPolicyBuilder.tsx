@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { putBytes } from '../lib/api'
-import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { Select } from '../ui/Org'
@@ -13,8 +11,6 @@ import {
   type Condition,
   type DistributionBody,
   type EligibilityBody,
-  type RandomRewardBody,
-  type RandomRewardTier,
   type Simulation,
   type Tree,
   type TreeCategory,
@@ -29,14 +25,14 @@ import {
  */
 
 export type BuilderValue = {
-  kind: 'eligibility' | 'distribution' | 'random_reward'
-  scope_kind: 'global' | 'category' | 'gift' | 'category_except'
+  kind: 'eligibility' | 'distribution'
+  scope_kind: 'global' | 'category' | 'gift'
   scope_id: string
   name: string
   description: string
   priority: number
   activation: string
-  body: EligibilityBody | DistributionBody | RandomRewardBody
+  body: EligibilityBody | DistributionBody
 }
 
 export const emptyBuilder = (kind: BuilderValue['kind']): BuilderValue => ({
@@ -47,19 +43,7 @@ export const emptyBuilder = (kind: BuilderValue['kind']): BuilderValue => ({
   description: '',
   priority: 0,
   activation: 'immediate',
-  body:
-    kind === 'distribution'
-      ? { allocations: [{ target: 'receiver', bps: 9000, asset: 'diamonds' }], remainder: 'platform' }
-      : kind === 'random_reward'
-        ? {
-            tiers: [
-              { label: 'No win', bps: 0, weight: 80 },
-              { label: 'Win', bps: 2000, weight: 20 },
-            ],
-            platform_guard_bps: 2000,
-            notify: true,
-          }
-        : {},
+  body: kind === 'distribution' ? { allocations: [{ target: 'receiver', bps: 9000, asset: 'diamonds' }], remainder: 'platform' } : {},
 })
 
 type Props = {
@@ -253,7 +237,7 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
   const timer = useRef<number | null>(null)
 
   const body = value.body
-  const setBody = (b: EligibilityBody | DistributionBody | RandomRewardBody) => onChange({ ...value, body: b })
+  const setBody = (b: EligibilityBody | DistributionBody) => onChange({ ...value, body: b })
 
   // Live validation + summary, debounced to the server (cheap: no DB write).
   useEffect(() => {
@@ -287,40 +271,21 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
     }
   }
 
-  const scopeOptions =
-    value.scope_kind === 'category' || value.scope_kind === 'category_except'
-      ? cats.map((c) => ({ id: c.id, label: c.label }))
-      : value.scope_kind === 'gift'
-        ? cats.flatMap((c) => c.gifts.map((g) => ({ id: g.id, label: `${g.title} · ${c.label.replace(/— /g, '')}` })))
-        : []
-  // "Everywhere except one category" exists for the value split only; who-can-send
-  // and random reward keep the original three scopes (the server enforces this too).
-  const scopeChoices = (vocab?.scopes ?? [
-    { code: 'global', text: t('global') },
-    { code: 'category', text: t('category') },
-    { code: 'gift', text: t('gift') },
-    { code: 'category_except', text: t('category_except') },
-  ]).filter((s) => s.code !== 'category_except' || value.kind === 'distribution')
+  const scopeOptions = value.scope_kind === 'category' ? cats.map((c) => ({ id: c.id, label: c.label })) : value.scope_kind === 'gift' ? cats.flatMap((c) => c.gifts.map((g) => ({ id: g.id, label: `${g.title} · ${c.label.replace(/— /g, '')}` }))) : []
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <Card title="1 · Where does this apply?">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
           <Select label="Scope" value={value.scope_kind} disabled={lockMeta} onChange={(e) => onChange({ ...value, scope_kind: e.target.value as BuilderValue['scope_kind'], scope_id: '' })}>
-            {scopeChoices.map((s) => (
+            {(vocab?.scopes ?? [{ code: 'global', text: t('global') }, { code: 'category', text: t('category') }, { code: 'gift', text: t('gift') }]).map((s) => (
               <option key={s.code} value={s.code}>
                 {s.text}
               </option>
             ))}
           </Select>
           {value.scope_kind !== 'global' ? (
-            <Select
-              label={value.scope_kind === 'gift' ? 'Gift' : value.scope_kind === 'category_except' ? 'Except category' : 'Category'}
-              value={value.scope_id}
-              disabled={lockMeta}
-              onChange={(e) => onChange({ ...value, scope_id: e.target.value })}
-              hint={value.scope_kind === 'category_except' ? 'Applies to every gift except this category and its sub-categories; those keep their own rules.' : undefined}
-            >
+            <Select label={value.scope_kind === 'gift' ? 'Gift' : 'Category'} value={value.scope_id} disabled={lockMeta} onChange={(e) => onChange({ ...value, scope_id: e.target.value })}>
               <option value="">Choose…</option>
               {scopeOptions.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -342,8 +307,6 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
 
       {value.kind === 'eligibility' ? (
         <EligibilityCards body={body as EligibilityBody} onChange={setBody} roles={roles} vocab={vocab} tree={tree} />
-      ) : value.kind === 'random_reward' ? (
-        <RandomRewardCards body={body as RandomRewardBody} onChange={setBody} />
       ) : (
         <DistributionCards body={body as DistributionBody} onChange={setBody} roles={roles} vocab={vocab} tree={tree} />
       )}
@@ -366,7 +329,7 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
         </p>
       </Card>
 
-      {value.kind !== 'random_reward' ? <Simulator value={value} vocab={vocab} tree={tree} /> : null}
+      <Simulator value={value} vocab={vocab} tree={tree} />
 
       <div>
         <Button type="button" size="sm" variant="ghost" onClick={() => setAdvanced(!advanced)}>
@@ -389,7 +352,7 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
 
 export function builderIsValid(v: BuilderValue): string {
   if (!v.name.trim()) return 'Give the policy a name.'
-  if (v.scope_kind !== 'global' && !v.scope_id) return `Choose the ${v.scope_kind === 'category_except' ? 'category to exclude' : v.scope_kind}.`
+  if (v.scope_kind !== 'global' && !v.scope_id) return `Choose the ${v.scope_kind}.`
   return ''
 }
 
@@ -526,200 +489,6 @@ function OptNum({ label, value, onChange, min, max, hint }: { label: string; val
       </label>
       {value !== undefined ? <Field label="" type="number" min={min} max={max} value={String(value)} onChange={(e) => onChange(Number(e.target.value))} hint={hint} /> : null}
     </div>
-  )
-}
-
-// ─── Random reward cards ─────────────────────────────────────────────────────
-
-function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChange: (b: RandomRewardBody) => void }) {
-  const { mediaBase } = useAuth()
-  const bannerRef = useRef<HTMLInputElement>(null)
-  const [bannerBusy, setBannerBusy] = useState(false)
-  const [bannerErr, setBannerErr] = useState('')
-  const tiers = body.tiers
-  const setTiers = (t: RandomRewardTier[] | undefined) => {
-    const next = { ...body }
-    if (t === undefined) delete next.tiers
-    else next.tiers = t
-    onChange(next)
-  }
-  const totalWeight = (tiers || []).reduce((s, t) => s + (t.weight || 0), 0)
-  const expectedBps = totalWeight > 0 ? Math.round((tiers || []).reduce((s, t) => s + (t.bps || 0) * (t.weight || 0), 0) / totalWeight) : 0
-  const setField = <K extends keyof RandomRewardBody>(k: K, v: RandomRewardBody[K]) => {
-    const next = { ...body }
-    if (v === undefined) delete next[k]
-    else next[k] = v
-    onChange(next)
-  }
-  const bannerPreview = body.banner_key ? mediaUrl(mediaBase, body.banner_key) : ''
-  const uploadBanner = async (file: File) => {
-    setBannerBusy(true)
-    setBannerErr('')
-    const ext = (file.name.split('.').pop() || 'png').toLowerCase()
-    const r = await putBytes<{ key: string; mime: string }>(
-      `/v1/admin/gifts/upload?kind=banner&ext=${encodeURIComponent(ext)}`,
-      file,
-      file.type || 'image/png',
-    )
-    setBannerBusy(false)
-    if (!r.ok) {
-      setBannerErr(r.message)
-      return
-    }
-    setField('banner_key', r.data.key)
-  }
-  return (
-    <>
-      <Card title="2 · The weighted draw">
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 10 }}>
-          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
-            <input type="checkbox" checked={tiers !== undefined} onChange={(e) => setTiers(e.target.checked ? [{ label: 'No win', bps: 0, weight: 80 }, { label: 'Win', bps: 2000, weight: 20 }] : undefined)} />
-            Set tiers here (otherwise inherit)
-          </label>
-          {tiers !== undefined && totalWeight > 0 ? (
-            <span className="status-pill" style={{ marginLeft: 'auto', background: 'var(--accent-soft)', color: 'var(--accent-hover)' }}>
-              expected return ≈ {pct(expectedBps)} of each gift's value
-            </span>
-          ) : null}
-        </div>
-        {tiers !== undefined ? (
-          <div style={{ display: 'grid', gap: 10 }}>
-            <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-              On every gift, one tier is drawn at random, weighted by "Weight". "Back" is the share of that gift's value paid to the sender as a bonus win (0% = no win this round).
-            </p>
-            <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-              The expected return above is the raw average of these tiers. What a sender is actually paid comes only out of the platform's own share of the gift — whatever the
-              Distribution policy for this scope leaves it — minus the floor in "Caps and limits". If the platform keeps 10% and the floor is 20%, every draw here pays zero no
-              matter what the tiers say.
-            </p>
-            {tiers.map((tier, i) => (
-              <div key={i} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 10, alignItems: 'end', padding: 10, border: '1px solid var(--line)', borderRadius: 8 }}>
-                <Field label="Label" value={tier.label || ''} onChange={(e) => setTiers(tiers.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} placeholder="e.g. Jackpot" />
-                <Field label="Back (%)" type="number" min={0} max={130} step={0.01} value={String((tier.bps || 0) / 100)} onChange={(e) => setTiers(tiers.map((x, j) => (j === i ? { ...x, bps: Math.round(Number(e.target.value) * 100) } : x)))} />
-                <Field label="Weight" type="number" min={1} value={String(tier.weight || 1)} onChange={(e) => setTiers(tiers.map((x, j) => (j === i ? { ...x, weight: Number(e.target.value) } : x)))} />
-                <Button type="button" size="sm" variant="ghost" onClick={() => setTiers(tiers.filter((_, j) => j !== i))}>
-                  Remove
-                </Button>
-              </div>
-            ))}
-            <div>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setTiers([...tiers, { label: '', bps: 0, weight: 10 }])}>
-                + Add a tier
-              </Button>
-            </div>
-          </div>
-        ) : null}
-      </Card>
-
-      <Card title="3 · Caps and limits">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-          <OptNum label="Max any one tier may pay (%)" value={body.max_bps === undefined ? undefined : body.max_bps / 100} onChange={(v) => setField('max_bps', v === undefined ? undefined : Math.round(v * 100))} min={0} max={130} hint="Hard ceiling, default 130%." />
-          <OptNum label="Platform always keeps at least (%)" value={body.platform_guard_bps === undefined ? undefined : body.platform_guard_bps / 100} onChange={(v) => setField('platform_guard_bps', v === undefined ? undefined : Math.round(v * 100))} min={0} max={100} hint="A win never dips into this floor of the gift's value. Default 20%." />
-          <OptNum label="Max winnings per sender per day (coins)" value={body.per_user_day_coins} onChange={(v) => setField('per_user_day_coins', v)} min={0} hint="0 / unset = no cap." />
-        </div>
-      </Card>
-
-      <Card title="4 · Judge a sender's gifts together (optional)">
-        <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>
-          Leave all four off and every gift is its own independent draw, exactly as above. Turn any of them on and the engine instead looks at everything one sender sent over
-          the window: it stops paying once they are far enough ahead, tops them up when they are far enough behind, and can hold small wins back to pay as one amount. Winnings
-          are still funded only by the platform's share of that sender's gifts, so a floor is honoured only as far as that share reaches.
-        </p>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-          <OptNum label="Window (days)" value={body.window_days} onChange={(v) => setField('window_days', v)} min={1} max={90} hint="How far back the band looks, today included. Default 1." />
-          <OptNum
-            label="Most a sender can win (% of what they sent)"
-            value={body.max_return_bps === undefined ? undefined : body.max_return_bps / 100}
-            onChange={(v) => setField('max_return_bps', v === undefined ? undefined : Math.round(v * 100))}
-            min={0}
-            max={1000}
-            hint="140 = they never end the window more than 40% up."
-          />
-          <OptNum
-            label="Most a sender can lose (% of what they sent)"
-            value={body.max_loss_bps === undefined ? undefined : body.max_loss_bps / 100}
-            onChange={(v) => setField('max_loss_bps', v === undefined ? undefined : Math.round(v * 100))}
-            min={0}
-            max={100}
-            hint="30 = later gifts top them up until they are no worse than 30% down."
-          />
-          <OptNum label="Hold winnings until they reach (coins)" value={body.accumulate_min_coins} onChange={(v) => setField('accumulate_min_coins', v)} min={0} hint="Pays one worthwhile amount instead of a few coins each gift. 0 / unset = pay every gift." />
-          <OptNum label="…or until this many gifts have passed" value={body.accumulate_min_gifts} onChange={(v) => setField('accumulate_min_gifts', v)} min={0} max={1000} hint="Whichever comes first, so a quiet sender's held winnings still arrive." />
-        </div>
-      </Card>
-
-      <Card title="5 · Tell the sender">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-          <Tri label="Notify the sender on a win" value={body.notify} onChange={(v) => setField('notify', v)} />
-          <Field
-            label="Win message"
-            value={body.message || ''}
-            onChange={(e) => setField('message', e.target.value || undefined)}
-            placeholder="Lucky! You won {coins} coins back on that gift."
-            hint={'Use "{coins}" for the amount. Blank = built-in message. This text sits in the banner empty bar.'}
-          />
-        </div>
-        <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-          <p style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Styled win banner (optional)</p>
-          <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>
-            Upload a PNG with a transparent circle on the left for the winner&apos;s face and an empty bar for the win
-            message. Turn Active on to show it in the live room (and to the sender). Off or missing image keeps the plain
-            toast — older apps ignore this entirely. Welcome joins and game wins use Settings →
-            App branding (same PNG shape).
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
-            <div>
-              <input
-                ref={bannerRef}
-                type="file"
-                accept="image/png,image/webp,image/jpeg,image/gif"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  e.target.value = ''
-                  if (f) void uploadBanner(f)
-                }}
-              />
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Button type="button" size="sm" variant="secondary" loading={bannerBusy} onClick={() => bannerRef.current?.click()}>
-                  {body.banner_key ? 'Replace image' : 'Upload banner'}
-                </Button>
-                {body.banner_key ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setField('banner_key', undefined)
-                      setField('banner_active', undefined)
-                    }}
-                  >
-                    Clear
-                  </Button>
-                ) : null}
-              </div>
-              {bannerErr ? <p style={{ color: 'var(--danger)', fontSize: 12, margin: '8px 0 0' }}>{bannerErr}</p> : null}
-              <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginTop: 10 }}>
-                <input
-                  type="checkbox"
-                  checked={!!body.banner_active}
-                  disabled={!body.banner_key}
-                  onChange={(e) => setField('banner_active', e.target.checked ? true : undefined)}
-                />
-                Active — show this banner on wins in this scope
-              </label>
-            </div>
-            {bannerPreview ? (
-              <img
-                src={bannerPreview}
-                alt=""
-                style={{ maxWidth: 280, maxHeight: 72, objectFit: 'contain', background: 'repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 12px 12px', borderRadius: 8 }}
-              />
-            ) : null}
-          </div>
-        </div>
-      </Card>
-    </>
   )
 }
 

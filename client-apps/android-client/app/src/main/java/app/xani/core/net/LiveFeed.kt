@@ -107,17 +107,6 @@ object LiveFeed {
     /** A gift reached or left this account: statements and totals move at once. */
     val gifting: SharedFlow<GiftingUserEvent> = _gifting
 
-    private val _paid = MutableSharedFlow<PaidChargeEvent>(
-        replay = 0,
-        // A per-minute call emits one frame a minute; a chatty thread one per
-        // message. Dropping the oldest only costs a stale "so far" figure.
-        extraBufferCapacity = 32,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
-
-    /** A paid message or call minute was charged on one of my chats (either side). */
-    val paid: SharedFlow<PaidChargeEvent> = _paid
-
     /** Connection state, so the thread header can say "Connecting…" honestly. */
     private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
@@ -230,7 +219,6 @@ object LiveFeed {
                         onVersion = { scope.launch { AppGate.refresh() } },
                         onReward = { _rewards.tryEmit(it) },
                         onGifting = { _gifting.tryEmit(it) },
-                        onPaid = { _paid.tryEmit(it) },
                     )
                 } finally {
                     synchronized(lock) { if (gen == generation) _connected.value = false }

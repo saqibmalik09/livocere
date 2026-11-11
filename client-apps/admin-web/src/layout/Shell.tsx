@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
-import { get } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { rolesApi, visibleRolesForContext, type RoleView } from '../lib/roles'
 
@@ -13,8 +12,8 @@ type NavLeaf = {
   anyOf?: string[]
   /** Visible to anyone holding at least one role membership. */
   membersOnly?: boolean
-  /** Show the pending-approvals badge, or the legacy-import pending count. */
-  badge?: 'approvals' | 'legacy'
+  /** Show the pending-approvals badge. */
+  badge?: 'approvals'
 }
 
 type NavGroup = {
@@ -24,9 +23,6 @@ type NavGroup = {
 }
 
 type NavEntry = ({ kind: 'link' } & NavLeaf) | ({ kind: 'group' } & NavGroup)
-
-/** Temporary legacy role import; same reach as the server route. */
-const LEGACY_ROLES_PERMS = ['admin.assign_roles', 'memberships.create', 'admin.manage_settings']
 
 /** Manager-oriented groups: related tools under one open/close parent. */
 const NAV: NavEntry[] = [
@@ -64,7 +60,6 @@ const NAV: NavEntry[] = [
     children: [
       { to: '/live-rewards', label: 'Health', perm: 'reward.view', end: true },
       { to: '/live-rewards/payouts', label: 'Payouts', perm: 'reward.view' },
-      { to: '/live-rewards/time', label: 'Time & payouts', perm: 'reward.view' },
       { to: '/live-rewards/stats', label: 'Daily · Weekly · Monthly', perm: 'reward.view' },
       { to: '/live-rewards/campaigns', label: 'Campaigns', perm: 'reward.view' },
       { to: '/live-rewards/findings', label: 'Findings', perm: 'reward.view' },
@@ -103,15 +98,6 @@ const NAV: NavEntry[] = [
     ],
   },
   {
-    // Its own entry, not a child of Levels or Money: this ladder is keyed on
-    // game winnings and pays its own rewards, separate from the gifting
-    // level ladders above.
-    kind: 'link',
-    to: '/game-ranking',
-    label: 'Game ranking',
-    anyOf: ['gamerank.manage', 'gamerank.view', 'admin.manage_settings'],
-  },
-  {
     kind: 'group',
     id: 'payouts',
     label: 'Money',
@@ -120,18 +106,6 @@ const NAV: NavEntry[] = [
       { to: '/withdrawals', label: 'Withdrawals', perm: 'finance.manage_withdrawals' },
       { to: '/payment-methods', label: 'Payment methods', perm: 'finance.manage_withdrawals' },
       { to: '/dollar-rates', label: 'Dollar rates', perm: 'finance.manage_coin_rates' },
-      {
-        to: '/settings/commission',
-        label: 'Role commissions',
-        // Same reach as other Money tools + settings admins: dedicated perm
-        // after migrate, or the finance/settings grants already on every console.
-        anyOf: ['commission.manage', 'finance.manage_withdrawals', 'admin.manage_settings'],
-      },
-      {
-        to: '/settings/paid-contact',
-        label: 'Paid chat & calls',
-        anyOf: ['paid_contact.manage', 'finance.manage_withdrawals', 'admin.manage_settings'],
-      },
     ],
   },
   {
@@ -142,38 +116,7 @@ const NAV: NavEntry[] = [
       { to: '/sellers', label: 'Sellers', anyOf: ['sellers.manage', 'sellers.view'], end: true },
       { to: '/sellers/transactions', label: 'Transactions', anyOf: ['sellers.manage', 'sellers.view'] },
       { to: '/sellers/disputes', label: 'Disputes', anyOf: ['sellers.manage', 'sellers.view'] },
-      { to: '/sellers/payroll', label: 'Payroll', anyOf: ['sellers.manage', 'sellers.view'] },
       { to: '/settings/sellers', label: 'Settings', anyOf: ['sellers.manage', 'admin.manage_settings'] },
-    ],
-  },
-  {
-    kind: 'group',
-    id: 'transfers',
-    label: 'Transfers',
-    children: [
-      { to: '/transfers', label: 'Transactions', anyOf: ['transfer.manage', 'transfer.view'], end: true },
-      { to: '/transfers/disputes', label: 'Disputes', anyOf: ['transfer.manage', 'transfer.view'] },
-      { to: '/settings/transfer', label: 'Settings', anyOf: ['transfer.manage', 'admin.manage_settings'] },
-    ],
-  },
-  {
-    kind: 'group',
-    id: 'creator',
-    label: 'Creator rewards',
-    children: [
-      { to: '/creator', label: 'Overview', anyOf: ['creator.manage', 'creator.view'], end: true },
-      { to: '/creator/rules', label: 'Rules', anyOf: ['creator.manage', 'creator.view'] },
-      { to: '/creator/rewards', label: 'Rewards', anyOf: ['creator.manage', 'creator.view'] },
-      { to: '/settings/creator', label: 'Settings', anyOf: ['creator.manage', 'admin.manage_settings'] },
-    ],
-  },
-  {
-    kind: 'group',
-    id: 'exchange',
-    label: 'Exchange',
-    children: [
-      { to: '/exchanges', label: 'Transactions', anyOf: ['exchange.manage', 'exchange.view'], end: true },
-      { to: '/settings/exchange', label: 'Settings', anyOf: ['exchange.manage', 'admin.manage_settings'] },
     ],
   },
   {
@@ -182,8 +125,6 @@ const NAV: NavEntry[] = [
     label: 'Organization',
     children: [
       { to: '/approvals', label: 'Approvals', anyOf: ['requests.approve', 'requests.view'], badge: 'approvals' },
-      { to: '/faces', label: 'Face verification', perm: 'faces.review' },
-      { to: '/legacy-roles', label: 'Legacy roles', anyOf: LEGACY_ROLES_PERMS, badge: 'legacy' },
       { to: '/members', label: 'Members', perm: 'memberships.view' },
       { to: '/roles', label: 'Roles', perm: 'roles.view' },
       { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },
@@ -235,11 +176,8 @@ export function Shell() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadOpenGroups)
   const [accountOpen, setAccountOpen] = useState(false)
   const [pending, setPending] = useState(0)
-  const [legacyPending, setLegacyPending] = useState(0)
   const [roles, setRoles] = useState<RoleView[]>([])
-  const [navQuery, setNavQuery] = useState('')
   const accountRef = useRef<HTMLDivElement>(null)
-  const navSearchRef = useRef<HTMLInputElement>(null)
   const user = session?.user
   const face = mediaUrl(mediaBase, user?.avatar_url || '')
   const memberships = session?.memberships || []
@@ -265,29 +203,6 @@ export function Shell() {
       window.clearInterval(id)
     }
   }, [canApprove, active?.membership_id, location.pathname])
-
-  // Legacy-import badge: requests still pending with their upline. One light
-  // summary read on entry and every two minutes, only while the import is on,
-  // and only for people who can open the page. Goes away with the import.
-  const canLegacy = LEGACY_ROLES_PERMS.some(can)
-  useEffect(() => {
-    if (!canLegacy) {
-      setLegacyPending(0)
-      return
-    }
-    let cancelled = false
-    const tick = async () => {
-      const r = await get<{ enabled: boolean; by_state?: Record<string, number> }>('/v1/admin/legacy-roles')
-      if (cancelled) return
-      setLegacyPending(r.ok && r.data.enabled ? r.data.by_state?.requested || 0 : 0)
-    }
-    void tick()
-    const id = window.setInterval(() => void tick(), 120_000)
-    return () => {
-      cancelled = true
-      window.clearInterval(id)
-    }
-  }, [canLegacy, location.pathname])
 
   // Dynamic "Roles" nav: one entry per role in the current context, refreshed
   // when the acting membership changes. Only loaded for people who can browse
@@ -346,26 +261,17 @@ export function Shell() {
   }, [accountOpen])
 
   const entries = useMemo(() => {
-    const q = navQuery.trim().toLowerCase()
-    const match = (label: string) => !q || label.toLowerCase().includes(q)
-
     const base = NAV.map((entry) => {
       if (entry.kind === 'link') {
-        return leafVisible(entry, can, hasMembership) && match(entry.label) ? entry : null
+        return leafVisible(entry, can, hasMembership) ? entry : null
       }
-      // Group matches when its title or any visible child matches — keep only
-      // the matching children so search stays tight.
-      const children = entry.children.filter(
-        (c) => leafVisible(c, can, hasMembership) && (match(c.label) || match(entry.label)),
-      )
+      const children = entry.children.filter((c) => leafVisible(c, can, hasMembership))
       if (children.length === 0) return null
       return { ...entry, children }
     }).filter(Boolean) as NavEntry[]
 
     if (canBrowseRoles) {
-      const visible = visibleRolesForContext(roles, active, canPlatform).filter(
-        (r) => match(r.title) || match(r.slug) || match('Roles'),
-      )
+      const visible = visibleRolesForContext(roles, active, canPlatform)
       if (visible.length > 0) {
         const group: NavEntry = {
           kind: 'group',
@@ -382,7 +288,7 @@ export function Shell() {
       }
     }
     return base
-  }, [can, hasMembership, canBrowseRoles, roles, active, canPlatform, navQuery])
+  }, [can, hasMembership, canBrowseRoles, roles, active, canPlatform])
 
   const renderLabel = (leaf: NavLeaf) => (
     <span className="admin-nav-label">
@@ -390,11 +296,6 @@ export function Shell() {
       {leaf.badge === 'approvals' && pending > 0 ? (
         <span className="admin-nav-badge" aria-label={`${pending} pending`}>
           {pending > 99 ? '99+' : pending}
-        </span>
-      ) : null}
-      {leaf.badge === 'legacy' && legacyPending > 0 ? (
-        <span className="admin-nav-badge" aria-label={`${legacyPending} pending`}>
-          {legacyPending > 99 ? '99+' : legacyPending}
         </span>
       ) : null}
     </span>
@@ -430,39 +331,7 @@ export function Shell() {
           </button>
         </div>
 
-        {!collapsed ? (
-          <div className="admin-nav-search">
-            <input
-              ref={navSearchRef}
-              type="search"
-              className="admin-nav-search-input"
-              placeholder="Search menu…"
-              value={navQuery}
-              onChange={(e) => setNavQuery(e.target.value)}
-              aria-label="Search sidebar menu"
-              autoComplete="off"
-              spellCheck={false}
-            />
-            {navQuery ? (
-              <button
-                type="button"
-                className="admin-nav-search-clear"
-                aria-label="Clear search"
-                onClick={() => {
-                  setNavQuery('')
-                  navSearchRef.current?.focus()
-                }}
-              >
-                ✕
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
         <nav className="admin-nav">
-          {entries.length === 0 && navQuery.trim() ? (
-            <div className="admin-nav-empty">No menu items match “{navQuery.trim()}”.</div>
-          ) : null}
           {entries.map((entry) => {
             if (entry.kind === 'link') {
               return (
@@ -484,9 +353,7 @@ export function Shell() {
                 ? location.pathname + location.search === c.to
                 : location.pathname === c.to || location.pathname.startsWith(c.to + '/'),
             )
-            // Searching: expand every matching group so hits are visible without
-            // an extra click. Otherwise keep the user's open/close preference.
-            const expanded = !!navQuery.trim() || childActive || !!openGroups[entry.id]
+            const expanded = childActive || !!openGroups[entry.id]
 
             // Rail mode: flatten children so icons/titles still work.
             if (collapsed) {

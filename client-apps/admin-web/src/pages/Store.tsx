@@ -3,7 +3,6 @@ import { del, get, patch, post, putBytes } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field, TextArea } from '../ui/Field'
-import { IMAGE_PLUS_SVGA_ACCEPT, MediaAsset } from '../ui/MediaAsset'
 import { PageLoader } from '../ui/Loader'
 
 type StoreCat = {
@@ -704,9 +703,7 @@ function ItemsPanel({ category }: { category: StoreCat }) {
                 onClick={() => startEdit(row)}
               >
                 <div className="sticker-thumb">
-                  {row.item.preview_key ? (
-                    <MediaAsset url={mediaUrl(mediaBase, row.item.preview_key)} mime={row.item.preview_mime} maxEdge={80} />
-                  ) : null}
+                  {row.item.preview_key ? <img src={mediaUrl(mediaBase, row.item.preview_key)} alt="" /> : null}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>{row.item.title}</div>
@@ -845,21 +842,18 @@ function ItemsPanel({ category }: { category: StoreCat }) {
             </div>
             <div className="brand-pick">
               <span className="brand-label">Preview image (shop card)</span>
-              <span className="muted" style={{ fontSize: 11 }}>
-                JPEG, PNG, WebP, GIF, SVG or SVGA.
-              </span>
               <button
                 type="button"
                 className="brand-thumb brand-thumb-lg"
                 onClick={() => previewRef.current?.click()}
                 disabled={busy}
               >
-                {previewUrl ? <MediaAsset url={previewUrl} mime={previewMime} maxEdge={144} /> : <span>Click to set</span>}
+                {previewUrl ? <img src={previewUrl} alt="" /> : <span>Click to set</span>}
               </button>
               <input
                 ref={previewRef}
                 type="file"
-                accept={IMAGE_PLUS_SVGA_ACCEPT}
+                accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
                 hidden
                 onChange={(e) => void onPreviewPick(e.target.files?.[0] || null)}
               />
@@ -870,17 +864,9 @@ function ItemsPanel({ category }: { category: StoreCat }) {
                 {assetKey ? 'Replace file' : 'Upload file'}
               </Button>
               {assetKey ? (
-                <>
-                  <span className="muted" style={{ fontSize: 12 }}>
-                    {assetName} · {assetMime || 'file'}
-                  </span>
-                  <MediaAsset
-                    url={mediaUrl(mediaBase, assetKey)}
-                    mime={assetMime}
-                    className="thumb-lg"
-                    maxEdge={192}
-                  />
-                </>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  {assetName} · {assetMime || 'file'}
+                </span>
               ) : (
                 <span className="muted" style={{ fontSize: 12 }}>
                   PNG / WebP for static, SVGA / Lottie JSON / MP4 for animated.

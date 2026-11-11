@@ -3,21 +3,33 @@ package app.xani.feature.gift
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.net.LiveEnterEvent
 import app.xani.feature.call.LiveSession
 import app.xani.feature.social.AssetAnimation
+import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
+import app.xani.ui.components.XaniText
+import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -41,15 +53,14 @@ private const val ENTRANCE_STALE_MS = 20_000L
 /**
  * Someone wearing an entrance effect walks in (the host's plays on go-live
  * too): their effect holds the broadcast for the item's own duration — five
- * seconds when the dashboard sets none — with the item's sound, one arrival
- * at a time. The join wording lives on [WelcomeOverlay] ("has joined the
- * room") so this layer never draws a second "{name} joined" chip. A burst of
- * arrivals queues a handful and sheds the rest; replayed or stale frames are
- * dropped, so each entrance plays exactly once. Nothing here takes pointer
- * input; taps fall through to the room chrome like they do through gifts.
+ * seconds when the dashboard sets none — with a "Name joined" chip and the
+ * item's sound, one arrival at a time. A burst of arrivals queues a handful
+ * and sheds the rest; replayed or stale frames are dropped, so each entrance
+ * plays exactly once. Nothing here takes pointer input; taps fall through to
+ * the room chrome like they do through gifts.
  */
 @Composable
-internal fun EntranceOverlay(roomId: Long, @Suppress("UNUSED_PARAMETER") copy: Copy, modifier: Modifier = Modifier) {
+internal fun EntranceOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
     var playing by remember { mutableStateOf<LiveEnterEvent?>(null) }
     LaunchedEffect(roomId) {
         val lane = Channel<LiveEnterEvent>(capacity = 6, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -111,5 +122,30 @@ internal fun EntranceOverlay(roomId: Long, @Suppress("UNUSED_PARAMETER") copy: C
                 .padding(rdp(24)),
             maxEdge = 1080,
         )
+        val name = ev.user.fullName.ifBlank { ev.user.username }.ifBlank { "…" }
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = rdp(220))
+                .graphicsLayer {
+                    alpha = enter.value
+                    translationY = (1f - enter.value) * 40f
+                }
+                .clip(RoundedCornerShape(rdp(22)))
+                .background(Brush.horizontalGradient(listOf(Color(0xCC7C3AED), Color(0x99EC4899))))
+                .padding(start = rdp(4), end = rdp(14), top = rdp(4), bottom = rdp(4)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+        ) {
+            PersonAvatar(ev.user.id, name, ev.user.avatarUrl, rdp(30), frameUrl = ev.user.frameUrl, frameMime = ev.user.frameMime)
+            XaniText(
+                copy.t(Copy.LiveEntranceJoined, "name" to name),
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 13f,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

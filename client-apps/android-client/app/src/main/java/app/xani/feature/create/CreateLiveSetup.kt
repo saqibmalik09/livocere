@@ -62,14 +62,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.xani.core.lens.Beauty
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCatalog
 import app.xani.core.lens.LensTray
 import app.xani.core.lens.lensTrayScrim
+import app.xani.core.net.RewardEligibility
 import app.xani.core.net.StageData
-import app.xani.feature.call.LiveWash
 import app.xani.feature.call.rememberCallPermissions
-import app.xani.feature.home.RoomPassword
 import app.xani.feature.inbox.CameraPreview
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -108,10 +108,9 @@ private val TitleSuggestions = listOf(
     "Fan appreciation stream",
 )
 
-// One palette with the in-room background sheet: the colour picked here is
-// the same swatch the host can move to mid-broadcast, and the first six are
-// the original set so nothing a host knows disappears.
-private val BannerTints: List<Long> = LiveWash.Palette
+private val BannerTints = listOf(
+    0xFF7C3AEDL, 0xFFEC4899L, 0xFF06B6D4L, 0xFFF59E0BL, 0xFF10B981L, 0xFF6366F1L,
+)
 
 /**
  * UpdatedFigma Live setup: lavender light form → seat arrange (audio) → live room.
@@ -152,12 +151,12 @@ internal fun CreateLiveFlow(
         else -> 0
     }
     val audioReady = broadcast == LiveBroadcast.Audio && resolvedSeats > 0
-    // The server refuses a private room unless the password is exactly 5 characters; gate it here.
-    val passwordOk = audience != LiveAudience.Private || RoomPassword.isValid(password)
+    // A private room without a password is refused by the server; gate it here.
+    val passwordOk = audience != LiveAudience.Private || password.isNotBlank()
     val canGoVideo = broadcast == LiveBroadcast.Video && passwordOk
     val canNextAudio = audioReady && passwordOk
-    // Reward criteria are deliberately NOT shown here: standing lives in My
-    // Rewards (campaign cards), and the in-live HUD keeps its own line.
+    // "Will this live earn rewards?" — asked per broadcast type, shown under the button.
+    val rewards = rememberRewardEligibility(isVideo = broadcast == LiveBroadcast.Video, live = false)
 
     fun buildConfig(isVideo: Boolean) = LiveRoomConfig(
         isVideo = isVideo,
@@ -224,6 +223,7 @@ internal fun CreateLiveFlow(
                 },
                 canGoVideo = canGoVideo,
                 canNextAudio = canNextAudio,
+                rewards = rewards,
                 front = frontCam,
                 // Off the moment the room page takes over: the broadcast bridge
                 // preview is about to open the same sensor, and two clients on
@@ -260,6 +260,7 @@ private fun LiveSetupForm(
     onPickCover: (Uri) -> Unit,
     canGoVideo: Boolean,
     canNextAudio: Boolean,
+    rewards: RewardEligibility?,
     front: Boolean,
     previewOn: Boolean,
     onClose: () -> Unit,
@@ -570,7 +571,7 @@ private fun LiveSetupForm(
                     ) {
                         BasicTextField(
                             value = password,
-                            onValueChange = { onPassword(RoomPassword.limit(it)) },
+                            onValueChange = { onPassword(it.take(32)) },
                             textStyle = Type.Label.copy(color = CreateTokens.LiveInk),
                             cursorBrush = SolidColor(CreateTokens.LiveAccent),
                             modifier = Modifier.fillMaxWidth(),
@@ -609,6 +610,7 @@ private fun LiveSetupForm(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, CreateTokens.LiveSetupBg)))
                     .padding(horizontal = rdp(18), vertical = rdp(14)),
             ) {
+                RewardEligibilityChip(copy, rewards)
                 val enabled = if (isVideo) canGoVideo else canNextAudio
                 Box(
                     Modifier
@@ -643,9 +645,11 @@ private fun LiveSetupForm(
 /**
  * The viewfinder before Go Live: a rounded card with the camera through
  * [Lens.live] and the full effect tray riding the picture's lower edge,
- * Beauty category first. Auto is the [LensState] default (Off stays one tap
- * away). Camera permission is asked here (it was previously asked at Go LIVE;
- * answering now means the room opens without a dialog in the way).
+ * Beauty category first so Auto is one tap away. Until the host has chosen
+ * anything, Auto is the starting point — a host expects to look finished
+ * before being seen, and Off stays one tap away. Camera permission is asked
+ * here (it was previously asked at Go LIVE; answering now means the room
+ * opens without a dialog in the way).
  */
 @Composable
 private fun LiveSetupPreview(copy: Copy, front: Boolean, enabled: Boolean) {
@@ -659,6 +663,13 @@ private fun LiveSetupPreview(copy: Copy, front: Boolean, enabled: Boolean) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camOk = it }
     LaunchedEffect(enabled) {
         if (enabled && !camOk) ask.launch(Manifest.permission.CAMERA)
+    }
+    // One write, only while nothing was chosen; a host's own pick (including
+    // Off) is never overridden, and the room resets the controller on end.
+    LaunchedEffect(Unit) {
+        if (Lens.live.value.beauty == Beauty.Off) {
+            LensCatalog.beautyPreset("b.auto")?.let { Lens.live.setBeauty(it.beauty) }
+        }
     }
     Box(
         Modifier

@@ -75,46 +75,9 @@ if (!Regex("""\d{1,4}\.\d{1,3}\.\d{1,3}""").matches(appVersion)) {
     )
 }
 
-/**
- * Play upload signing. `keystore.properties` (android-client root, gitignored,
- * one per brand — see keystore.omni.properties / keystore.zevolive.properties
- * for the saved copies) names the upload keystore; when the file is absent a
- * release still builds, signed with the debug key, so a clean checkout works.
- * Read through `providers` for the same configuration-cache reason as brands.
- */
-val uploadKeystore: Map<String, String> = run {
-    val text = providers.fileContents(
-        rootProject.layout.projectDirectory.file("keystore.properties"),
-    ).asText.orNull.orEmpty()
-    text.lineSequence()
-        .map { it.trim() }
-        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
-        .associate { line ->
-            val i = line.indexOf('=')
-            line.substring(0, i).trim() to line.substring(i + 1).trim()
-        }
-}
-
 val rtcEnabled = brand("XANI_RTC", "0") == "1"
 val googleWebClientIdDebug = brand("GOOGLE_WEB_CLIENT_ID", "")
 val googleWebClientIdRelease = brand("GOOGLE_WEB_CLIENT_ID_RELEASE", googleWebClientIdDebug)
-
-// Snap Camera Kit (free; no MAU fees). Brand-specific credentials live in
-// gradle.properties like the Google client id — never in source, never ported
-// across brands. Empty values disable the integration and every camera takes
-// the in-house beauty path, so a brand without a Snap app still builds and runs.
-// Staging token draws Snap's watermark; the production token (after Snap's app
-// review) is used for release builds when present.
-val snapApiTokenStaging = brand("SNAP_API_TOKEN_STAGING", "")
-val snapApiTokenProduction = brand("SNAP_API_TOKEN_PRODUCTION", snapApiTokenStaging)
-val snapLensGroupId = brand("SNAP_LENS_GROUP_ID", "")
-val snapLensId = brand("SNAP_LENS_ID", "")
-// Flip once Snap's app review (free, ~1-2 business days) approves the
-// production token, to see the final no-watermark build on a debug install
-// without also shipping release's minify/shrink. Defaults off so an
-// unreviewed brand's debug builds keep drawing the staging watermark, which
-// is the correct, ToS-compliant state pre-approval.
-val snapProductionInDebug = brand("SNAP_PRODUCTION_IN_DEBUG", "false").toBoolean()
 
 android {
     namespace = "app.xani"
@@ -137,11 +100,6 @@ android {
         // Overridden per buildType: debug package vs release app.xani.
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdDebug\"")
 
-        // Snap Camera Kit; token overridden per buildType (staging/production).
-        buildConfigField("String", "SNAP_API_TOKEN", "\"$snapApiTokenStaging\"")
-        buildConfigField("String", "SNAP_LENS_GROUP_ID", "\"$snapLensGroupId\"")
-        buildConfigField("String", "SNAP_LENS_ID", "\"$snapLensId\"")
-
         // Custom-scheme deep links (scheme://join/…, scheme://u/…). Domain for
         // https share links comes from /v1/config (dashboard Website URL) — never
         // baked here, so a domain move needs no APK rebuild.
@@ -163,17 +121,6 @@ android {
     // shipped one without a duplicate-resource clash; absent = shipped icon.
     listOf("debug", "release", "benchmark").forEach { sourceSets.maybeCreate(it).res.srcDir("brand/res") }
 
-    signingConfigs {
-        if (uploadKeystore.isNotEmpty()) {
-            create("release") {
-                storeFile = rootProject.file(uploadKeystore.getValue("storeFile"))
-                storePassword = uploadKeystore["storePassword"]
-                keyAlias = uploadKeystore["keyAlias"]
-                keyPassword = uploadKeystore["keyPassword"]
-            }
-        }
-    }
-
     buildTypes {
         debug {
             // Lets a debug build sit alongside a store build on the same device, which
@@ -181,11 +128,6 @@ android {
             applicationIdSuffix = ".debug"
             isPseudoLocalesEnabled = false
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdDebug\"")
-            buildConfigField(
-                "String",
-                "SNAP_API_TOKEN",
-                "\"${if (snapProductionInDebug) snapApiTokenProduction else snapApiTokenStaging}\"",
-            )
         }
 
         release {
@@ -196,14 +138,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Signed with the brand's Play upload key when keystore.properties
-            // is present; falls back to debug signing on a clean checkout so a
-            // sideload/share APK still builds.
-            signingConfig = signingConfigs.getByName(
-                if (uploadKeystore.isEmpty()) "debug" else "release",
-            )
+            // Installable release APK for sideload/share. Swap to a Play upload
+            // keystore before store submission (keystore.properties + signingConfigs.release).
+            signingConfig = signingConfigs.getByName("debug")
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdRelease\"")
-            buildConfigField("String", "SNAP_API_TOKEN", "\"$snapApiTokenProduction\"")
         }
 
         /**
@@ -274,33 +212,10 @@ dependencies {
     // Lottie for gift animations uploaded as JSON (SVGA has its own player).
     implementation("com.airbnb.android:lottie-compose:6.5.2")
 
-    // AndroidSVG: rasterises the SVG frames/banners/stickers the dashboard
-    // accepts into a bitmap for ImageLoader (core/media/SvgRaster.kt). Apache
-    // 2.0, 222 KB of classes, zero transitive dependencies, no native libs,
-    // and no init of its own — the classes load the first time a phone
-    // actually decodes an SVG, never at startup.
-    implementation("com.caverock:androidsvg-aar:1.4")
-
     // Bundled ML Kit: face mesh + selfie mask for Xani Lens. No download, works
     // offline. The GPU pipeline is a no-op without these, never a crash.
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
-
-    // MediaPipe Face Landmarker: the AR-effects-grade tracker (GPU delegate,
-    // 478 3D landmarks, LIVE_STREAM mode) that keeps masks locked to fast head
-    // movement where ML Kit's contour detector lags. Bundled model lives at
-    // assets/face_landmarker.task. LensTracking falls back to ML Kit at
-    // runtime if this ever fails to load, so removing the dep/model is still
-    // safe and never a crash.
-    implementation("com.google.mediapipe:tasks-vision:0.10.26.1")
-
-    // Snap Camera Kit: Snapchat's beauty/AR engine (free, no MAU fees). Used
-    // headless — camera Surface in, beautified Surface out — by
-    // core/lens/snap/SnapBeauty.kt; inert without brand credentials above.
-    implementation("com.snap.camerakit:camerakit:1.50.0")
-    // "Powered by Snapchat" mark (optional for a mobile app, but on the
-    // production-review checklist) — see core/lens/snap/SnapAttribution.kt.
-    implementation("com.snap.camerakit:support-snap-attribution:1.50.0")
 
     // Installs the merged baseline profile (ours from src/main/baseline-prof.txt plus
     // the ones shipped inside the Compose artifacts) on API 26-30, where the platform

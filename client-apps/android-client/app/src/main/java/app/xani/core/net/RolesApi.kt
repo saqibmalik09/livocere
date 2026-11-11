@@ -307,17 +307,11 @@ data class FormFieldData(
 }
 
 @Immutable
-data class ApplicationFormData(
-    val role: RoleBrief,
-    val fields: List<FormFieldData>,
-    /** The role demands face verification before applying (server-enforced). */
-    val faceRequired: Boolean = false,
-) {
+data class ApplicationFormData(val role: RoleBrief, val fields: List<FormFieldData>) {
     companion object {
         fun from(json: JSONObject) = ApplicationFormData(
             role = RoleBrief.from(json.obj("role")),
             fields = json.objects("fields").map(FormFieldData::from),
-            faceRequired = json.bool("face_required"),
         )
     }
 }

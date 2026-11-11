@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -63,8 +64,6 @@ import app.xani.core.net.Xani
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
-import app.xani.feature.social.RoleTitlesMark
-import app.xani.feature.gamerank.GameRankPane
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.main.LocalFeedBottomReserve
@@ -174,10 +173,6 @@ fun ProfileScreen(
     // revalidated on every profile open and after every purchase / activation.
     val shelf by StoreShelfStore.state.collectAsState()
     var storeScope by remember { mutableStateOf(StoreScope.All) }
-    /** A seller action picked from the wallet; Coin sellers opens on it and backs out to the wallet. */
-    var walletSeller by remember { mutableStateOf<SellerEntry?>(null) }
-    /** Which program My Rewards opens on: "live" (the default) or "game". */
-    var rewardsMode by remember { mutableStateOf("live") }
     LaunchedEffect(signedIn?.user?.id) { StoreShelfStore.ensure(signedIn?.user?.id ?: 0L) }
     /** A grid cell opened full-screen. */
     var viewing by remember { mutableStateOf<PostData?>(null) }
@@ -292,11 +287,6 @@ fun ProfileScreen(
             "recharge" -> route = ProfileRoute.Recharge
             "seller_hub" -> route = ProfileRoute.SellerHub
             "coin_sellers" -> route = ProfileRoute.CoinSellers
-            "transfer" -> route = ProfileRoute.Transfer
-            "exchange" -> route = ProfileRoute.Exchange
-            "paid_contact" -> route = ProfileRoute.PaidContact
-            "commission" -> route = ProfileRoute.Commission
-            "team" -> route = ProfileRoute.Team
             "diamonds" -> route = ProfileRoute.Withdraw
             "help" -> {
                 helpTicketId = 0L
@@ -311,16 +301,7 @@ fun ProfileScreen(
             "moderation" -> route = ProfileRoute.Moderation
             "find_friends" -> route = ProfileRoute.FindFriends
             "live" -> route = ProfileRoute.MyLive
-            "rewards" -> {
-                rewardsMode = "live"
-                route = ProfileRoute.MyRewards
-            }
-            // The rank card on the profile: same screen, game tab.
-            "game_rank" -> {
-                rewardsMode = "game"
-                route = ProfileRoute.MyRewards
-            }
-            "face" -> route = ProfileRoute.Face
+            "rewards" -> route = ProfileRoute.MyRewards
         }
     }
 
@@ -331,7 +312,7 @@ fun ProfileScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(MeLook.Ground)
+            .background(ProfileTokens.Bg)
             // Edge swipe opens the drawer, the same gesture that closes it.
             // The grid takes vertical drags first; a horizontal pull that
             // starts inside the right-edge band reaches here untouched.
@@ -358,20 +339,20 @@ fun ProfileScreen(
                 )
             },
     ) {
-    LazyVerticalGrid(
+        LazyVerticalGrid(
             state = gridState,
-        columns = GridCells.Fixed(3),
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = bottom + rdp(8)),
-        horizontalArrangement = Arrangement.spacedBy(rdp(2)),
-        verticalArrangement = Arrangement.spacedBy(rdp(2)),
-    ) {
-        item(span = { GridItemSpan(3) }, key = "header") {
+            columns = GridCells.Fixed(3),
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(bottom = bottom + rdp(8)),
+            horizontalArrangement = Arrangement.spacedBy(rdp(2)),
+            verticalArrangement = Arrangement.spacedBy(rdp(2)),
+        ) {
+            item(span = { GridItemSpan(3) }, key = "header") {
                 ProfileHeader(
-                copy = copy,
-                handle = handle,
+                    copy = copy,
+                    handle = handle,
                     // Live memberships from the session: the role title(s) this
                     // account holds, refreshed with the access token.
                     roleTitles = signedIn?.access?.memberships
@@ -380,17 +361,17 @@ fun ProfileScreen(
                         ?.distinct()
                         .orEmpty(),
                     onRoles = { route = ProfileRoute.Roles },
-                snapshot = snapshot,
+                    snapshot = snapshot,
                     onVisits = { route = ProfileRoute.Visits },
                     status = snapshot.status,
                     whatsOnMind = copy.t(Copy.ProfileWhatsOnMind),
                     onOpenStatus = { statusSheet = true },
                     onPickPhoto = { photoSheet = true },
                     onHoldPhoto = { pictureOpen = true },
-                filter = filter,
-                onFilter = { filter = it },
-                sort = sort,
-                onSort = { sort = it },
+                    filter = filter,
+                    onFilter = { filter = it },
+                    sort = sort,
+                    onSort = { sort = it },
                     onDrawer = { drawer = true },
                     onEdit = { route = ProfileRoute.Edit },
                     onShare = { route = ProfileRoute.Share },
@@ -471,7 +452,6 @@ fun ProfileScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
                 passwordLoginActive = Xani.session.lastKnownUser?.passwordLoginActive == true,
-                regionName = Xani.session.lastKnownUser?.country?.name.orEmpty(),
                 onAction = { action ->
                     when (action) {
                         // Signing out may land on another saved account, so leave
@@ -481,7 +461,6 @@ fun ProfileScreen(
                             Xani.session.signOut()
                         }
                         "password" -> route = ProfileRoute.Password
-                        "delete_account" -> route = ProfileRoute.DeleteAccount
                         "txn" -> route = ProfileRoute.Transactions
                         "withdraw" -> route = ProfileRoute.Withdraw
                         "notifications" -> route = ProfileRoute.Notifications
@@ -492,8 +471,6 @@ fun ProfileScreen(
                         }
                         "terms" -> route = ProfileRoute.Terms
                         "find_friends" -> route = ProfileRoute.FindFriends
-                        "language" -> route = ProfileRoute.Language
-                        "region" -> route = ProfileRoute.Region
                         "switch" -> {
                             route = ProfileRoute.Home
                             accountSheet = true
@@ -505,14 +482,6 @@ fun ProfileScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Settings },
             )
-            ProfileRoute.Language -> LanguageScreen(
-                copy = copy,
-                onBack = { route = ProfileRoute.Settings },
-            )
-            ProfileRoute.Region -> RegionScreen(
-                copy = copy,
-                onBack = { route = ProfileRoute.Settings },
-            )
             ProfileRoute.Notifications -> NotificationSettingsScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Settings },
@@ -520,14 +489,6 @@ fun ProfileScreen(
             ProfileRoute.Password -> ProfilePasswordScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Settings },
-            )
-            ProfileRoute.DeleteAccount -> DeleteAccountScreen(
-                copy = copy,
-                onBack = { route = ProfileRoute.Settings },
-                onDeleted = { message ->
-                    toast = message
-                    route = ProfileRoute.Home
-                },
             )
             ProfileRoute.Stats -> ProfileStatsScreen(
                 copy = copy,
@@ -555,7 +516,6 @@ fun ProfileScreen(
             ProfileRoute.Withdraw -> WithdrawScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
-                onSellerPayroll = { route = ProfileRoute.SellerPayroll },
             )
             ProfileRoute.Balance -> BalanceScreen(
                 copy = copy,
@@ -563,25 +523,15 @@ fun ProfileScreen(
                 onRecharge = { route = ProfileRoute.Recharge },
                 onWithdraw = { route = ProfileRoute.Withdraw },
                 onHistory = { route = ProfileRoute.Transactions },
-                onTransfer = { route = ProfileRoute.Transfer },
-                onExchange = { route = ProfileRoute.Exchange },
-                onSeller = { picked ->
-                    walletSeller = picked
-                    route = ProfileRoute.CoinSellers
-                },
             )
             ProfileRoute.MyLive -> MyLiveScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
-                onRewards = {
-                    rewardsMode = "live"
-                    route = ProfileRoute.MyRewards
-                },
+                onRewards = { route = ProfileRoute.MyRewards },
             )
             ProfileRoute.MyRewards -> MyRewardsScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
-                initialMode = rewardsMode,
             )
             ProfileRoute.Recharge -> RechargeScreen(
                 copy = copy,
@@ -591,36 +541,7 @@ fun ProfileScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )
-            ProfileRoute.PaidContact -> app.xani.feature.paid.PaidContactScreen(
-                copy = copy,
-                onBack = { route = ProfileRoute.Home },
-            )
-            ProfileRoute.Commission -> app.xani.feature.commission.CommissionScreen(
-                copy = copy,
-                onBack = { route = ProfileRoute.Home },
-            )
-            ProfileRoute.Team -> app.xani.feature.team.TeamScreen(
-                copy = copy,
-                onBack = { route = ProfileRoute.Home },
-            )
             ProfileRoute.CoinSellers -> CoinSellersScreen(
-                copy = copy,
-                onBack = {
-                    route = if (walletSeller != null) ProfileRoute.Balance else ProfileRoute.Home
-                    walletSeller = null
-                },
-                entry = walletSeller,
-            )
-            ProfileRoute.SellerPayroll -> CoinSellersScreen(
-                copy = copy,
-                onBack = { route = ProfileRoute.Withdraw },
-                payrollOnly = true,
-            )
-            ProfileRoute.Transfer -> TransferScreen(
-                copy = copy,
-                onBack = { route = ProfileRoute.Home },
-            )
-            ProfileRoute.Exchange -> ExchangeScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )
@@ -656,10 +577,6 @@ fun ProfileScreen(
                 startRequestId = roleRequestId,
             )
             ProfileRoute.Moderation -> ModerationScreen(
-                copy = copy,
-                onBack = { route = ProfileRoute.Home },
-            )
-            ProfileRoute.Face -> FaceStatusScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )
@@ -806,25 +723,21 @@ private fun ProfileHeader(
     onBalance: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        // Reference sheet: the screen title on the left; the visitors eye,
-        // share, and the settings gear — which opens the same right-hand menu
-        // the hamburger did — on the right. The handle still switches accounts
-        // from the identity card below.
+        // Figma: foot · @handle · share + hamburger
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = rdp(20), end = rdp(12), top = rdp(14)),
+                .padding(start = rdp(20), end = rdp(20), top = rdp(14)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            XaniText(copy.t(Copy.TabProfile), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 24f)
-            Spacer(Modifier.weight(1f))
-            // Who has been looking at this profile: the eye and the count,
-            // straight into the visits list — behavior untouched.
+            // Top-left is who has been looking at this profile: the eye and the
+            // count, straight into the visits list. (It used to open a search
+            // field over the user's own grid, which is not a thing anybody was
+            // looking for on their own profile.)
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(rdp(16)))
-                    .background(MeLook.Card)
-                    .border(rdp(1), MeLook.CardLine, RoundedCornerShape(rdp(16)))
+                    .background(ProfileTokens.AccentSoft)
                     .pressable(onClick = onVisits)
                     .padding(horizontal = rdp(10), vertical = rdp(5)),
                 verticalAlignment = Alignment.CenterVertically,
@@ -838,187 +751,159 @@ private fun ProfileHeader(
                     fontSizeOverride = 13f,
                 )
             }
-            Spacer(Modifier.width(rdp(8)))
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .pressable(onClick = onSwitchAccounts)
+                    .padding(horizontal = rdp(6), vertical = rdp(4)),
+            ) {
+                XaniText(handle, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 16f)
+            }
+            Spacer(Modifier.weight(1f))
             Box(
                 modifier = Modifier
                     .size(rdp(34))
                     .clip(CircleShape)
-                    .background(MeLook.Card)
-                    .border(rdp(1), MeLook.CardLine, CircleShape)
+                    .background(ProfileTokens.Bg2)
+                    .border(rdp(1), ProfileTokens.Border, CircleShape)
                     .pressable(onClick = onShare),
                 contentAlignment = Alignment.Center,
             ) { ProfileIco.Share(ProfileTokens.Text, rdp(18)) }
-            Hit(onClick = onDrawer) { ProfileIco.Gear(ProfileTokens.Text) }
+            Spacer(Modifier.width(rdp(8)))
+            Hit(onClick = onDrawer) { ProfileIco.Hamburger(ProfileTokens.Text) }
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = rdp(16), end = rdp(16), top = rdp(12)),
+                .padding(start = rdp(24), end = rdp(24), top = rdp(18)),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // The identity card: picture, name and badges, handle, copyable id.
-            // Every tap it had keeps working — pick / hold on the picture, the
-            // handle switches accounts, the chevron opens Edit profile.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(20)))
-                    .background(MeLook.Card)
-                    .padding(rdp(14)),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(rdp(74))
-                            .background(ProfileTokens.AvatarRing, CircleShape)
-                            .padding(rdp(3)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        // Tap anywhere on the picture to change it; hold to see
-                        // it full size, as on anyone else's profile.
-                        MyAvatar(size = rdp(68), onPick = onPickPhoto, onHold = onHoldPhoto)
-                    }
-                    Column(Modifier.weight(1f).padding(start = rdp(12))) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-                        ) {
-                            XaniText(
-                                snapshot.displayName,
-                                Type.LabelBold,
-                                color = ProfileTokens.Text,
-                                fontSizeOverride = 18f,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            if (snapshot.verified) {
-                                ProfileIco.Verified(rdp(16))
-                            }
-                            // The badge this account wears — same store the live
-                            // surfaces read, so it is here from the first frame.
-                            val wornBadges by FrameStore.badges.collectAsState()
-                            wornBadges[ProfileStore.currentUserId]?.takeIf { it.url.isNotEmpty() }?.let { b ->
-                                NameBadge(b.url, b.mime, rdp(20))
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.padding(top = rdp(3)),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(rdp(4)),
-                        ) {
-                            LevelMark(snapshot.senderLevel, rdp(18))
-                            LevelMark(snapshot.receiverLevel, rdp(18))
-                        }
-
-                        Row(
-                            modifier = Modifier.padding(top = rdp(2)),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(rdp(4)),
-                        ) {
-                            // The handle keeps its one job: tapping it opens the
-                            // account switcher. The weight is only so a long
-                            // handle gives way to the copy square beside it
-                            // instead of pushing it off the card.
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .clip(RoundedCornerShape(rdp(8)))
-                                    .pressable(onClick = onSwitchAccounts)
-                                    .padding(vertical = rdp(2)),
-                            ) {
-                                XaniText(handle, Type.Caption, color = ProfileTokens.Sub)
-                            }
-                            // Copying the handle needs its own target, since the
-                            // handle's own tap is spoken for. Same clipboard
-                            // string and same tick as the handle pill elsewhere.
-                            CopyHandleIcon(
-                                copy = copy,
-                                username = snapshot.username,
-                                onCopied = onCopied,
-                            )
-                        }
-                        // Account id under the handle: support asks for it,
-                        // copy is one tap.
-                        CopyableUserId(
-                            copy = copy,
-                            userId = ProfileStore.currentUserId,
-                            onCopied = onCopied,
-                        )
-                    }
-                    // Into Edit profile, where the big Edit pill also goes.
-                    Hit(onClick = onEdit) { ProfileIco.Chevron(ProfileTokens.Muted, rdp(16)) }
-                }
-                if (roleTitles.isNotEmpty()) {
-                    // Current role title(s), each its own pill; tap anywhere on
-                    // the row opens the roles workspace. The shared mark draws
-                    // the pills so the profile and the live cards stay in step.
-                    RoleTitlesMark(
-                        roleTitles,
-                        dark = false,
-                        modifier = Modifier.padding(top = rdp(4)).pressable(onClick = onRoles),
-                    )
-                }
-                // The status line: it used to float over the picture; now it is
-                // the strip under the identity row — same write sheet on tap.
+            // Centred: the tooltip above is wider than the picture, and a Box
+            // sizes to its widest child, so without this the avatar sits at
+            // the left edge of the tooltip rather than under the middle of it.
+            Box(contentAlignment = Alignment.Center) {
+                // Room for the camera badge: the ring used to be only 3dp wider
+                // than the face, which clipped half the badge.
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = rdp(10))
+                        .size(rdp(108))
+                        .background(ProfileTokens.AvatarRing, CircleShape)
+                        .padding(rdp(3)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Tap anywhere on the picture (or the camera badge) to change
+                    // it; the new one is on screen before the upload finishes.
+                    // Hold to see it full size, as on anyone else's profile.
+                    MyAvatar(size = rdp(84), onPick = onPickPhoto, onHold = onHoldPhoto)
+                }
+                // Status tooltip floats over the avatar — tap opens the write sheet.
+                StatusTooltip(
+                    text = status.ifBlank { whatsOnMind },
+                    muted = status.isBlank(),
+                    onClick = onOpenStatus,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-32).dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier.padding(top = rdp(12)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+            ) {
+                XaniText(snapshot.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 20f)
+                if (snapshot.verified) {
+                    ProfileIco.Verified(rdp(16))
+                }
+                // The badge this account wears — same store the live surfaces read,
+                // persisted, so it is on the header from the first frame.
+                val wornBadges by FrameStore.badges.collectAsState()
+                wornBadges[ProfileStore.currentUserId]?.takeIf { it.url.isNotEmpty() }?.let { b ->
+                    NameBadge(b.url, b.mime, rdp(20))
+                }
+                LevelMark(snapshot.senderLevel, rdp(20))
+                LevelMark(snapshot.receiverLevel, rdp(20))
+            }
+
+            var handleFlash by remember { mutableStateOf(false) }
+            LaunchedEffect(handleFlash) {
+                if (!handleFlash) return@LaunchedEffect
+                kotlinx.coroutines.delay(700)
+                handleFlash = false
+            }
+            Box(
+                modifier = Modifier
+                    .padding(top = rdp(4))
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .background(Color.Transparent)
+                    .pressable(onClick = onSwitchAccounts)
+                    .padding(horizontal = rdp(8), vertical = rdp(2)),
+            ) {
+                XaniText(handle, Type.Caption, color = ProfileTokens.Sub)
+            }
+            // Account id under the handle: support asks for it, copy is one tap.
+            CopyableUserId(
+                copy = copy,
+                userId = ProfileStore.currentUserId,
+                onCopied = onCopied,
+                modifier = Modifier.padding(top = rdp(6)),
+            )
+            if (roleTitles.isNotEmpty()) {
+                // Current role title(s); tap opens the roles workspace.
+                Box(
+                    modifier = Modifier
+                        .padding(top = rdp(6))
                         .clip(RoundedCornerShape(rdp(12)))
-                        .background(MeLook.Ground)
-                        .pressable(onClick = onOpenStatus)
-                        .padding(horizontal = rdp(12), vertical = rdp(8)),
+                        .background(ProfileTokens.AccentSoft)
+                        .pressable(onClick = onRoles)
+                        .padding(horizontal = rdp(10), vertical = rdp(4)),
                 ) {
                     XaniText(
-                        status.ifBlank { whatsOnMind },
-                        Type.Caption,
-                        color = if (status.isBlank()) ProfileTokens.Sub else ProfileTokens.Text,
+                        roleTitles.joinToString(" · "),
+                        Type.LabelBold,
+                        color = ProfileTokens.AccentDeep,
                         fontSizeOverride = 12f,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 1,
                     )
                 }
             }
 
-            // The four counters, bare numbers over labels like the sheet; each
-            // still opens its own list.
-            Row(Modifier.fillMaxWidth().padding(top = rdp(10))) {
-                Stat(snapshot.following, copy.t(Copy.ProfileFollowing)) { onStats(ProfileStatsKind.Following) }
-                Stat(snapshot.followers, copy.t(Copy.ProfileFollowers)) { onStats(ProfileStatsKind.Followers) }
-                Stat(snapshot.sending, copy.t(Copy.ProfileSending)) { onStats(ProfileStatsKind.Sending) }
-                Stat(snapshot.receiving, copy.t(Copy.ProfileReceiving)) { onStats(ProfileStatsKind.Receiving) }
-            }
-
-            // Coins and diamonds as the sheet's two fruit-gradient cards; both
-            // still open the wallet.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = rdp(6)),
-                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+                    .padding(top = rdp(12))
+                    .border(width = rdp(1), color = ProfileTokens.Border, shape = RoundedCornerShape(0)),
             ) {
-                Wallet(snapshot.coins, copy.t(Copy.ProfileCoins), MeLook.CoinsA, MeLook.CoinsB, onBalance) {
-                    ProfileIco.Coin(Color.White, rdp(20))
-                }
-                Wallet(snapshot.diamonds, copy.t(Copy.ProfileDiamonds), MeLook.BeansA, MeLook.BeansB, onBalance) {
-                    ProfileIco.Diamond(Color.White, rdp(20))
-                }
+                Stat(snapshot.following, copy.t(Copy.ProfileFollowing), true) { onStats(ProfileStatsKind.Following) }
+                Stat(snapshot.followers, copy.t(Copy.ProfileFollowers), true) { onStats(ProfileStatsKind.Followers) }
+                Stat(snapshot.sending, copy.t(Copy.ProfileSending), true) { onStats(ProfileStatsKind.Sending) }
+                Stat(snapshot.receiving, copy.t(Copy.ProfileReceiving), false) { onStats(ProfileStatsKind.Receiving) }
             }
 
-            // Game winning level and progress to the next one. Draws nothing
-            // until an operator configures a ladder, so this adds no row for
-            // accounts on a console that does not run the feature. Tapping it
-            // opens the full ladder and reward history in My Rewards.
-            GameRankPane(copy, Modifier.padding(top = rdp(10)), onOpen = { onQuick("game_rank") })
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = rdp(10)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            ) {
+                Wallet(snapshot.coins, copy.t(Copy.ProfileCoins), onBalance) {
+                    ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(20))
+                }
+                Wallet(snapshot.diamonds, copy.t(Copy.ProfileDiamonds), onBalance) {
+                    ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(20))
+                }
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = rdp(10))
                     .clip(RoundedCornerShape(rdp(12)))
-                    .background(MeLook.Card)
-                    .border(rdp(1), MeLook.CardLine, RoundedCornerShape(rdp(12)))
+                    .background(ProfileTokens.Bg2)
+                    .border(rdp(1), ProfileTokens.Border, RoundedCornerShape(rdp(12)))
                     .padding(horizontal = rdp(14), vertical = rdp(10)),
             ) {
                 XaniText(snapshot.bio, Type.Caption, color = ProfileTokens.Sub)
@@ -1039,29 +924,19 @@ private fun ProfileHeader(
                 )
             }
 
-            // The colourful tile grid as one white card, like the sheet: first
-            // the account shortcuts (Wallet, Gifting record, My Live, My
-            // Rewards, My roles), then the store boxes — every tile and its
-            // destination exactly as before, none added, none removed.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = rdp(12))
-                    .clip(RoundedCornerShape(rdp(20)))
-                    .background(MeLook.Card)
-                    .padding(start = rdp(10), end = rdp(10), top = rdp(2), bottom = rdp(14)),
-            ) {
-                ProfileQuickRow(copy = copy, onAction = onQuick)
-                // Then the store: one box per active category, plus Free.
-                StoreShelfRow(copy = copy, shelf = shelf, now = System.currentTimeMillis(), onOpen = onStore)
-            }
+            // Store boxes: Frame · Badge · Entry · VIP · Free — one per active
+            // category, centered, each opening its own listing and "My …" tab.
+            // Account shortcuts moved out of the hamburger: Wallet / Coins,
+            // Gifting record, My Live, My Rewards, My roles.
+            ProfileQuickRow(copy = copy, onAction = onQuick)
+            // Then the store: one box per active category, plus Free.
+            StoreShelfRow(copy = copy, shelf = shelf, now = System.currentTimeMillis(), onOpen = onStore)
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = rdp(14))
-                .background(ProfileTokens.Bg)
                 .border(width = rdp(1), color = ProfileTokens.Border, shape = RoundedCornerShape(0)),
         ) {
             FilterTab(filter == ProfileFilter.Posts, { onFilter(ProfileFilter.Posts) }) { ProfileIco.GridTab(it) }
@@ -1074,7 +949,6 @@ private fun ProfileHeader(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ProfileTokens.Bg)
                     .padding(horizontal = rdp(16), vertical = rdp(8)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
@@ -1157,7 +1031,7 @@ private fun PostCell(
             // a still or a text post has no watch time, so it leads with likes.
             if (post.kind == "video") {
                 ProfileIco.Play(Color.White, rdp(10))
-            XaniText(post.views, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+                XaniText(post.views, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
             } else {
                 ProfileIco.HeartSmall(Color.White, rdp(10))
                 XaniText(post.likes, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
@@ -1208,58 +1082,88 @@ private fun formatClip(ms: Int): String {
 }
 
 @Composable
-private fun RowScope.Stat(value: String, label: String, onClick: () -> Unit) {
+private fun StatusTooltip(
+    text: String,
+    muted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .sizeIn(maxWidth = rdp(200))
+                .clip(RoundedCornerShape(rdp(14)))
+                .background(ProfileTokens.Text)
+                .pressable(onClick = onClick)
+                .padding(horizontal = rdp(12), vertical = rdp(7)),
+        ) {
+            XaniText(
+                text,
+                Type.Caption,
+                color = Color.White.copy(alpha = if (muted) 0.72f else 1f),
+                fontSizeOverride = 12f,
+                align = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // Speech-bubble tail pointing toward the avatar.
+        Box(
+            Modifier
+                .size(rdp(10))
+                .offset(y = (-3).dp)
+                .drawWithCache {
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(size.width / 2f, size.height)
+                        lineTo(0f, 0f)
+                        lineTo(size.width, 0f)
+                        close()
+                    }
+                    onDrawBehind {
+                        drawPath(path, ProfileTokens.Text)
+                    }
+                },
+        )
+    }
+}
+
+@Composable
+private fun RowScope.Stat(value: String, label: String, divider: Boolean, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .then(if (divider) Modifier.border(rdp(1), ProfileTokens.Border, RoundedCornerShape(0)) else Modifier)
+            .pressable(onClick = onClick)
+            .padding(vertical = rdp(10)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        XaniText(value, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 18f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(2)),
+        ) {
+            XaniText(label, Type.Caption, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
+            ProfileIco.Chevron(ProfileTokens.AccentDeep, rdp(11))
+        }
+    }
+}
+
+@Composable
+private fun RowScope.Wallet(value: String, label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .weight(1f)
             .clip(RoundedCornerShape(rdp(12)))
+            .background(ProfileTokens.Bg2)
+            .border(rdp(1), ProfileTokens.Border, RoundedCornerShape(rdp(12)))
             .pressable(onClick = onClick)
-            .padding(vertical = rdp(8)),
+            .padding(vertical = rdp(10)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        XaniText(value, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 17f)
-        XaniText(label, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 11f, maxLines = 1)
-    }
-}
-
-/** One gradient money card: label over the balance, the glyph in a frosted disc. */
-@Composable
-private fun RowScope.Wallet(
-    value: String,
-    label: String,
-    from: Color,
-    to: Color,
-    onClick: () -> Unit,
-    icon: @Composable () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .weight(1f)
-            .clip(RoundedCornerShape(rdp(18)))
-            .background(Brush.linearGradient(listOf(from, to)))
-            .pressable(onClick = onClick)
-            .padding(horizontal = rdp(14), vertical = rdp(13)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            XaniText(label, Type.LabelBold, color = Color.White.copy(alpha = 0.92f), fontSizeOverride = 12f)
-            XaniText(
-                value,
-                Type.LabelBold,
-                color = Color.White,
-                fontSizeOverride = 18f,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = rdp(2)),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(rdp(34))
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.26f)),
-            contentAlignment = Alignment.Center,
-        ) { icon() }
+        icon()
+        Spacer(Modifier.height(rdp(4)))
+        XaniText(value, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
+        XaniText(label, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 10f)
     }
 }
 
@@ -1269,8 +1173,8 @@ private fun Pill(label: String, modifier: Modifier, onClick: () -> Unit, leading
         modifier = modifier
             .height(rdp(38))
             .clip(RoundedCornerShape(rdp(10)))
-            .background(MeLook.Card)
-            .border(rdp(1), MeLook.CardLine, RoundedCornerShape(rdp(10)))
+            .background(ProfileTokens.Bg2)
+            .border(rdp(1), ProfileTokens.BorderStrong, RoundedCornerShape(rdp(10)))
             .pressable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -1341,19 +1245,4 @@ private fun Hit(onClick: () -> Unit, content: @Composable () -> Unit) {
             .pressable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
-}
-
-/**
- * The Me-home reskin palette (reference sheet): blush ground, white cards,
- * fruit-gradient money. Local to this screen on purpose — every other profile
- * surface keeps reading [ProfileTokens], so nothing else re-themes.
- */
-private object MeLook {
-    val Ground = Color(0xFFFBF1F4)
-    val Card = Color.White
-    val CardLine = Color(0xFFF4E3E9)
-    val CoinsA = Color(0xFFFFC53D)
-    val CoinsB = Color(0xFFFF9100)
-    val BeansA = Color(0xFFFF5E8E)
-    val BeansB = Color(0xFFFF2D73)
 }

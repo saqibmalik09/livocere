@@ -18,7 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.xani.core.net.LiveChatData
 import app.xani.feature.social.AssetAnimation
 import app.xani.feature.social.LevelMark
@@ -61,43 +60,16 @@ fun LiveChatLine(
     enterLabel: String = "",
     /** How a "leave" system line reads after the name ("has left the room"). */
     leaveLabel: String = "",
-    /**
-     * How a "gift" system line reads after the name. Arguments are the gift
-     * title (from [LiveChatData.text]) and the receiver's display name.
-     * Callers pass a localised [app.xani.i18n.Copy.LiveGiftSentLine].
-     */
-    giftLabel: ((String, String) -> String)? = null,
-    /**
-     * How a sticker aimed at someone reads ("sent @{to} a sticker"); the
-     * argument is the receiver's `@handle`. Callers pass a localised
-     * [app.xani.i18n.Copy.LiveStickerSentLine]. Null keeps the bare "@name" chip.
-     */
-    stickerLabel: ((String) -> String)? = null,
 ) {
     val name = m.user.fullName.ifBlank { m.user.username }.ifBlank { "…" }
-    val to = m.to?.let { p -> p.fullName.ifBlank { p.username } }?.takeIf { it.isNotBlank() }
-    // A sticker aimed at someone reads like a gift line — "sent @ali a
-    // sticker" — instead of a bare chip; the chip stays for callers that do
-    // not pass the wording.
-    val stickerLine = if (m.sticker != null && m.event.isEmpty() && m.text.isBlank() && m.to != null && stickerLabel != null) {
-        stickerLabel("@" + LiveMentions.handleOf(m.to))
-    } else null
     val body = when (m.event) {
         "like" -> likeLabel.ifBlank { "❤️" }
         "enter" -> enterLabel.ifBlank { "👋" }
         "leave" -> leaveLabel.ifBlank { "…" }
-        "gift" -> {
-            val gift = m.text.ifBlank { "gift" }
-            val toName = to.orEmpty()
-            giftLabel?.invoke(gift, toName)
-                ?: if (toName.isNotEmpty()) "sent $gift to $toName" else "sent $gift"
-        }
-        else -> stickerLine ?: m.text
+        else -> m.text
     }
-    // The "@who" chip doubles the name when the body already carries it: an
-    // @mention typed into the text, or the sticker wording above.
-    val chip = to != null && m.event != "gift" && stickerLine == null && !LiveMentions.bodyNames(m.text, m.to)
     val settled = m.id != 0L
+    val to = m.to?.let { p -> p.fullName.ifBlank { p.username } }?.takeIf { it.isNotBlank() }
     val gestures = if (onHold != null || onUser != null) {
         Modifier.combinedClickable(onClick = { onUser?.invoke() }, onLongClick = { if (settled) onHold?.invoke() })
     } else Modifier
@@ -127,28 +99,22 @@ fun LiveChatLine(
                 if (m.user.mod) {
                     XaniText("MOD", Type.LabelBold, color = Color(0xFF34D399), fontSizeOverride = 8f, modifier = Modifier.clip(RoundedCornerShape(rdp(4))).background(Color(0x3334D399)).padding(horizontal = rdp(4), vertical = rdp(1)))
                 }
-                if (chip && to != null) {
-                    XaniText("@$to", Type.LabelBold, color = LiveMentions.Ink, fontSizeOverride = nameSize, maxLines = 1)
+                if (to != null) {
+                    XaniText("@$to", Type.LabelBold, color = Color(0xFFA78BFA), fontSizeOverride = nameSize, maxLines = 1)
                 }
             }
             if (body.isNotEmpty()) {
-                val bodyColor = when (m.event) {
-                    "like" -> Color(0xFFF9A8D4)
-                    "enter" -> Color(0xFF6EE7B7)
-                    "leave" -> Color.White.copy(alpha = 0.55f)
-                    "gift" -> Color(0xFFFDE68A)
-                    else -> Color.White.copy(alpha = if (settled) 0.92f else 0.6f)
-                }
-                if (m.event.isEmpty() && '@' in body) {
-                    // Typed lines: every @mention in mention ink, the rest as
-                    // before (the style's size is scaled by XaniText like an override).
-                    XaniText(
-                        LiveMentions.annotate(body),
-                        Type.Caption.copy(color = bodyColor, fontSize = textSize.sp),
-                    )
-                } else {
-                    XaniText(body, Type.Caption, color = bodyColor, fontSizeOverride = textSize)
-                }
+                XaniText(
+                    body,
+                    Type.Caption,
+                    color = when (m.event) {
+                        "like" -> Color(0xFFF9A8D4)
+                        "enter" -> Color(0xFF6EE7B7)
+                        "leave" -> Color.White.copy(alpha = 0.55f)
+                        else -> Color.White.copy(alpha = if (settled) 0.92f else 0.6f)
+                    },
+                    fontSizeOverride = textSize,
+                )
             }
             m.sticker?.let { s ->
                 AssetAnimation(s.imageUrl, s.imageMime, Modifier.size(stickerSize), maxEdge = 240)

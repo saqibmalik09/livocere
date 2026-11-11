@@ -142,13 +142,7 @@ struct LiveRoomData: Decodable, Equatable {
     var live = true
     /// Coins gifted into the room so far.
     var giftCoins: Int64 = 0
-    /// Host asked the room to stay live if they leave.
-    var keepOpen = false
-    /// Host has left with keepOpen; others may still join.
-    var hostParked = false
-    private enum CodingKeys: String, CodingKey {
-        case id, hostId, kind, title, viewers, live, giftCoins, keepOpen, hostParked
-    }
+    private enum CodingKeys: String, CodingKey { case id, hostId, kind, title, viewers, live, giftCoins }
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -156,8 +150,6 @@ struct LiveRoomData: Decodable, Equatable {
         title = c.str(.title); viewers = c.int64(.viewers)
         live = (try? c.decodeIfPresent(Bool.self, forKey: .live)) ?? true
         giftCoins = c.int64(.giftCoins)
-        keepOpen = c.bool(.keepOpen)
-        hostParked = c.bool(.hostParked)
     }
 }
 
@@ -225,11 +217,7 @@ struct LiveStartData: Decodable {
     var time: LiveTimeView?
     /// The same go-live (client_id) was already open; this is that room, not a new one.
     var resumed = false
-    var keepOpenAllowed = false
-    var keepOpenRoleIds: [Int] = []
-    private enum CodingKeys: String, CodingKey {
-        case room, sfu, hlsUrl, reconnectGraceSeconds, heartbeatSeconds, time, resumed, keepOpenAllowed, keepOpenRoleIds
-    }
+    private enum CodingKeys: String, CodingKey { case room, sfu, hlsUrl, reconnectGraceSeconds, heartbeatSeconds, time, resumed }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         room = (try? c.decodeIfPresent(LiveRoomData.self, forKey: .room)) ?? LiveRoomData()
@@ -239,8 +227,6 @@ struct LiveStartData: Decodable {
         let h = Int(c.int64(.heartbeatSeconds)); heartbeatSeconds = h > 0 ? h : 15
         time = try? c.decodeIfPresent(LiveTimeView.self, forKey: .time)
         resumed = c.bool(.resumed)
-        keepOpenAllowed = c.bool(.keepOpenAllowed)
-        keepOpenRoleIds = ((try? c.decodeIfPresent([Int].self, forKey: .keepOpenRoleIds)) ?? []).filter { $0 > 0 }
     }
 }
 
@@ -249,14 +235,12 @@ struct LiveHeartbeatData: Decodable {
     var live = false
     /// Host / co-host: the ledger's running figure. Nil for viewers.
     var time: LiveTimeView?
-    var keepOpenRoleIds: [Int] = []
-    private enum CodingKeys: String, CodingKey { case room, live, time, keepOpenRoleIds }
+    private enum CodingKeys: String, CodingKey { case room, live, time }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         room = (try? c.decodeIfPresent(LiveRoomData.self, forKey: .room)) ?? LiveRoomData()
         live = c.bool(.live)
         time = try? c.decodeIfPresent(LiveTimeView.self, forKey: .time)
-        keepOpenRoleIds = ((try? c.decodeIfPresent([Int].self, forKey: .keepOpenRoleIds)) ?? []).filter { $0 > 0 }
     }
 }
 
@@ -292,7 +276,6 @@ enum CallEvent {
     case liveViewers(roomId: Int64, viewers: Int64)
     case liveGuest(roomId: Int64, sfu: RoomJoinData)
     case liveEnded(roomId: Int64, reason: String)
-    case liveKeepOpen(roomId: Int64, keepOpen: Bool, hostParked: Bool, keepOpenRoleIds: [Int])
     case liveChat(LiveChatData)
 
     static func decode(name: String, data: Data) -> CallEvent? {
@@ -346,24 +329,6 @@ enum CallEvent {
             return .liveGuest(roomId: f.roomId, sfu: sfu)
         case "live_ended":
             return fields().map { .liveEnded(roomId: $0.roomId, reason: $0.reason) }
-        case "live_keep_open":
-            struct KeepOpenFrame: Decodable {
-                var roomId: Int64 = 0
-                var keepOpen = false
-                var hostParked = false
-                var keepOpenRoleIds: [Int] = []
-                private enum CodingKeys: String, CodingKey { case roomId, keepOpen, hostParked, keepOpenRoleIds }
-                init(from decoder: Decoder) throws {
-                    let c = try decoder.container(keyedBy: CodingKeys.self)
-                    roomId = c.wireId(.roomId)
-                    keepOpen = c.bool(.keepOpen)
-                    hostParked = c.bool(.hostParked)
-                    keepOpenRoleIds = ((try? c.decodeIfPresent([Int].self, forKey: .keepOpenRoleIds)) ?? []).filter { $0 > 0 }
-                }
-            }
-            return (try? decoder.decode(Frame<KeepOpenFrame>.self, from: data)).map {
-                .liveKeepOpen(roomId: $0.data.roomId, keepOpen: $0.data.keepOpen, hostParked: $0.data.hostParked, keepOpenRoleIds: $0.data.keepOpenRoleIds)
-            }
         case "live_chat":
             return (try? decoder.decode(Frame<LiveChatData>.self, from: data)).map { .liveChat($0.data) }
         default:
@@ -466,12 +431,6 @@ struct CallApi {
     @discardableResult
     func liveLeave(_ roomId: Int64, mode: String) async -> ApiResponse<EmptyPayload> {
         await api.post("/v1/live/rooms/\(roomId)/leave", body: ["mode": mode], authenticated: true)
-    }
-
-    /// Host three-dot: persist “don’t close my room”.
-    @discardableResult
-    func liveKeepOpen(_ roomId: Int64, enabled: Bool) async -> ApiResponse<EmptyPayload> {
-        await api.post("/v1/live/rooms/\(roomId)/keep-open", body: ["enabled": enabled], authenticated: true)
     }
 
     /// Host ends the room. `reason`: host_ended · lost · background · battery ·

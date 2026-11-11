@@ -56,9 +56,6 @@ type LiveRoom = {
   sfu_seats: number
   host_seen_ms: number
   hidden: boolean
-  keep_open?: boolean
-  host_parked?: boolean
-  pinned?: boolean
   category: 'audio' | 'video' | 'pk'
 }
 
@@ -119,8 +116,6 @@ function displayName(h: { full_name: string; username: string }): string {
 export function LivePage() {
   const { can } = useAuth()
   const canEnd = can('live.end_any')
-  const canKeepOpen = can('admin.manage_live')
-  const canPin = can('admin.manage_live')
   const [kind, setKind] = useState<Kind>('')
   const [data, setData] = useState<RoomsResp | null>(null)
   const [loading, setLoading] = useState(true)
@@ -263,7 +258,7 @@ export function LivePage() {
                     <th>Gifts</th>
                     <th>On air</th>
                     <th>Host</th>
-                    {canEnd || canPin ? <th /> : null}
+                    {canEnd ? <th /> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -274,10 +269,8 @@ export function LivePage() {
                       now={now}
                       selected={room.id === selected}
                       canEnd={canEnd}
-                      canPin={canPin}
                       onSelect={() => setSelected((cur) => (cur === room.id ? '' : room.id))}
                       onEnded={() => onEnded(room.id)}
-                      onChanged={() => void load(true)}
                     />
                   ))}
                 </tbody>
@@ -287,18 +280,7 @@ export function LivePage() {
         </Card>
 
         {selectedRoom ? (
-          <RoomPanel
-            key={selectedRoom.id}
-            room={selectedRoom}
-            now={now}
-            canEnd={canEnd}
-            canKeepOpen={canKeepOpen}
-            canPin={canPin}
-            onClose={() => setSelected('')}
-            onEnded={() => onEnded(selectedRoom.id)}
-            onKeepOpen={() => void load(true)}
-            onPinned={() => void load(true)}
-          />
+          <RoomPanel key={selectedRoom.id} room={selectedRoom} now={now} canEnd={canEnd} onClose={() => setSelected('')} onEnded={() => onEnded(selectedRoom.id)} />
         ) : null}
       </div>
     </div>
@@ -379,46 +361,22 @@ function useEndRoom(room: LiveRoom, onEnded: () => void) {
   return { end, ending, err }
 }
 
-// usePinRoom toggles the admin pin on a broadcast. Idempotent on the server:
-// pinning an already-pinned room (or clearing an unpinned one) returns OK.
-function usePinRoom(room: LiveRoom, onChanged: () => void) {
-  const [pinning, setPinning] = useState(false)
-  const [err, setErr] = useState('')
-  const pin = async () => {
-    setPinning(true)
-    setErr('')
-    const r = await post(`/v1/admin/live/rooms/${room.id}/pin`, { pinned: !room.pinned })
-    setPinning(false)
-    if (!r.ok) {
-      setErr(r.message)
-      return
-    }
-    onChanged()
-  }
-  return { pin, pinning, err }
-}
-
 function RoomRow({
   room,
   now,
   selected,
   canEnd,
-  canPin,
   onSelect,
   onEnded,
-  onChanged,
 }: {
   room: LiveRoom
   now: number
   selected: boolean
   canEnd: boolean
-  canPin: boolean
   onSelect: () => void
   onEnded: () => void
-  onChanged: () => void
 }) {
   const { end, ending } = useEndRoom(room, onEnded)
-  const { pin, pinning } = usePinRoom(room, onChanged)
   const pk = room.pk
   const opp = pk ? (pk.left.room_id === room.id ? pk.right : pk.left) : null
   const mine = pk ? (pk.left.room_id === room.id ? pk.left : pk.right) : null
@@ -440,14 +398,7 @@ function RoomRow({
         </span>
       </td>
       <td style={{ maxWidth: 260 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
-          {room.pinned ? (
-            <span className="status-pill on" style={{ fontSize: 10, flexShrink: 0 }}>
-              📌 Pinned
-            </span>
-          ) : null}
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{room.title || <span className="muted">Untitled</span>}</span>
-        </div>
+        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{room.title || <span className="muted">Untitled</span>}</div>
         <div className="muted" style={{ fontSize: 11 }}>
           {room.audience}
           {room.locked ? ' · locked' : ''}
@@ -476,34 +427,17 @@ function RoomRow({
       </td>
       <td>{fmtDuration((now - room.started_at_ms) / 1000)}</td>
       <td>
-        {room.host_parked ? (
-          <span className="status-pill off">Host left · open</span>
-        ) : room.host_away || room.hidden ? (
+        {room.host_away || room.hidden ? (
           <span className="status-pill off">Away · {fmtAgo(room.host_seen_ms, now)}</span>
         ) : (
           <span className="status-pill on">Live</span>
         )}
       </td>
-      {canEnd || canPin ? (
+      {canEnd ? (
         <td onClick={(e) => e.stopPropagation()}>
-          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-            {canPin ? (
-              <Button
-                size="sm"
-                variant={room.pinned ? 'secondary' : 'ghost'}
-                loading={pinning}
-                onClick={() => void pin()}
-                title={room.pinned ? 'Unpin this broadcast' : 'Pin this broadcast to the top'}
-              >
-                {room.pinned ? 'Unpin' : 'Pin'}
-              </Button>
-            ) : null}
-            {canEnd ? (
-              <Button size="sm" variant="danger" loading={ending} onClick={() => void end()}>
-                End
-              </Button>
-            ) : null}
-          </div>
+          <Button size="sm" variant="danger" loading={ending} onClick={() => void end()}>
+            End
+          </Button>
         </td>
       ) : null}
     </tr>
@@ -514,22 +448,14 @@ function RoomPanel({
   room,
   now,
   canEnd,
-  canKeepOpen,
-  canPin,
   onClose,
   onEnded,
-  onKeepOpen,
-  onPinned,
 }: {
   room: LiveRoom
   now: number
   canEnd: boolean
-  canKeepOpen: boolean
-  canPin: boolean
   onClose: () => void
   onEnded: () => void
-  onKeepOpen: () => void
-  onPinned: () => void
 }) {
   const [people, setPeople] = useState<Person[]>([])
   const [viewers, setViewers] = useState(0)
@@ -537,19 +463,7 @@ function RoomPanel({
   const [more, setMore] = useState(false)
   const [done, setDone] = useState(false)
   const [error, setError] = useState('')
-  const [keepBusy, setKeepBusy] = useState(false)
-  const [keepErr, setKeepErr] = useState('')
   const { end, ending, err: endErr } = useEndRoom(room, onEnded)
-  const { pin, pinning, err: pinErr } = usePinRoom(room, onPinned)
-
-  const toggleKeepOpen = async () => {
-    setKeepBusy(true)
-    setKeepErr('')
-    const r = await post(`/v1/admin/live/rooms/${room.id}/keep-open`, { enabled: !room.keep_open })
-    setKeepBusy(false)
-    if (!r.ok) setKeepErr(r.message)
-    else onKeepOpen()
-  }
 
   const load = useCallback(
     async (cursor: number, append: boolean) => {
@@ -596,7 +510,6 @@ function RoomPanel({
           </div>
           <div className="chip-row">
             <CategoryPill category={room.category} />
-            {room.pinned ? <span className="chip">📌 pinned</span> : null}
             <span className="chip">{room.audience}</span>
             {room.locked ? <span className="chip">locked</span> : null}
             <span className="chip">room {room.id}</span>
@@ -647,25 +560,6 @@ function RoomPanel({
             <PkSideView side={pk.right} winner={pk.winner_id} align="right" />
           </div>
           <PkBar left={pk.left.score} right={pk.right.score} />
-        </div>
-      ) : null}
-
-      {canPin ? (
-        <div style={{ marginTop: 14 }}>
-          <Button size="sm" variant={room.pinned ? 'secondary' : 'ghost'} loading={pinning} onClick={() => void pin()} style={{ width: '100%' }}>
-            {room.pinned ? '📌 Pinned · tap to unpin' : 'Pin to top'}
-          </Button>
-          {pinErr ? <div className="err-banner" style={{ marginTop: 8 }}>{pinErr}</div> : null}
-        </div>
-      ) : null}
-
-      {canKeepOpen ? (
-        <div style={{ marginTop: 14 }}>
-          <Button size="sm" variant="secondary" loading={keepBusy} onClick={() => void toggleKeepOpen()} style={{ width: '100%' }}>
-            {room.keep_open ? 'Keep-open on' : 'Keep-open off'}
-            {room.host_parked ? ' · host left' : ''}
-          </Button>
-          {keepErr ? <div className="err-banner" style={{ marginTop: 8 }}>{keepErr}</div> : null}
         </div>
       ) : null}
 

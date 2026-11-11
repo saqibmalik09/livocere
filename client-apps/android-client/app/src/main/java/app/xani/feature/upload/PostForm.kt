@@ -331,7 +331,7 @@ private fun ToggleRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 private fun problemText(copy: Copy, p: MediaProblem): String = when (p) {
-    MediaProblem.TooLong -> copy.t(Copy.UploadErrTooLongSec, "sec" to MediaConfig.maxVideoSeconds.toString())
+    MediaProblem.TooLong -> copy.t(Copy.UploadErrTooLong, "min" to (MediaConfig.maxVideoSeconds / 60).toString())
     MediaProblem.TooLarge -> copy.t(Copy.UploadErrTooLarge, "max" to (MediaConfig.maxVideoBytes shr 20).toString())
     MediaProblem.Unsupported -> copy.t(Copy.UploadErrUnsupported)
     MediaProblem.Unreadable -> copy.t(Copy.UploadErrUnreadable)

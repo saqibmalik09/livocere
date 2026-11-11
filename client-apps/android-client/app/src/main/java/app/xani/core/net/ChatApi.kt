@@ -111,8 +111,6 @@ data class ConversationData(
     val sortAt: Long,
     /** The raw cursor value for paging the inbox. */
     val sortAtRaw: String,
-    /** Paid chat & calls card for this thread; only open / get carry it, null elsewhere. */
-    val paid: PaidQuote? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = ConversationData(
@@ -133,7 +131,6 @@ data class ConversationData(
             last = json.obj("last")?.let(ChatMessageData::from),
             sortAt = json.epoch("sort_at"),
             sortAtRaw = json.str("sort_at"),
-            paid = PaidQuote.from(json.obj("paid")),
         )
     }
 }

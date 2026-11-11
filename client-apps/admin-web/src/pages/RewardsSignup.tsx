@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
 import { del, get, post } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
-import { MediaAsset } from '../ui/MediaAsset'
 import { Button } from '../ui/Button'
 import { PageLoader } from '../ui/Loader'
 import type { Catalog, Role } from './Roles'
@@ -56,22 +55,6 @@ type Grant = {
 
 type ListResp<T> = { items: T[]; next_cursor?: string }
 
-// ─── Promotional grants ───────────────────────────────────────────────────────
-type Promo = {
-  id: string
-  name: string
-  item_id: string
-  item_kind: string
-  item_title: string
-  preview_key: string
-  /** Empty array = all platform users. */
-  role_ids: string[]
-  starts_at: string
-  ends_at: string
-  status: 'scheduled' | 'active' | 'ended' | 'cancelled'
-  granted: number
-}
-
 const selectStyle: CSSProperties = {
   height: 36,
   minWidth: 160,
@@ -97,7 +80,7 @@ function Thumb({ k }: { k: string }) {
   const { mediaBase } = useAuth()
   const src = mediaUrl(mediaBase, k)
   if (!src) return null
-  return <MediaAsset url={src} className="rewards-thumb" maxEdge={80} />
+  return <img src={src} alt="" className="rewards-thumb" loading="lazy" />
 }
 
 export function RewardsSignupPage() {
@@ -125,17 +108,6 @@ export function RewardsSignupPage() {
   const [grantSrc, setGrantSrc] = useState<'signup' | 'role' | ''>('')
   const [grantMore, setGrantMore] = useState(false)
 
-  // ── Promo state ──
-  const [promos, setPromos] = useState<Promo[]>([])
-  const [promoName, setPromoName] = useState('')
-  const [promoItemId, setPromoItemId] = useState('')
-  /** comma-separated list of selected role IDs */
-  const [promoRoleIds, setPromoRoleIds] = useState<string[]>([])
-  const [promoStartsAt, setPromoStartsAt] = useState('')
-  const [promoEndsAt, setPromoEndsAt] = useState('')
-  const [promoGranting, setPromoGranting] = useState<string | null>(null)
-  const grantDoneRef = useRef<Record<string, boolean>>({})
-
   const signupRules = useMemo(() => rules.filter((r) => r.trigger === 'signup'), [rules])
   const roleRules = useMemo(() => rules.filter((r) => r.trigger === 'role'), [rules])
 
@@ -151,12 +123,11 @@ export function RewardsSignupPage() {
   useEffect(() => {
     void (async () => {
       setLoading(true)
-      const [bag, cat, ru, g, pr] = await Promise.all([
+      const [bag, cat, ru, g] = await Promise.all([
         get<ListResp<ItemRow>>('/v1/admin/store-items?status=1'),
         get<Catalog>('/v1/rbac/catalog'),
         get<ListResp<Rule>>('/v1/admin/reward-rules'),
         get<ListResp<Grant>>('/v1/admin/reward-grants?limit=50&trigger=signup'),
-        get<ListResp<Promo>>('/v1/admin/reward-promos'),
       ])
       setLoading(false)
       if (!bag.ok) {
@@ -175,7 +146,6 @@ export function RewardsSignupPage() {
         setGrantNext(g.data.next_cursor || '')
         setGrantSrc('signup')
       }
-      if (pr.ok) setPromos(pr.data.items || [])
     })()
   }, [])
 
@@ -266,54 +236,6 @@ export function RewardsSignupPage() {
     }
     setGrants((old) => (append ? [...old, ...(r.data.items || [])] : r.data.items || []))
     setGrantNext(r.data.next_cursor || '')
-  }
-
-  const addPromo = async (e: FormEvent) => {
-    e.preventDefault()
-    setError('')
-    setOk('')
-    if (!promoItemId) { setError('Pick an item from My Bag.'); return }
-    if (!promoStartsAt || !promoEndsAt) { setError('Set both starts at and ends at.'); return }
-    if (promoStartsAt >= promoEndsAt) { setError('Ends at must be after starts at.'); return }
-    setBusy(true)
-    const r = await post<Promo>('/v1/admin/reward-promos', {
-      name: promoName,
-      item_id: promoItemId,
-      role_ids: promoRoleIds,
-      starts_at: new Date(promoStartsAt).toISOString(),
-      ends_at: new Date(promoEndsAt).toISOString(),
-    })
-    setBusy(false)
-    if (!r.ok) { setError(r.message); return }
-    setOk('Promo created. Click "Grant now" to push it to all eligible users.')
-    setPromoName(''); setPromoItemId(''); setPromoRoleIds([]); setPromoStartsAt(''); setPromoEndsAt('')
-    const pr = await get<ListResp<Promo>>('/v1/admin/reward-promos')
-    if (pr.ok) setPromos(pr.data.items || [])
-  }
-
-  /** Call /grant in a loop until the server says 0 were granted this batch. */
-  const runPromoGrant = async (id: string) => {
-    setPromoGranting(id)
-    setError('')
-    grantDoneRef.current[id] = false
-    let total = 0
-    for (let i = 0; i < 10_000; i++) {
-      const r = await post<{ granted: number; promo: Promo }>(`/v1/admin/reward-promos/${id}/grant`, {})
-      if (!r.ok) { setError(r.message); break }
-      total += r.data.granted
-      setPromos((old) => old.map((p) => (p.id === id ? r.data.promo : p)))
-      if (r.data.granted === 0) break
-    }
-    grantDoneRef.current[id] = true
-    setPromoGranting(null)
-    if (total > 0) setOk(`Granted to ${total} user${total === 1 ? '' : 's'}.`)
-  }
-
-  const cancelPromo = async (id: string) => {
-    setError('')
-    const r = await post<Promo>(`/v1/admin/reward-promos/${id}/cancel`, {})
-    if (!r.ok) { setError(r.message); return }
-    setPromos((old) => old.map((p) => (p.id === id ? r.data : p)))
   }
 
   if (loading) return <PageLoader label="Loading rewards…" />
@@ -566,146 +488,6 @@ export function RewardsSignupPage() {
             Load more
           </Button>
         ) : null}
-      </section>
-
-      {/* ─── Promotional grants ─────────────────────────────────────────────── */}
-      <section className="rewards-block">
-        <h2>Promotional</h2>
-        <p className="muted" style={{ fontSize: 12, marginTop: 0, marginBottom: 12 }}>
-          Bulk-assign a frame, badge, or entrance to selected roles (or all users) for a set window.
-          Grants auto-expire when the window closes — no manual cleanup needed.
-        </p>
-
-        <form className="rewards-row" onSubmit={(e) => void addPromo(e)} style={{ flexWrap: 'wrap', gap: 8 }}>
-          <input
-            type="text"
-            placeholder="Name (e.g. Eid 2026)"
-            value={promoName}
-            onChange={(e) => setPromoName(e.target.value)}
-            style={{ ...selectStyle, minWidth: 160, flex: 1 }}
-          />
-          <select value={promoItemId} onChange={(e) => setPromoItemId(e.target.value)} style={selectStyle} aria-label="Bag item">
-            <option value="">Item from My Bag…</option>
-            {items.map((it) => (
-              <option key={it.id} value={it.id}>
-                {KIND[it.kind] || it.kind} — {it.title}
-              </option>
-            ))}
-          </select>
-          {/* Multi-role selector: hold Ctrl/Cmd to pick several, or leave blank for all */}
-          <select
-            multiple
-            size={4}
-            value={promoRoleIds}
-            onChange={(e) => setPromoRoleIds(Array.from(e.target.selectedOptions, (o) => o.value))}
-            style={{ ...selectStyle, height: 'auto', minWidth: 180 }}
-            aria-label="Roles (blank = all)"
-          >
-            {roles.map((role) => (
-              <option key={role.id} value={String(role.id)}>
-                {role.name}
-              </option>
-            ))}
-          </select>
-          <span className="muted rewards-hint" style={{ fontSize: 11, alignSelf: 'center' }}>
-            {promoRoleIds.length === 0 ? 'All users' : promoRoleIds.length + ' role(s) selected'}
-          </span>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <label style={{ fontSize: 11, color: 'var(--muted)' }}>Starts at</label>
-            <input
-              type="datetime-local"
-              value={promoStartsAt}
-              onChange={(e) => setPromoStartsAt(e.target.value)}
-              style={{ ...selectStyle, minWidth: 190 }}
-              required
-            />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <label style={{ fontSize: 11, color: 'var(--muted)' }}>Ends at (auto-expire)</label>
-            <input
-              type="datetime-local"
-              value={promoEndsAt}
-              onChange={(e) => setPromoEndsAt(e.target.value)}
-              style={{ ...selectStyle, minWidth: 190 }}
-              required
-            />
-          </div>
-          <Button type="submit" size="sm" loading={busy} style={{ alignSelf: 'flex-end' }}>
-            Create
-          </Button>
-        </form>
-
-        {promos.length === 0 ? (
-          <p className="muted" style={{ marginTop: 12 }}>No promos yet.</p>
-        ) : (
-          <table className="data-table" style={{ marginTop: 12 }}>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Item</th>
-                <th>Roles</th>
-                <th>Window</th>
-                <th>Status</th>
-                <th>Granted</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {promos.map((p) => {
-                const isLive = p.status === 'scheduled' || p.status === 'active'
-                const isGranting = promoGranting === p.id
-                const roleNames = p.role_ids.length === 0
-                  ? 'All users'
-                  : p.role_ids.map((rid) => roles.find((r) => String(r.id) === rid)?.name || rid).join(', ')
-                return (
-                  <tr key={p.id}>
-                    <td>{p.name || <span className="muted">—</span>}</td>
-                    <td>
-                      <span className="rewards-item">
-                        <Thumb k={p.preview_key} />
-                        {p.item_title} <span className="muted">({KIND[p.item_kind] || p.item_kind})</span>
-                      </span>
-                    </td>
-                    <td style={{ fontSize: 12 }}>{roleNames}</td>
-                    <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                      {new Date(p.starts_at).toLocaleString()}<br />
-                      <span className="muted">→ {new Date(p.ends_at).toLocaleString()}</span>
-                    </td>
-                    <td>
-                      <span className={`status-pill ${p.status === 'active' ? 'on' : p.status === 'scheduled' ? '' : 'off'}`}>
-                        {p.status}
-                      </span>
-                    </td>
-                    <td style={{ fontVariantNumeric: 'tabular-nums' }}>{p.granted.toLocaleString()}</td>
-                    <td className="nowrap">
-                      {isLive ? (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            loading={isGranting}
-                            disabled={!!promoGranting}
-                            onClick={() => void runPromoGrant(p.id)}
-                          >
-                            {isGranting ? 'Granting…' : 'Grant now'}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            disabled={!!promoGranting}
-                            onClick={() => void cancelPromo(p.id)}
-                          >
-                            Cancel
-                          </Button>
-                        </>
-                      ) : null}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        )}
       </section>
     </div>
   )
