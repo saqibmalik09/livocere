@@ -499,6 +499,10 @@ func (s *Store) DecideRecharge(ctx context.Context, in DecideRechargeInput) (Rec
 		if err != nil {
 			return RechargeRequest{}, Balance{}, err
 		}
+		// Wake PURCHASED_COINS campaign rules for this buyer.
+		if err := MarkRewardDirty(ctx, tx, userID, RewardDirtyPurchase, RewardRoleDebounce); err != nil {
+			return RechargeRequest{}, Balance{}, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return RechargeRequest{}, Balance{}, err

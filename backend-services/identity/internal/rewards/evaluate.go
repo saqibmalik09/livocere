@@ -519,7 +519,13 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	}
 	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, t.per, ver, role, mode, live, view.NextMs, at)
 	s.applyLadder(ctx, cs, v, t.per, role, at, view)
-	applyVersionLimits(v, view, at)
+	dayByMode := 0
+	if modeDayCap(v, mode) > 0 {
+		if n, err := s.st.CountRewardPaidByModeToday(ctx, s.st.Pool(), v.CampaignID, snap.UserID, modeName(mode), cal.Start(today)); err == nil {
+			dayByMode = n
+		}
+	}
+	applyVersionLimits(v, view, at, mode, dayByMode)
 	var due *time.Time
 	if !view.NextDueAt.IsZero() {
 		d := view.NextDueAt
@@ -713,15 +719,46 @@ func (s *Service) dryRunView(ctx context.Context, snap *TimeSnapshot, cs *Condit
 	live := snap.Open != nil
 	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, per, ver, role, mode, live, view.NextMs, at)
 	s.applyLadder(ctx, cs, v, per, role, at, view)
-	applyVersionLimits(v, view, at)
+	dayByMode := 0
+	if modeDayCap(v, mode) > 0 {
+		n, err := s.st.CountRewardPaidByModeToday(ctx, s.st.Pool(), v.CampaignID, snap.UserID, modeName(mode), cs.cal.Start(cs.cal.DayOf(at)))
+		if err != nil {
+			return nil, err
+		}
+		dayByMode = n
+	}
+	applyVersionLimits(v, view, at, mode, dayByMode)
 	return view, nil
+}
+
+// modeDayCap is the audio- or video-only daily limit for the mode being
+// judged (0 = no separate mode cap).
+func modeDayCap(v *Policy, mode int16) int {
+	if v == nil {
+		return 0
+	}
+	switch mode {
+	case ModeAudio:
+		return v.MaxPerDayAudio
+	case ModeVideo:
+		return v.MaxPerDayVideo
+	}
+	return 0
+}
+
+func modeDayReason(mode int16) string {
+	if mode == ModeAudio {
+		return ReasonMaxPerDayAudio
+	}
+	return ReasonMaxPerDayVideo
 }
 
 // applyVersionLimits mirrors the version-wide cap checks in issue() for the
 // HUD and pre-live sheet. Caps refuse money only in issue(); this makes the
 // projection say the same thing first so the app never teases a payout that
-// will be blocked. Pure on the view — no DB, no ledger writes.
-func applyVersionLimits(v *Policy, view *CampaignView, at time.Time) {
+// will be blocked. dayByMode is paid rewards today in the current live mode
+// (only needed when a per-mode cap is set).
+func applyVersionLimits(v *Policy, view *CampaignView, at time.Time, mode int16, dayByMode int) {
 	if v == nil || !view.Eligible {
 		return
 	}
@@ -731,6 +768,9 @@ func applyVersionLimits(v *Policy, view *CampaignView, at time.Time) {
 		clearNextPayout(view)
 	case v.MaxPerDay > 0 && view.DayCount >= v.MaxPerDay:
 		view.Eligible, view.Reason = false, ReasonMaxPerDay
+		view.NextDueAt = time.Time{}
+	case modeDayCap(v, mode) > 0 && dayByMode >= modeDayCap(v, mode):
+		view.Eligible, view.Reason = false, modeDayReason(mode)
 		view.NextDueAt = time.Time{}
 	case v.MaxPerWeek > 0 && view.WeekCount >= v.MaxPerWeek:
 		view.Eligible, view.Reason = false, ReasonMaxPerWeek
@@ -815,6 +855,15 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog, capProg *store.R
 	}
 	if v.MaxPerDay > 0 && capProg.DayCount >= v.MaxPerDay {
 		return block(ReasonMaxPerDay, cal.End(today))
+	}
+	if cap := modeDayCap(v, reach.Mode); cap > 0 {
+		n, err := s.st.CountRewardPaidByModeToday(ctx, tx, v.CampaignID, row.UserID, modeName(reach.Mode), cal.Start(today))
+		if err != nil {
+			return outcome{}, err
+		}
+		if n >= cap {
+			return block(modeDayReason(reach.Mode), cal.End(today))
+		}
 	}
 	if v.MaxPerWeek > 0 && capProg.WeekCount >= v.MaxPerWeek {
 		return block(ReasonMaxPerWeek, cal.Start(week.AddDays(7)))
@@ -951,7 +1000,7 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog, capProg *store.R
 	ledger := store.RewardLedgerRow{
 		ID: s.ids(), EntryKind: EntryEarn, CampaignID: v.CampaignID, VersionID: v.ID, UserID: row.UserID, ThresholdID: &row.ID,
 		PeriodKind: per.Kind, PeriodKey: per.Key, PeriodStart: periodStart, PeriodEnd: periodEnd, RewardDay: cal.DayOf(reach.At).Date(),
-		SessionKey: per.SessionKey, LevelNo: v.LevelNo(row.ThresholdMs), OccurrenceNo: prog.TotalCount + 1, Role: reach.Role, Mode: v.ModeRule,
+		SessionKey: per.SessionKey, LevelNo: v.LevelNo(row.ThresholdMs), OccurrenceNo: prog.TotalCount + 1, Role: reach.Role, Mode: modeName(reach.Mode),
 		RequiredMs: row.ThresholdMs, VerifiedMs: ver.Ms, Asset: asset, Amount: amount, Delivery: v.Delivery, Status: LedEarned,
 		IdemKey: IdemKey(v.CampaignID, row.UserID, per.Key, row.ThresholdMs), Evidence: evidence, ConditionsSnapshot: condState,
 		Source: source, EvaluatedAt: at, ThresholdReachedAt: reach.At, EarnedAt: at,

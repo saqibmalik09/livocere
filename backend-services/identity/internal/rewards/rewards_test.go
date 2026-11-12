@@ -558,6 +558,49 @@ func TestFaceVerifiedCondition(t *testing.T) {
 	}
 }
 
+// PURCHASED_COINS is a lifetime min/max on coins bought (system top-up +
+// seller receive). Window is always lifetime; the dirty bit is purchase-only.
+func TestPurchasedCoinsCondition(t *testing.T) {
+	n, err := parseConditions(json.RawMessage(`{"type":"PURCHASED_COINS","op":"gte","value":1,"window":"lifetime"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Type != CondPurchasedCoins || n.Num != 1 || n.Window != WinLifetime {
+		t.Fatalf("parsed %+v", n)
+	}
+	if n.dirtyMask() != DirtyPurchase {
+		t.Fatalf("dirty mask %b, want purchase only", n.dirtyMask())
+	}
+	for _, raw := range []string{
+		`{"type":"PURCHASED_COINS","op":"eq","value":1,"window":"lifetime"}`,
+		`{"type":"PURCHASED_COINS","op":"gte","value":1,"window":"period"}`,
+		`{"type":"PURCHASED_COINS","op":"gte","value":-1,"window":"lifetime"}`,
+	} {
+		if _, err := parseConditions(json.RawMessage(raw)); err == nil {
+			t.Errorf("must reject %s", raw)
+		}
+	}
+	cs := &ConditionSnapshot{purchased: 0, purchasedOK: true}
+	ok, trail, reason, err := n.evaluate(evalInput{ctx: context.Background(), cs: cs})
+	if err != nil || ok || reason != ReasonPurchaseNotMet || trail[0].Pass {
+		t.Fatalf("zero coins: ok=%v reason=%q trail=%+v err=%v", ok, reason, trail, err)
+	}
+	cs.purchased = 50
+	ok, trail, reason, err = n.evaluate(evalInput{ctx: context.Background(), cs: cs})
+	if err != nil || !ok || reason != "" || !trail[0].Pass || trail[0].Actual != float64(50) {
+		t.Fatalf("50 coins: ok=%v reason=%q trail=%+v err=%v", ok, reason, trail, err)
+	}
+	found := false
+	for _, ct := range ConditionTypes() {
+		if ct["type"] == CondPurchasedCoins {
+			found = ct["numeric"] == true && len(ct["windows"].([]string)) == 1 && ct["windows"].([]string)[0] == WinLifetime
+		}
+	}
+	if !found {
+		t.Fatal("PURCHASED_COINS missing from ConditionTypes or not lifetime+numeric")
+	}
+}
+
 // ─── validation of a version ─────────────────────────────────────────────────
 
 func TestValidateVersion(t *testing.T) {

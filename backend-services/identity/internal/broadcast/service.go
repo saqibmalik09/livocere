@@ -283,6 +283,7 @@ type room struct {
 	pinned       atomic.Bool  // admin toggle: surface first in directory + console
 	hostParked   atomic.Bool  // host has left with keepOpen; others may still join
 	hostParkedAt atomic.Int64 // unix ms when parked; 0 = not parked
+	parkNudgeAt  atomic.Int64 // unix ms of last "return to seat" nudge while parked
 	keepRoles    atomic.Value // []int16 host roles cached for leave-limit; not on the hot path
 	lastPush     atomic.Int64 // unix ms, host frame
 	lastDir      atomic.Int64 // unix ms, directory frame
@@ -908,11 +909,20 @@ func (s *Service) resumeStart(ctx context.Context, r *room) (StartResult, error)
 	}
 	now := time.Now()
 	s.unpark(r)
+	// Park closed the host ledger; open a fresh seat segment so minutes
+	// count again only after they are back on the host seat.
+	if _, err := s.lt.Open(ctx, livetime.OpenInput{
+		UserID: r.host, RoomID: r.id, Role: livetime.RoleHost, Kind: r.kind, RoomStart: r.started, Now: now,
+	}, nil); err != nil {
+		slog.Error("live: resume open host time", "room", r.id, "host", r.host, "err", err)
+		return StartResult{}, errUnavailable()
+	}
 	s.lt.Beat(r.host, r.id, now)
 	r.hostSeen.Store(now.UnixMilli())
 	if r.hidden.CompareAndSwap(true, false) && !r.ended.Load() {
 		s.directory("upsert", s.view(r))
 	}
+	s.rewardHint(r.host)
 	return StartResult{
 		Room:                  StartRoom{RoomView: s.view(r)},
 		SFU:                   call.RoomJoin{URL: url, Token: token, Room: r.name},
@@ -1577,6 +1587,15 @@ func (s *Service) sweep() {
 				if at > 0 && nowMs-at >= lim.Milliseconds() {
 					s.close(r, "keep_open_expired")
 					continue
+				}
+			}
+			// Every 10 minutes off the seat: remind them live time is paused.
+			if at := r.hostParkedAt.Load(); at > 0 && nowMs-at >= parkNudgeEvery.Milliseconds() {
+				last := r.parkNudgeAt.Load()
+				if last == 0 || nowMs-last >= parkNudgeEvery.Milliseconds() {
+					if r.parkNudgeAt.CompareAndSwap(last, nowMs) {
+						s.nudgeParkedHost(r)
+					}
 				}
 			}
 		}

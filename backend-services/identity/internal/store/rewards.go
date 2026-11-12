@@ -71,6 +71,8 @@ type RewardVersion struct {
 	RepeatAmountCohost       *int64
 	MaxTotal                 int
 	MaxPerDay                int
+	MaxPerDayAudio           int // 0 = no audio-only daily cap (still subject to MaxPerDay)
+	MaxPerDayVideo           int // 0 = no video-only daily cap (still subject to MaxPerDay)
 	MaxPerWeek               int
 	MaxPerMonth              int
 	MinIntervalMs            int64
@@ -126,7 +128,7 @@ const rewardVersionCols = `id, campaign_id, version_no, status, effective_from, 
 	claim_min, claim_max_per_request, claim_max_per_day, notify_push, notify_notice, notify_live_toast, notify_title, notify_body,
 	conditions, condition_types, editor_snapshot, created_by, note,
 	cycle_weekdays, cycle_days_of_month, cycle_every_days, cycle_anchor, reset_to_level_no, rate_tiers, cycle_per_host,
-	tiers_weekly_on, tiers_new_host_on, created_at`
+	tiers_weekly_on, tiers_new_host_on, max_per_day_audio, max_per_day_video, created_at`
 
 func scanRewardVersion(row rowScanner) (RewardVersion, error) {
 	var v RewardVersion
@@ -138,7 +140,7 @@ func scanRewardVersion(row rowScanner) (RewardVersion, error) {
 		&v.ClaimMin, &v.ClaimMaxPerRequest, &v.ClaimMaxPerDay, &v.NotifyPush, &v.NotifyNotice, &v.NotifyLiveToast, &v.NotifyTitle, &v.NotifyBody,
 		&v.Conditions, &v.ConditionTypes, &v.EditorSnapshot, &v.CreatedBy, &v.Note,
 		&v.CycleWeekdays, &v.CycleDaysOfMonth, &v.CycleEveryDays, &v.CycleAnchor, &v.ResetToLevelNo, &v.RateTiers, &v.CyclePerHost,
-		&v.TiersWeeklyOn, &v.TiersNewHostOn, &v.CreatedAt)
+		&v.TiersWeeklyOn, &v.TiersNewHostOn, &v.MaxPerDayAudio, &v.MaxPerDayVideo, &v.CreatedAt)
 	if noRows(err) {
 		return RewardVersion{}, ErrNotFound
 	}
@@ -226,7 +228,7 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 		`INSERT INTO reward_policy_versions (`+rewardVersionCols+`)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
 		         $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,
-		         $49,$50,$51,$52,$53,$54,$55,$56,$57,now())`,
+		         $49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,now())`,
 		v.ID, v.CampaignID, v.VersionNo, v.Status, v.EffectiveFrom, v.EffectiveTo, v.ActivatedBy, v.ActivatedAt,
 		v.ChangeBehavior, v.ResetProgress, v.EligibleRoles, v.ModeRule, v.TimeRequirement, v.MinSessionMs, v.PeriodKind, v.RollingDays,
 		v.IncludeHistorical, v.RewardMode, v.RepeatIntervalMs, v.RepeatAsset, v.RepeatAmount, v.RepeatAmountCohost,
@@ -235,7 +237,7 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 		jsonOrEmpty(v.ClaimMin), jsonOrEmpty(v.ClaimMaxPerRequest), v.ClaimMaxPerDay, v.NotifyPush, v.NotifyNotice, v.NotifyLiveToast, v.NotifyTitle, v.NotifyBody,
 		jsonOrEmpty(v.Conditions), v.ConditionTypes, jsonOrEmpty(v.EditorSnapshot), v.CreatedBy, v.Note,
 		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor, v.ResetToLevelNo, jsonArrayOrEmpty(v.RateTiers), v.CyclePerHost,
-		v.TiersWeeklyOn, v.TiersNewHostOn)
+		v.TiersWeeklyOn, v.TiersNewHostOn, v.MaxPerDayAudio, v.MaxPerDayVideo)
 	if err != nil {
 		return err
 	}
@@ -276,7 +278,8 @@ func (s *Store) UpdateRewardDraftVersion(ctx context.Context, db DB, v RewardVer
 		   notify_push = $32, notify_notice = $33, notify_live_toast = $34, notify_title = $35, notify_body = $36,
 		   conditions = $37, condition_types = $38, editor_snapshot = $39, note = $40,
 		   cycle_weekdays = $41, cycle_days_of_month = $42, cycle_every_days = $43, cycle_anchor = $44,
-		   reset_to_level_no = $45, rate_tiers = $46, cycle_per_host = $47, tiers_weekly_on = $48, tiers_new_host_on = $49
+		   reset_to_level_no = $45, rate_tiers = $46, cycle_per_host = $47, tiers_weekly_on = $48, tiers_new_host_on = $49,
+		   max_per_day_audio = $50, max_per_day_video = $51
 		 WHERE id = $1 AND status IN ('draft','validated')`,
 		v.ID, v.Status, v.ChangeBehavior, v.EligibleRoles, v.ModeRule, v.TimeRequirement, v.MinSessionMs,
 		v.PeriodKind, v.RollingDays, v.IncludeHistorical, v.RewardMode, v.RepeatIntervalMs,
@@ -287,7 +290,8 @@ func (s *Store) UpdateRewardDraftVersion(ctx context.Context, db DB, v RewardVer
 		v.NotifyPush, v.NotifyNotice, v.NotifyLiveToast, v.NotifyTitle, v.NotifyBody,
 		jsonOrEmpty(v.Conditions), v.ConditionTypes, jsonOrEmpty(v.EditorSnapshot), v.Note,
 		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor,
-		v.ResetToLevelNo, jsonArrayOrEmpty(v.RateTiers), v.CyclePerHost, v.TiersWeeklyOn, v.TiersNewHostOn)
+		v.ResetToLevelNo, jsonArrayOrEmpty(v.RateTiers), v.CyclePerHost, v.TiersWeeklyOn, v.TiersNewHostOn,
+		v.MaxPerDayAudio, v.MaxPerDayVideo)
 	if err != nil {
 		return err
 	}
@@ -548,6 +552,21 @@ func (s *Store) CountRewardLevelPaid(ctx context.Context, db DB, campaignID, use
 		   AND status NOT IN ('cancelled','expired')`,
 		campaignID, userID, levelNo, day, week, month).Scan(&c.Total, &c.Day, &c.Week, &c.Month)
 	return c, err
+}
+
+// CountRewardPaidByModeToday counts earn rows paid today for one live mode
+// (audio / video). Used by max_per_day_audio / max_per_day_video caps.
+// dayStart is cal.Start(today) — same clock MaxPerDay uses.
+func (s *Store) CountRewardPaidByModeToday(ctx context.Context, db DB, campaignID, userID int64, mode string, dayStart time.Time) (int, error) {
+	var n int
+	err := db.QueryRow(ctx,
+		`SELECT count(*)
+		 FROM reward_ledger
+		 WHERE campaign_id = $1 AND user_id = $2 AND entry_kind = 'earn'
+		   AND status NOT IN ('cancelled','expired')
+		   AND mode = $3 AND earned_at >= $4`,
+		campaignID, userID, mode, dayStart).Scan(&n)
+	return n, err
 }
 
 // HasRewardEarnBefore reports whether the person was ever paid by this
@@ -1468,6 +1487,10 @@ const (
 	// RewardDirtyFace mirrors rewards.DirtyFace: raised when a face identity
 	// is approved so a FACE_VERIFIED rule is re-judged promptly.
 	RewardDirtyFace = 1 << 5
+	// RewardDirtyPurchase mirrors rewards.DirtyPurchase: raised when the
+	// account buys coins (system recharge or seller receive) so a
+	// PURCHASED_COINS rule is re-judged promptly.
+	RewardDirtyPurchase = 1 << 6
 )
 
 // RewardDirtyParties splits a gift's dirty mask between its two parties:

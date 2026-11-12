@@ -314,7 +314,7 @@ func TestValidateMilestoneLadder(t *testing.T) {
 // ─── gift wake-up split ──────────────────────────────────────────────────────
 
 func TestDirtyBitsMatchStore(t *testing.T) {
-	if store.RewardDirtyGiftsReceived != DirtyGiftsReceived || store.RewardDirtyGiftsSent != DirtyGiftsSent || store.RewardDirtyFace != DirtyFace {
+	if store.RewardDirtyGiftsReceived != DirtyGiftsReceived || store.RewardDirtyGiftsSent != DirtyGiftsSent || store.RewardDirtyFace != DirtyFace || store.RewardDirtyPurchase != DirtyPurchase {
 		t.Fatal("store mirrors of the dirty bits drifted")
 	}
 	// A gift to a host with a ladder wakes the host only.

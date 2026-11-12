@@ -539,6 +539,7 @@ func New(d Deps) http.Handler {
 	post("/v1/store/frames/purchase", typeLimit, h.authed(h.framesPurchase))
 	get("/v1/me/frames", readLimit, h.authed(h.myFrames))
 	post("/v1/me/frames/{id}/activate", typeLimit, h.authed(h.frameActivate))
+	post("/v1/me/frames/{id}/deactivate", typeLimit, h.authed(h.frameDeactivate))
 
 	// ─── games (Wave tenant + catalog) ─────────────────────────────────────
 	// Catalog is an authenticated read so only signed-in users see playable

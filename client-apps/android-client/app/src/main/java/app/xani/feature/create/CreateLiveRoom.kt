@@ -723,6 +723,24 @@ internal fun CreateLiveRoom(
                                 modifier = Modifier.size(rdp(18)),
                             )
                         }
+                        if (live?.keepOpenAllowed == true) {
+                            val keepOpen = live.room.keepOpen
+                            LiveTool(
+                                active = keepOpen,
+                                onClick = { LiveSession.setKeepOpen(!keepOpen) },
+                            ) {
+                                VectorCanvas(
+                                    shapes = listOf(
+                                        VShape.D(
+                                            "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+                                            stroke(if (keepOpen) Color(0xFFF59E0B) else Color.White, 1.7f),
+                                        ),
+                                    ),
+                                    viewport = 24f,
+                                    modifier = Modifier.size(rdp(18)),
+                                )
+                            }
+                        }
                         // "…": seats grow from here while live.
                         LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) seatsSheet = true }) {
                             MoreMark(Color.White, rdp(18))
@@ -850,7 +868,9 @@ internal fun CreateLiveRoom(
         if (exitSheet) {
             LiveHostExitSheet(
                 copy = copy,
+                keepOpen = live?.room?.keepOpen == true,
                 onMinimize = { exitSheet = false; onMinimize() },
+                onLeaveOpen = { exitSheet = false; LiveSession.parkLeave() },
                 onEndLive = { exitSheet = false; LiveSession.endLive() },
                 onClose = { exitSheet = false },
             )
@@ -919,6 +939,25 @@ internal fun CreateLiveRoom(
                     on = guestCam,
                     onClick = { if ((live?.roomId ?: 0L) != 0L) LiveSession.setGuestCam(!guestCam) },
                 ) { CreateIco.Cam(Color.White, rdp(18), off = !guestCam) }
+                if (live?.keepOpenAllowed == true) {
+                    val keepOpen = live.room.keepOpen
+                    LiveToolMenuItem(
+                        label = copy.t(if (keepOpen) Copy.LiveKeepOpenOn else Copy.LiveKeepOpenOff),
+                        on = keepOpen,
+                        onClick = { LiveSession.setKeepOpen(!keepOpen) },
+                    ) {
+                        VectorCanvas(
+                            shapes = listOf(
+                                VShape.D(
+                                    "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+                                    stroke(Color.White, 1.7f),
+                                ),
+                            ),
+                            viewport = 24f,
+                            modifier = Modifier.size(rdp(18)),
+                        )
+                    }
+                }
                 // Who helps run the room: alongside the co-host rules rather
                 // than on the broadcast's top bar.
                 LiveToolMenuItem(label = copy.t(Copy.LiveModerators), onClick = {
@@ -1242,7 +1281,9 @@ private fun LiveToolMenuItem(
 @Composable
 private fun LiveHostExitSheet(
     copy: Copy,
+    keepOpen: Boolean,
     onMinimize: () -> Unit,
+    onLeaveOpen: () -> Unit,
     onEndLive: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -1281,6 +1322,26 @@ private fun LiveHostExitSheet(
                     viewport = 24f,
                     modifier = Modifier.size(rdp(20)),
                 )
+            }
+            if (keepOpen) {
+                Spacer(Modifier.height(rdp(10)))
+                HostExitOption(
+                    title = copy.t(Copy.LiveLeaveOpen),
+                    sub = copy.t(Copy.LiveLeaveOpenSub),
+                    tint = Color(0xFFF59E0B),
+                    onClick = onLeaveOpen,
+                ) {
+                    VectorCanvas(
+                        shapes = listOf(
+                            VShape.D(
+                                "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
+                                stroke(Color(0xFFF59E0B), 1.9f),
+                            ),
+                        ),
+                        viewport = 24f,
+                        modifier = Modifier.size(rdp(20)),
+                    )
+                }
             }
             Spacer(Modifier.height(rdp(10)))
             HostExitOption(

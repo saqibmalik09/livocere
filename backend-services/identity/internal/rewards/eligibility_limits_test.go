@@ -18,7 +18,7 @@ func limitPolicy(maxTotal, maxPerDay int, minIntervalMs int64) *Policy {
 func TestApplyVersionLimitsMaxTotal(t *testing.T) {
 	v := limitPolicy(2, 0, 0)
 	view := &CampaignView{Eligible: true, Count: 2, NextMs: 3_600_000, RemainingMs: 600_000, NextAmount: 1000, NextAsset: AssetCoins, NextDueAt: time.Now()}
-	applyVersionLimits(v, view, time.Now())
+	applyVersionLimits(v, view, time.Now(), 0, 0)
 	if view.Eligible || view.Reason != ReasonMaxTotal {
 		t.Fatalf("eligible=%v reason=%q", view.Eligible, view.Reason)
 	}
@@ -30,7 +30,7 @@ func TestApplyVersionLimitsMaxTotal(t *testing.T) {
 func TestApplyVersionLimitsMaxPerDayKeepsNext(t *testing.T) {
 	v := limitPolicy(0, 2, 0)
 	view := &CampaignView{Eligible: true, DayCount: 2, NextMs: 3_600_000, RemainingMs: 0, NextAmount: 500, NextAsset: AssetCoins, NextDueAt: time.Now()}
-	applyVersionLimits(v, view, time.Now())
+	applyVersionLimits(v, view, time.Now(), 0, 0)
 	if view.Eligible || view.Reason != ReasonMaxPerDay {
 		t.Fatalf("eligible=%v reason=%q", view.Eligible, view.Reason)
 	}
@@ -40,11 +40,56 @@ func TestApplyVersionLimitsMaxPerDayKeepsNext(t *testing.T) {
 	}
 }
 
+func TestApplyVersionLimitsMaxPerDayVideo(t *testing.T) {
+	v := &Policy{RewardVersion: store.RewardVersion{MaxPerDay: 2, MaxPerDayVideo: 1}}
+	view := &CampaignView{Eligible: true, DayCount: 1, NextMs: 3_600_000, NextAmount: 500, NextAsset: AssetCoins, NextDueAt: time.Now()}
+	applyVersionLimits(v, view, time.Now(), ModeVideo, 1)
+	if view.Eligible || view.Reason != ReasonMaxPerDayVideo {
+		t.Fatalf("eligible=%v reason=%q", view.Eligible, view.Reason)
+	}
+	// Audio still open under the same total day count.
+	view2 := &CampaignView{Eligible: true, DayCount: 1, NextAmount: 500}
+	applyVersionLimits(v, view2, time.Now(), ModeAudio, 0)
+	if !view2.Eligible {
+		t.Fatalf("audio must still be eligible: %+v", view2)
+	}
+}
+
+func TestSimulateMaxPerDayVideo(t *testing.T) {
+	v := store.RewardVersion{
+		EligibleRoles: []int16{RoleHost}, ModeRule: ModeRuleCombined, TimeRequirement: TimeAccumulated,
+		PeriodKind: PeriodDay, RewardMode: RewardRepeating, RepeatIntervalMs: 60 * 60 * 1000,
+		RepeatAsset: AssetCoins, RepeatAmount: 100, MaxPerDay: 2, MaxPerDayVideo: 1, Delivery: DeliveryDirect,
+	}
+	// Pure video, nothing paid yet: first hour pays, second hits the video day cap.
+	out, err := Simulate(v, SimInput{Role: RoleHost, VideoMs: 2 * 60 * 60 * 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Amounts) != 2 {
+		t.Fatalf("want 2 thresholds, got %+v", out)
+	}
+	if out.Amounts[0].Blocked != "" || out.Amounts[0].Amount != 100 {
+		t.Fatalf("first video hour should pay: %+v", out.Amounts[0])
+	}
+	if out.Amounts[1].Blocked != ReasonMaxPerDayVideo {
+		t.Fatalf("second video hour should hit video day cap: %+v", out.Amounts[1])
+	}
+	// One video already paid today: audio session still pays under the total day cap.
+	out2, err := Simulate(v, SimInput{Role: RoleHost, AudioMs: 60 * 60 * 1000, HoursPaidToday: 1, VideoPaidToday: 1, AudioPaidToday: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out2.Amounts) != 1 || out2.Amounts[0].Blocked != "" {
+		t.Fatalf("audio must still pay: %+v", out2)
+	}
+}
+
 func TestApplyVersionLimitsMinInterval(t *testing.T) {
 	v := limitPolicy(0, 0, 60_000)
 	last := time.Now().Add(-10 * time.Second)
 	view := &CampaignView{Eligible: true, LastRewardAt: &last, NextAmount: 100}
-	applyVersionLimits(v, view, time.Now())
+	applyVersionLimits(v, view, time.Now(), 0, 0)
 	if view.Eligible || view.Reason != ReasonMinInterval {
 		t.Fatalf("eligible=%v reason=%q", view.Eligible, view.Reason)
 	}
@@ -53,7 +98,7 @@ func TestApplyVersionLimitsMinInterval(t *testing.T) {
 func TestApplyVersionLimitsNoopWhenAlreadyIneligible(t *testing.T) {
 	v := limitPolicy(1, 0, 0)
 	view := &CampaignView{Eligible: false, Reason: ReasonUserRole, Count: 5, NextAmount: 100}
-	applyVersionLimits(v, view, time.Now())
+	applyVersionLimits(v, view, time.Now(), 0, 0)
 	if view.Reason != ReasonUserRole || view.NextAmount != 100 {
 		t.Fatalf("must not overwrite a prior fail: %+v", view)
 	}

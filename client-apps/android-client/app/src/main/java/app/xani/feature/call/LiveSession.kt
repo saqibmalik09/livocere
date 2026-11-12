@@ -127,6 +127,8 @@ data class LiveUi(
      */
     val time: LiveTimeView? = null,
     val timeAtMs: Long = 0L,
+    /** This host may leave the room open without ending it (dashboard roles). */
+    val keepOpenAllowed: Boolean = false,
 ) {
     /** Am I publishing (host or on stage)? */
     val onStage: Boolean get() = role != LiveRole.Viewer
@@ -452,7 +454,10 @@ object LiveSession {
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
             update {
-                it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk)
+                it.copy(
+                    roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk,
+                    keepOpenAllowed = data.keepOpenAllowed,
+                )
                     .synced(data.room)
                     .timed(data.time)
             }
@@ -780,14 +785,17 @@ object LiveSession {
     }
 
     /**
-     * Leave the surface. A host who has not ended yet ends (a screen going
-     * away must never leave a ghost room); a viewer releases the seat; a
-     * session already over is simply dismissed.
+     * Leave the surface. A host who has keep-open on parks the room (time
+     * stops until they return to the seat); otherwise they end. A viewer
+     * releases the seat; a session already over is simply dismissed.
      */
     fun leave() {
         val ui = _state.value ?: return
         if (ui.over) { dismiss(); return }
-        if (ui.role == LiveRole.Host) { endLive(); return }
+        if (ui.role == LiveRole.Host) {
+            if (ui.room.keepOpen) parkLeave() else endLive()
+            return
+        }
         val mine = session
         teardown()
         _state.value = null
@@ -795,6 +803,39 @@ object LiveSession {
         scope.launch {
             Xani.calls.liveLeave(ui.roomId, ui.transport)
             if (mine != session) return@launch
+        }
+    }
+
+    /**
+     * Host walks out with keep-open: room stays live for others, host
+     * live-time stops until they go live again on this room.
+     */
+    fun parkLeave() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.over || ui.roomId == 0L) return
+        val roomId = ui.roomId
+        val mode = ui.transport
+        stopMedia()
+        teardown()
+        _state.value = null
+        scope.launch { Xani.calls.liveLeave(roomId, mode) }
+    }
+
+    /** Host toggle: leave the room open when walking out (allowed roles). */
+    fun setKeepOpen(on: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        if (!ui.keepOpenAllowed && on) {
+            _notices.tryEmit(LiveNotice("keep_open_forbidden"))
+            return
+        }
+        update { it.copy(room = it.room.copy(keepOpen = on)) }
+        scope.launch {
+            val r = Xani.calls.liveKeepOpen(ui.roomId, on)
+            if (!r.ok) {
+                update { it.copy(room = it.room.copy(keepOpen = !on)) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
         }
     }
 
@@ -1470,6 +1511,21 @@ object LiveSession {
             }
             is CallEvent.LiveHost -> if (e.roomId == ui.roomId && ui.role != LiveRole.Host) {
                 update { it.copy(hostAway = e.away, room = it.room.copy(hostAway = e.away)) }
+            }
+            is CallEvent.LiveKeepOpen -> {
+                if (e.roomId == ui.roomId) {
+                    update {
+                        it.copy(
+                            room = it.room.copy(keepOpen = e.keepOpen, hostParked = e.hostParked),
+                            hostAway = if (e.hostParked) true else it.hostAway,
+                        )
+                    }
+                }
+                if (e.nudge == "return_to_seat" &&
+                    (ui.role == LiveRole.Host || ui.room.hostId == ProfileStore.currentUserId)
+                ) {
+                    _notices.tryEmit(LiveNotice("return_to_seat"))
+                }
             }
             is CallEvent.LiveChat -> if (e.message.roomId == ui.roomId) {
                 update {

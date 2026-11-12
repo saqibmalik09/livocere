@@ -123,6 +123,21 @@ func (s *Store) GetBalance(ctx context.Context, userID int64) (Balance, error) {
 	return b, err
 }
 
+// PurchasedCoinsLifetime is the lifetime sum of coins this account bought:
+// system recharges (WalletTopup) plus seller recharges received
+// (WalletSellerReceive). Used by the live-rewards PURCHASED_COINS
+// condition — no time window, just "has this host ever paid for coins".
+func (s *Store) PurchasedCoinsLifetime(ctx context.Context, userID int64) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT coalesce(sum(coins), 0)
+		 FROM wallet_entries
+		 WHERE user_id = $1 AND kind IN ($2, $3) AND coins > 0`,
+		userID, WalletTopup, WalletSellerReceive,
+	).Scan(&n)
+	return n, err
+}
+
 // ApplyEntry appends a ledger entry and moves the balance in one statement.
 //
 // Idempotency is the unique index on `ref`: a duplicate inserts nothing, the

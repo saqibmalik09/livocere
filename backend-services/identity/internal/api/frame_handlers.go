@@ -195,6 +195,27 @@ func (h *handlers) frameActivate(w http.ResponseWriter, r *http.Request, p princ
 	httpx.WriteJSON(w, http.StatusOK, "Activated.", frameView(f, time.Now()))
 }
 
+// frameDeactivate: POST /v1/me/frames/{id}/deactivate — take an owned item
+// off without giving it up (frame, badge, entrance, …). Still owned until
+// expiry; nothing of that kind is worn until they activate again.
+func (h *handlers) frameDeactivate(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	f, err := h.store.DeactivateFrame(r.Context(), p.UserID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "You do not own that item."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Deactivated.", frameView(f, time.Now()))
+}
+
 // ─── Dashboard ───────────────────────────────────────────────────────────────
 
 // adminAssignFrame: POST /v1/admin/users/{id}/frame {"item_id","days"} — a

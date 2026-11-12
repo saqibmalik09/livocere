@@ -166,9 +166,12 @@ const (
 	ReasonUserRole            = "USER_ROLE"
 	ReasonRoleDaysNotMet      = "ROLE_DAYS_NOT_MET" // the USER_ROLE_DAYS tenure window (min/max days holding a role) is not satisfied
 	ReasonFaceNotVerified     = "FACE_NOT_VERIFIED" // the rule needs an approved face identity and the account has none
+	ReasonPurchaseNotMet      = "PURCHASE_NOT_MET"  // lifetime coins bought (system + seller) below the required minimum
 	ReasonConditionFailed     = "CONDITION_FAILED"
 	ReasonMaxTotal            = "MAX_TOTAL"
 	ReasonMaxPerDay           = "MAX_PER_DAY"
+	ReasonMaxPerDayAudio      = "MAX_PER_DAY_AUDIO" // audio-only share of the daily cap used up
+	ReasonMaxPerDayVideo      = "MAX_PER_DAY_VIDEO" // video-only share of the daily cap used up
 	ReasonMaxPerWeek          = "MAX_PER_WEEK"
 	ReasonMaxPerMonth         = "MAX_PER_MONTH"
 	ReasonMinInterval         = "MIN_INTERVAL"
@@ -204,6 +207,10 @@ const (
 	CondRoleDays         = "USER_ROLE_DAYS" // days the account has held a platform role (leaf lists the roles; gte = held at least N days, lte = within the first N days of holding it)
 	CondAccountAge       = "ACCOUNT_AGE"
 	CondFaceVerified     = "FACE_VERIFIED" // the account's face identity is approved (face_identities.status = verified)
+	// CondPurchasedCoins: lifetime coins the account bought — system recharge
+	// (wallet top-up) and/or seller recharge. No time window; set the number
+	// to 1 for "has ever purchased", or higher for a minimum spend gate.
+	CondPurchasedCoins   = "PURCHASED_COINS"
 	CondReceivedValue    = "RECEIVED_GIFT_VALUE"
 	CondReceivedCount    = "RECEIVED_GIFT_COUNT"
 	CondUniqueGifters    = "UNIQUE_GIFTERS"
@@ -240,7 +247,8 @@ const (
 	DirtyPolicy        = 1 << 3
 	DirtyTime          = 1 << 4
 	DirtyFace          = 1 << 5 // face identity approved (mirrored by store.RewardDirtyFace; raised by Service.FaceVerified)
-	DirtyAll           = DirtyGiftsReceived | DirtyGiftsSent | DirtyRole | DirtyPolicy | DirtyTime | DirtyFace
+	DirtyPurchase      = 1 << 6 // coins bought via system recharge or seller receive (mirrored by store.RewardDirtyPurchase)
+	DirtyAll           = DirtyGiftsReceived | DirtyGiftsSent | DirtyRole | DirtyPolicy | DirtyTime | DirtyFace | DirtyPurchase
 )
 
 // condSpec is the registry row for one condition type.
@@ -263,6 +271,7 @@ var condRegistry = map[string]condSpec{
 	CondRoleDays:         {ops: []string{OpGte, OpLte}, windows: []string{WinPeriod}, dirty: DirtyRole, numeric: true, roleList: true, reason: ReasonRoleDaysNotMet},
 	CondAccountAge:       {ops: []string{OpGte, OpLte}, windows: []string{WinPeriod}, dirty: DirtyTime, numeric: true, reason: ReasonAccountAge},
 	CondFaceVerified:     {ops: []string{OpEq}, windows: []string{WinPeriod}, dirty: DirtyFace, flag: true, reason: ReasonFaceNotVerified},
+	CondPurchasedCoins:   {ops: []string{OpGte, OpLte}, windows: []string{WinLifetime}, dirty: DirtyPurchase, numeric: true, reason: ReasonPurchaseNotMet},
 	CondReceivedValue:    {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonGiftValueNotMet, needsGifts: true},
 	CondReceivedCount:    {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonGiftCountNotMet, needsGifts: true},
 	CondUniqueGifters:    {ops: []string{OpGte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonUniqueGiftersNotMet, needsGifts: true},
@@ -277,7 +286,7 @@ var allGiftWindows = []string{WinPeriod, WinCurrentDay, WinCalendarWeek, WinCale
 // ConditionTypes lists the registry for the dashboard editor.
 func ConditionTypes() []map[string]any {
 	out := make([]map[string]any, 0, len(condRegistry))
-	for _, t := range []string{CondSessionTime, CondLiveRole, CondLiveMode, CondUserRole, CondRoleDays, CondAccountAge, CondFaceVerified, CondReceivedValue, CondReceivedCount, CondUniqueGifters, CondSentValue, CondSentCount, CondUniqueRecipients, CondQualifiedDays} {
+	for _, t := range []string{CondSessionTime, CondLiveRole, CondLiveMode, CondUserRole, CondRoleDays, CondAccountAge, CondFaceVerified, CondPurchasedCoins, CondReceivedValue, CondReceivedCount, CondUniqueGifters, CondSentValue, CondSentCount, CondUniqueRecipients, CondQualifiedDays} {
 		sp := condRegistry[t]
 		out = append(out, map[string]any{"type": t, "ops": sp.ops, "windows": sp.windows, "numeric": sp.numeric, "boolean": sp.flag, "roles": sp.roleList})
 	}

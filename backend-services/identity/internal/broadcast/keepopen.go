@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/livetime"
+	"xani.dev/identity/internal/push"
 	"xani.dev/pkg/httpx"
 )
 
@@ -204,9 +206,14 @@ func (s *Service) SetKeepOpen(ctx context.Context, user, roomID int64, on, admin
 	return nil
 }
 
+// parkNudgeEvery is how often a keep-open host who left their seat is told
+// that live time is not counting and to come back.
+const parkNudgeEvery = 10 * time.Minute
+
 // park keeps the room live after the host walks out: no live_ended, no
-// livetime close, no directory remove. Viewers stay. The host stays on
-// their seat; other sitters are not touched. Callers already checked keepOpen.
+// directory remove. Viewers and other sitters stay. Host live-time stops at
+// once — minutes only count while they are on the host seat. Callers already
+// checked keepOpen.
 func (s *Service) park(r *room) {
 	if r == nil || r.ended.Load() {
 		return
@@ -215,7 +222,9 @@ func (s *Service) park(r *room) {
 		return
 	}
 	r.keepOpen.Store(true)
-	r.hostParkedAt.CompareAndSwap(0, time.Now().UnixMilli())
+	now := time.Now()
+	r.hostParkedAt.CompareAndSwap(0, now.UnixMilli())
+	r.parkNudgeAt.Store(0)
 	if s.cachedKeepRoles(r) == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		s.rememberKeepRoles(ctx, r)
@@ -223,6 +232,16 @@ func (s *Service) park(r *room) {
 	}
 	if r.quiet.CompareAndSwap(false, true) {
 		s.hostState(r, true)
+	}
+	// Off the seat: freeze host minutes immediately (not after allowance).
+	if s.lt != nil {
+		wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if _, err := s.lt.CloseUser(wctx, r.host, r.id, livetime.ReasonHostParked, now, nil); err != nil {
+			slog.Warn("live: park close host time", "room", r.id, "host", r.host, "err", err)
+		} else {
+			s.rewardHint(r.host)
+		}
+		cancel()
 	}
 	s.persistKeepOpen(r)
 	s.pushKeepOpen(r)
@@ -235,6 +254,7 @@ func (s *Service) unpark(r *room) {
 		return
 	}
 	r.hostParkedAt.Store(0)
+	r.parkNudgeAt.Store(0)
 	s.stand(r, r.host, "stand")
 	if r.quiet.CompareAndSwap(true, false) && !r.ended.Load() {
 		s.hostState(r, false)
@@ -242,6 +262,40 @@ func (s *Service) unpark(r *room) {
 	s.persistKeepOpen(r)
 	s.pushKeepOpen(r)
 	s.pushStage(r)
+}
+
+// nudgeParkedHost tells a keep-open host their room is still live but seat
+// time is not counting — push + in-app frame, at most once per parkNudgeEvery.
+func (s *Service) nudgeParkedHost(r *room) {
+	if r == nil || r.ended.Load() || !r.hostParked.Load() || s.hub == nil {
+		return
+	}
+	now := time.Now().UnixMilli()
+	ids := s.keepOpenRoleIDs()
+	roles := make([]int, 0, len(ids))
+	for _, id := range ids {
+		roles = append(roles, int(id))
+	}
+	s.hub.Publish(r.host, live.Event{Kind: KindKeepOpen, Rev: now, Data: map[string]any{
+		"room_id":            id64(r.id),
+		"keep_open":          r.keepOpen.Load(),
+		"host_parked":        true,
+		"nudge":              "return_to_seat",
+		"keep_open_role_ids": roles,
+	}})
+	if s.push == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	s.push.Notify(ctx, []int64{r.host}, push.Note{
+		Category: push.CatLive,
+		Title:    "Your live is still open",
+		Body:     "Time is not counting while you are off the seat. Come back to continue.",
+		Dest:     "live",
+		Params:   map[string]string{"room_id": id64(r.id), "host_id": id64(r.host)},
+		Tag:      "live-park-" + id64(r.id),
+	})
 }
 
 func (s *Service) persistKeepOpen(r *room) {

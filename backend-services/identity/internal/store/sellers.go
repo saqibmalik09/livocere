@@ -387,6 +387,13 @@ func (s *Store) SellerSend(ctx context.Context, in SellerSendInput) (SellerTrans
 	}); err != nil {
 		return SellerTransfer{}, Balance{}, false, err
 	}
+	// Coins (not diamonds/beans) from a seller count as a purchase for
+	// PURCHASED_COINS campaign rules — wake the receiver when they got coins.
+	if cc > 0 {
+		if err := MarkRewardDirty(ctx, tx, in.ReceiverID, RewardDirtyPurchase, RewardRoleDebounce); err != nil {
+			return SellerTransfer{}, Balance{}, false, err
+		}
+	}
 
 	if in.FeeAmount > 0 && in.FeeReceiverID > 0 {
 		fc, fd, fb := currencyDelta(in.CreditCurrency, in.FeeAmount)

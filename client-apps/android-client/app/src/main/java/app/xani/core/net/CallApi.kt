@@ -156,6 +156,10 @@ data class LiveRoomData(
     val requests: Boolean = true,
     /** Active PK battle; null when idle. */
     val pk: PkData? = null,
+    /** Host asked the room to stay live if they leave (allowed roles only). */
+    val keepOpen: Boolean = false,
+    /** Host has left with keep-open; room stays joinable, their time is not counting. */
+    val hostParked: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
@@ -169,6 +173,8 @@ data class LiveRoomData(
             giftDiamonds = json.long("gift_diamonds"),
             seats = json.int("seats"), requests = json.bool("requests", true),
             pk = json.obj("pk")?.let(PkData::from),
+            keepOpen = json.bool("keep_open"),
+            hostParked = json.bool("host_parked"),
         )
     }
 }
@@ -595,6 +601,8 @@ data class LiveStartData(
     val time: LiveTimeView? = null,
     /** The same go-live (client_id) was already open; this is that room, not a new one. */
     val resumed: Boolean = false,
+    /** This host's roles may leave a room open without ending it. */
+    val keepOpenAllowed: Boolean = false,
 )
 
 @Immutable
@@ -677,6 +685,16 @@ sealed class CallEvent {
      * channel), so the enterer sees their own entrance too.
      */
     data class LiveEnter(val enter: LiveEnterEvent) : CallEvent()
+    /**
+     * Keep-open toggle / park state moved, or a periodic nudge for a host
+     * who left their seat while the room stayed live.
+     */
+    data class LiveKeepOpen(
+        val roomId: Long,
+        val keepOpen: Boolean,
+        val hostParked: Boolean,
+        val nudge: String = "",
+    ) : CallEvent()
 
     companion object {
         fun from(name: String, data: JSONObject): CallEvent? = when (name) {
@@ -720,6 +738,12 @@ sealed class CallEvent {
                 data.bool("mod"), data.long("expires_ms"),
             )
             "live_enter" -> LiveEnter(LiveEnterEvent.from(data))
+            "live_keep_open" -> LiveKeepOpen(
+                roomId = data.id("room_id"),
+                keepOpen = data.bool("keep_open"),
+                hostParked = data.bool("host_parked"),
+                nudge = data.str("nudge"),
+            )
             else -> null
         }
     }
@@ -832,8 +856,13 @@ class CallApi internal constructor(private val api: ApiClient) {
                 stage = StageData.from(d.obj("stage")),
                 time = LiveTimeView.from(d.obj("time")),
                 resumed = d.bool("resumed"),
+                keepOpenAllowed = d.bool("keep_open_allowed"),
             )
         }
+
+    /** Host: leave the room open when they walk out (allowed roles only). */
+    suspend fun liveKeepOpen(roomId: Long, enabled: Boolean): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/keep-open", jsonOf("enabled" to enabled), authenticated = true)
 
     // ─── stage: co-hosts (video) and seats (audio) ───────────────────────────
 

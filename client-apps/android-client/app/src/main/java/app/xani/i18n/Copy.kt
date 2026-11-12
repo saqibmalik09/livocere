@@ -80,6 +80,7 @@ class Copy(private val lang: String) {
         const val FramesShop = "frames.shop"
         const val FramesBuy = "frames.buy"
         const val FramesActivate = "frames.activate"
+        const val FramesDeactivate = "frames.deactivate"
         const val FramesActive = "frames.active"
         const val FramesExpired = "frames.expired"
         const val FramesPermanent = "frames.permanent"
@@ -478,6 +479,12 @@ class Copy(private val lang: String) {
         const val LiveSummaryWall = "live.summary_wall"
         const val LiveTimeNotCounting = "live.time_not_counting"
         const val LiveTimeCountingNote = "live.time_counting_note"
+        const val LiveKeepOpenOn = "live.keep_open_on"
+        const val LiveKeepOpenOff = "live.keep_open_off"
+        const val LiveKeepOpenForbidden = "live.keep_open_forbidden"
+        const val LiveLeaveOpen = "live.leave_open"
+        const val LiveLeaveOpenSub = "live.leave_open_sub"
+        const val LiveReturnToSeat = "live.return_to_seat"
         const val LiveChannel = "live.channel"
         const val LiveNotifHosting = "live.notif_hosting"
         const val LiveNotifOnStage = "live.notif_on_stage"
@@ -1591,6 +1598,7 @@ private val En = mapOf(
     Copy.FramesShop to "Frame shop",
     Copy.FramesBuy to "Buy · {n} coins",
     Copy.FramesActivate to "Activate",
+    Copy.FramesDeactivate to "Deactivate",
     Copy.FramesActive to "Active",
     Copy.FramesExpired to "Expired",
     Copy.FramesPermanent to "Permanent",
@@ -1977,6 +1985,12 @@ private val En = mapOf(
     Copy.LiveSummaryWall to "On air {t}",
     Copy.LiveTimeNotCounting to "Not counting — reconnecting",
     Copy.LiveTimeCountingNote to "counted",
+    Copy.LiveKeepOpenOn to "Leave room open · on",
+    Copy.LiveKeepOpenOff to "Leave room open · off",
+    Copy.LiveKeepOpenForbidden to "Your role cannot leave a room open.",
+    Copy.LiveLeaveOpen to "Leave · keep room open",
+    Copy.LiveLeaveOpenSub to "Viewers stay. Your live time pauses until you return to the seat.",
+    Copy.LiveReturnToSeat to "Your room is still open — time is not counting. Return to your seat to continue.",
     Copy.LiveChannel to "Live",
     Copy.LiveNotifHosting to "You're live",
     Copy.LiveNotifOnStage to "You're on stage",
@@ -3242,6 +3256,7 @@ private val Ar = mapOf(
     Copy.StoreFreeSub to "حزم الترحيب والأدوار وهدايا الفريق",
     Copy.FramesBuy to "شراء · {n} عملة",
     Copy.FramesActivate to "تفعيل",
+    Copy.FramesDeactivate to "إيقاف",
     Copy.FramesActive to "مفعّل",
     Copy.FramesExpired to "منتهٍ",
     Copy.FramesPermanent to "دائم",
@@ -3889,6 +3904,7 @@ private val Bn = mapOf(
     Copy.StoreFreeSub to "ওয়েলকাম প্যাক, রোল প্যাক ও টিমের উপহার",
     Copy.FramesBuy to "কিনুন · {n} কয়েন",
     Copy.FramesActivate to "চালু করুন",
+    Copy.FramesDeactivate to "বন্ধ করুন",
     Copy.FramesActive to "চালু",
     Copy.FramesExpired to "মেয়াদ শেষ",
     Copy.FramesPermanent to "স্থায়ী",
@@ -4466,6 +4482,7 @@ private val Fil = mapOf(
     Copy.StoreFreeSub to "Welcome pack, role pack, at regalo ng team",
     Copy.FramesBuy to "Bumili · {n} coin",
     Copy.FramesActivate to "I-activate",
+    Copy.FramesDeactivate to "I-deactivate",
     Copy.FramesActive to "Aktibo",
     Copy.FramesExpired to "Nag-expire",
     Copy.FramesPermanent to "Permanente",

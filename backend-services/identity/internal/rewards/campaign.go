@@ -205,9 +205,22 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 	default:
 		return verr("reward_mode", "unknown reward mode %q", v.RewardMode)
 	}
-	for f, n := range map[string]int{"max_total": v.MaxTotal, "max_per_day": v.MaxPerDay, "max_per_week": v.MaxPerWeek, "max_per_month": v.MaxPerMonth, "claim_max_per_day": v.ClaimMaxPerDay} {
+	for f, n := range map[string]int{
+		"max_total": v.MaxTotal, "max_per_day": v.MaxPerDay,
+		"max_per_day_audio": v.MaxPerDayAudio, "max_per_day_video": v.MaxPerDayVideo,
+		"max_per_week": v.MaxPerWeek, "max_per_month": v.MaxPerMonth, "claim_max_per_day": v.ClaimMaxPerDay,
+	} {
 		if n < 0 {
 			return verr(f, "cannot be negative")
+		}
+	}
+	// Per-mode caps cannot exceed the total daily cap when that total is set.
+	if v.MaxPerDay > 0 {
+		if v.MaxPerDayAudio > v.MaxPerDay {
+			return verr("max_per_day_audio", "cannot exceed max rewards per day (%d)", v.MaxPerDay)
+		}
+		if v.MaxPerDayVideo > v.MaxPerDay {
+			return verr("max_per_day_video", "cannot exceed max rewards per day (%d)", v.MaxPerDay)
 		}
 	}
 	if v.MinIntervalMs < 0 || v.QualificationExtensionMs < 0 || v.ClaimAfterMs < 0 || v.ClaimExpiresMs < 0 {
@@ -835,6 +848,12 @@ type SimInput struct {
 	// and, with a ladder, the level's max_hours_per_day — exactly as the
 	// issue path reads prog.DayCount.
 	HoursPaidToday int `json:"hours_paid_today"`
+	// AudioPaidToday / VideoPaidToday: paid rewards today in that live mode.
+	// Used by max_per_day_audio / max_per_day_video. When the sim is a
+	// single-mode session and the matching field is 0, HoursPaidToday is
+	// treated as that mode's count (handy default for pure audio/video sims).
+	AudioPaidToday int `json:"audio_paid_today"`
+	VideoPaidToday int `json:"video_paid_today"`
 }
 
 type SimAmount struct {
@@ -867,10 +886,40 @@ type SimOutput struct {
 	NextMs     int64       `json:"next_threshold_ms"`
 	Reason     string      `json:"reason,omitempty"`
 	Ladder     *SimLadder  `json:"ladder,omitempty"`
-	// DayLimitBlocked: reached intervals the version's max_per_day refused
-	// (they pay again tomorrow). MaxPerDay echoes the limit applied.
+	// DayLimitBlocked: reached intervals the version's max_per_day (or a
+	// per-mode day cap) refused (they pay again tomorrow). MaxPerDay echoes
+	// the total daily limit applied.
 	DayLimitBlocked int `json:"day_limit_blocked,omitempty"`
 	MaxPerDay       int `json:"max_per_day,omitempty"`
+}
+
+// simLiveMode is the live type the hypothetical session is in. Pure audio or
+// pure video lets the mode day caps apply; mixed audio+video is left as 0
+// (mode caps need a single reach mode, which a mixed blob does not have).
+func simLiveMode(in SimInput) int16 {
+	if in.AudioMs > 0 && in.VideoMs == 0 {
+		return ModeAudio
+	}
+	if in.VideoMs > 0 && in.AudioMs == 0 {
+		return ModeVideo
+	}
+	return 0
+}
+
+func simModePaidToday(in SimInput, mode int16) int {
+	switch mode {
+	case ModeAudio:
+		if in.AudioPaidToday > 0 || in.VideoPaidToday > 0 {
+			return in.AudioPaidToday
+		}
+		return in.HoursPaidToday
+	case ModeVideo:
+		if in.AudioPaidToday > 0 || in.VideoPaidToday > 0 {
+			return in.VideoPaidToday
+		}
+		return in.HoursPaidToday
+	}
+	return 0
 }
 
 func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
@@ -897,6 +946,9 @@ func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
 	// paid today.
 	var tr TierResolution
 	paidToday := in.HoursPaidToday
+	mode := simLiveMode(in)
+	modePaid := simModePaidToday(in, mode)
+	modeCap := modeDayCap(p, mode)
 	if p.HasLadder() {
 		age := 3650 * 24 * time.Hour // omitted = long-established account
 		if in.AccountAgeDays != nil && *in.AccountAgeDays >= 0 {
@@ -920,8 +972,10 @@ func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
 	// The version's own day limit is a count of paid intervals today, the
 	// same counter the level cap reads — a 5-minute interval with
 	// max_per_day = 2 pays twice (10 minutes) and nothing more that day,
-	// however long the host stays live.
+	// however long the host stays live. Per-mode caps refuse further
+	// payouts in that live type only (when the sim is a single-mode session).
 	out.MaxPerDay = p.MaxPerDay
+	var modeBlockedReason string
 	for _, th := range out.Thresholds {
 		asset, amt, _ := p.Amount(th, in.Role)
 		a := SimAmount{ThresholdMs: th, Asset: asset, Amount: amt}
@@ -929,8 +983,13 @@ func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
 		case p.MaxPerDay > 0 && paidToday >= p.MaxPerDay:
 			a.Amount, a.Blocked = 0, ReasonMaxPerDay
 			out.DayLimitBlocked++
+		case modeCap > 0 && modePaid >= modeCap:
+			a.Amount, a.Blocked = 0, modeDayReason(mode)
+			out.DayLimitBlocked++
+			modeBlockedReason = a.Blocked
 		case !p.HasLadder():
 			paidToday++
+			modePaid++
 		case !tr.OK:
 			a.Asset, a.Amount, a.Blocked = "", 0, out.Ladder.Reason
 		case tr.Tier.MaxHoursPerDay > 0 && paidToday >= tr.Tier.MaxHoursPerDay:
@@ -939,6 +998,7 @@ func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
 		default:
 			a.Asset, a.Amount = tr.Tier.Asset, tierAmount(tr.Tier, in.Role)
 			paidToday++
+			modePaid++
 		}
 		out.Amounts = append(out.Amounts, a)
 	}
@@ -954,7 +1014,11 @@ func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
 		out.Reason = out.Ladder.Reason
 	}
 	if out.Reason == "" && out.DayLimitBlocked > 0 && out.DayLimitBlocked == len(out.Thresholds) {
-		out.Reason = ReasonMaxPerDay // every reached interval refused: today's limit was already used up
+		if modeBlockedReason != "" {
+			out.Reason = modeBlockedReason
+		} else {
+			out.Reason = ReasonMaxPerDay // every reached interval refused: today's limit was already used up
+		}
 	}
 	return out, nil
 }

@@ -251,6 +251,21 @@ internal fun FramesScreen(copy: Copy, scope: StoreScope = StoreScope.All, onBack
                                         busy = false
                                     }
                                 },
+                                onDeactivate = {
+                                    if (busy) return@OwnedFrameRow
+                                    busy = true
+                                    // Optimistic: park this one; nothing of its kind stays on.
+                                    ownedNow(owned.map {
+                                        if (it.id == f.id) it.copy(active = false) else it
+                                    })
+                                    co.launch {
+                                        val r = Xani.frames.deactivate(f.id)
+                                        if (r.value == null) toast = r.message
+                                        Xani.frames.mine().value?.let { ownedNow(it) }
+                                        StoreShelfStore.invalidate()
+                                        busy = false
+                                    }
+                                },
                             )
                         }
                     }
@@ -453,7 +468,14 @@ private fun FramePreview(kind: String, previewKey: String, assetKey: String, ass
 }
 
 @Composable
-private fun OwnedFrameRow(frame: OwnedFrameData, copy: Copy, busy: Boolean, isNew: Boolean, onActivate: () -> Unit) {
+private fun OwnedFrameRow(
+    frame: OwnedFrameData,
+    copy: Copy,
+    busy: Boolean,
+    isNew: Boolean,
+    onActivate: () -> Unit,
+    onDeactivate: () -> Unit,
+) {
     val faded = if (frame.expired) 0.45f else 1f
     Row(
         Modifier
@@ -502,13 +524,16 @@ private fun OwnedFrameRow(frame: OwnedFrameData, copy: Copy, busy: Boolean, isNe
         Spacer(Modifier.width(rdp(10)))
         when {
             frame.expired -> XaniText(copy.t(Copy.FramesExpired), Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 11f)
+            // Active: soft chip that taps off — same size/feel as Activate so
+            // frame / entry / badge can flip without hunting for a second control.
             frame.active -> Box(
                 Modifier
                     .clip(RoundedCornerShape(rdp(14)))
-                    .background(ProfileTokens.AccentSoft)
+                    .background(if (busy) ProfileTokens.Bg3 else ProfileTokens.AccentSoft)
+                    .pressable(onClick = onDeactivate)
                     .padding(horizontal = rdp(12), vertical = rdp(6)),
             ) {
-                XaniText(copy.t(Copy.FramesActive), Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
+                XaniText(copy.t(Copy.FramesDeactivate), Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
             }
             else -> Box(
                 Modifier

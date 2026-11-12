@@ -92,7 +92,7 @@ func displayStatusLine(cs *CampaignStatus) string {
 		return "Eligible"
 	}
 	switch cs.Reason {
-	case ReasonMaxPerDay, ReasonLevelMaxPerDay, ReasonTierMaxHours:
+	case ReasonMaxPerDay, ReasonMaxPerDayAudio, ReasonMaxPerDayVideo, ReasonLevelMaxPerDay, ReasonTierMaxHours:
 		return "Daily reward limit reached · earning resumes tomorrow"
 	case ReasonMaxPerWeek, ReasonLevelMaxPerWeek:
 		return "Weekly reward limit reached"
@@ -244,7 +244,7 @@ func displayProgressOf(cs *CampaignStatus) *DisplayProgress {
 // set displayStatusLine words as a reached limit.
 func capReason(r string) bool {
 	switch r {
-	case ReasonMaxPerDay, ReasonLevelMaxPerDay, ReasonTierMaxHours,
+	case ReasonMaxPerDay, ReasonMaxPerDayAudio, ReasonMaxPerDayVideo, ReasonLevelMaxPerDay, ReasonTierMaxHours,
 		ReasonMaxPerWeek, ReasonLevelMaxPerWeek,
 		ReasonMaxPerMonth, ReasonLevelMaxPerMonth,
 		ReasonMaxTotal, ReasonLevelMaxTotal, ReasonMinInterval:
@@ -303,6 +303,14 @@ func criterionView(l LeafState, periodKind string) CriterionView {
 		if a, ok := anyNum(l.Actual); ok {
 			cv.Yours = fmt.Sprintf("%d days", int64(a))
 		}
+	case CondPurchasedCoins:
+		n, _ := anyNum(l.Required)
+		if l.Op == OpLte {
+			cv.Label = fmt.Sprintf("Coins purchased at most %s (lifetime, system or seller)", coinsWord(n))
+		} else {
+			cv.Label = fmt.Sprintf("Coins purchased at least %s (lifetime, system or seller)", coinsWord(n))
+		}
+		cv.Yours = coinsWord(l.Actual)
 	case CondSessionTime:
 		n, _ := anyNum(l.Required)
 		cv.Label = "A single live session of at least " + fmtDur(int64(n))

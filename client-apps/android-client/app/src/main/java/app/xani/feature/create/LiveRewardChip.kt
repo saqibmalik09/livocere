@@ -260,7 +260,8 @@ private fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
         "FACE_NOT_VERIFIED" -> copy.t(Copy.RewardsNotEligibleFace)
         "USER_ROLE" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "platform role")
         "TIME_NOT_REACHED" -> copy.t(Copy.RewardsNotEligibleTime, "t" to fmtShort(c.remainingMs.coerceAtLeast(0L)))
-        "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL",
+        "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_DAY_AUDIO", "MAX_PER_DAY_VIDEO",
+        "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL",
         "TIER_MAX_HOURS", "LEVEL_MAX_TOTAL", "LEVEL_MAX_PER_DAY", "LEVEL_MAX_PER_WEEK", "LEVEL_MAX_PER_MONTH",
         -> copy.t(Copy.RewardsNotEligibleLimit)
         // Gift-level ladder: no tier reached yet / the paying group is off.

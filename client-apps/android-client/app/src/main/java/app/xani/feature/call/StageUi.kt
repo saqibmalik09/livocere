@@ -789,10 +789,12 @@ internal fun StageNotices(copy: Copy, modifier: Modifier = Modifier) {
                 "made_mod" -> copy.t(Copy.LiveMadeMod)
                 "mod_removed" -> copy.t(Copy.LiveModRemoved)
                 "mod_mute", "mod_unmute", "mod_block", "mod_unblock", "mod_kick" -> copy.t(Copy.LiveModDone)
+                "keep_open_forbidden" -> copy.t(Copy.LiveKeepOpenForbidden)
+                "return_to_seat" -> copy.t(Copy.LiveReturnToSeat)
                 else -> n.message
             }
             if (text.isNotBlank()) {
-                delay(3_000)
+                delay(if (n.code == "return_to_seat") 5_500 else 3_000)
                 text = ""
             }
         }

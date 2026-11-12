@@ -354,17 +354,19 @@ func (s *Store) ActivateFrame(ctx context.Context, userID, frameID int64) (UserF
 	return s.GetUserFrame(ctx, frameID)
 }
 
-// DeactivateFrame takes the frame off without giving it up.
-func (s *Store) DeactivateFrame(ctx context.Context, userID, frameID int64) error {
+// DeactivateFrame takes one owned item off (frame, badge, entrance, …)
+// without giving it up — it moves to "owned · not active". ErrNotFound if
+// it is not theirs.
+func (s *Store) DeactivateFrame(ctx context.Context, userID, frameID int64) (UserFrame, error) {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE user_frames SET active = FALSE WHERE id = $1 AND user_id = $2`, frameID, userID)
 	if err != nil {
-		return err
+		return UserFrame{}, err
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+		return UserFrame{}, ErrNotFound
 	}
-	return nil
+	return s.GetUserFrame(ctx, frameID)
 }
 
 // GetUserFrame loads one owned frame with its item joined.

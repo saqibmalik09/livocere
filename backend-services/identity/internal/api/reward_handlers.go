@@ -714,6 +714,8 @@ type versionInput struct {
 	RepeatAmountCohost       *int64          `json:"repeat_amount_cohost"`
 	MaxTotal                 int             `json:"max_total"`
 	MaxPerDay                int             `json:"max_per_day"`
+	MaxPerDayAudio           int             `json:"max_per_day_audio"`
+	MaxPerDayVideo           int             `json:"max_per_day_video"`
 	MaxPerWeek               int             `json:"max_per_week"`
 	MaxPerMonth              int             `json:"max_per_month"`
 	MinIntervalMs            int64           `json:"min_interval_ms"`
@@ -798,6 +800,7 @@ func (in versionInput) toStore(campaignID int64) store.RewardVersion {
 		TimeRequirement: in.TimeRequirement, MinSessionMs: in.MinSessionMs, PeriodKind: in.PeriodKind, RollingDays: in.RollingDays,
 		IncludeHistorical: in.IncludeHistorical, RewardMode: in.RewardMode, RepeatIntervalMs: in.RepeatIntervalMs, RepeatAsset: in.RepeatAsset,
 		RepeatAmount: in.RepeatAmount, RepeatAmountCohost: in.RepeatAmountCohost, MaxTotal: in.MaxTotal, MaxPerDay: in.MaxPerDay,
+		MaxPerDayAudio: in.MaxPerDayAudio, MaxPerDayVideo: in.MaxPerDayVideo,
 		MaxPerWeek: in.MaxPerWeek, MaxPerMonth: in.MaxPerMonth, MinIntervalMs: in.MinIntervalMs, QualificationExtensionMs: in.QualificationExtensionMs,
 		Delivery: in.Delivery, ClaimRule: in.ClaimRule, ClaimAfterMs: in.ClaimAfterMs, ClaimExpiresMs: in.ClaimExpiresMs,
 		ClaimDaysOfMonth: in.ClaimDaysOfMonth, ClaimFrom: in.ClaimFrom, ClaimUntil: in.ClaimUntil, ClaimMaxPerDay: in.ClaimMaxPerDay,
@@ -851,7 +854,8 @@ func versionJSON(v store.RewardVersion) map[string]any {
 		"reset_progress": v.ResetProgress, "eligible_roles": v.EligibleRoles, "mode_rule": v.ModeRule, "time_requirement": v.TimeRequirement,
 		"min_session_ms": v.MinSessionMs, "period_kind": v.PeriodKind, "rolling_days": v.RollingDays, "include_historical": v.IncludeHistorical,
 		"reward_mode": v.RewardMode, "repeat_interval_ms": v.RepeatIntervalMs, "repeat_asset": v.RepeatAsset, "repeat_amount": v.RepeatAmount,
-		"repeat_amount_cohost": v.RepeatAmountCohost, "max_total": v.MaxTotal, "max_per_day": v.MaxPerDay, "max_per_week": v.MaxPerWeek,
+		"repeat_amount_cohost": v.RepeatAmountCohost, "max_total": v.MaxTotal, "max_per_day": v.MaxPerDay,
+		"max_per_day_audio": v.MaxPerDayAudio, "max_per_day_video": v.MaxPerDayVideo, "max_per_week": v.MaxPerWeek,
 		"max_per_month": v.MaxPerMonth, "min_interval_ms": v.MinIntervalMs, "qualification_extension_ms": v.QualificationExtensionMs,
 		"delivery": v.Delivery, "claim_rule": v.ClaimRule, "claim_after_ms": v.ClaimAfterMs, "claim_expires_ms": v.ClaimExpiresMs,
 		"claim_days_of_month": v.ClaimDaysOfMonth, "claim_from": v.ClaimFrom, "claim_until": v.ClaimUntil, "claim_max_per_day": v.ClaimMaxPerDay,

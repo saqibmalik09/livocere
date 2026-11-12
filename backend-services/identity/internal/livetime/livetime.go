@@ -121,6 +121,7 @@ func EventName(ev int16) string {
 const (
 	ReasonHostEnded     = "host_ended"
 	ReasonHostLost      = "host_lost"
+	ReasonHostParked    = "host_parked" // keep-open leave: off the seat, room stays live
 	ReasonMaxLength     = "max_length"
 	ReasonHostRestarted = "host_restarted"
 	ReasonAdminEnded    = "admin_ended"
@@ -706,6 +707,9 @@ func eventFor(reason string, role int16) int16 {
 			return EvRoomEnded
 		}
 		return EvHostLost
+	case ReasonHostParked:
+		// Keep-open leave: host minutes stop; room stays open for others.
+		return EvStop
 	case ReasonMaxLength:
 		return EvMaxLength
 	case ReasonHostRestarted:

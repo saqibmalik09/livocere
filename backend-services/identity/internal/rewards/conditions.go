@@ -296,6 +296,9 @@ type ConditionSnapshot struct {
 	// read once per evaluation and only when a FACE_VERIFIED rule asks.
 	face   int16
 	faceOK bool
+	// purchased: lifetime coins bought (system top-up + seller receive).
+	purchased   int64
+	purchasedOK bool
 }
 
 type giftWindow struct {
@@ -496,6 +499,20 @@ func (c *ConditionSnapshot) faceVerified(ctx context.Context) (bool, error) {
 	return c.face == store.FaceVerifiedS, nil
 }
 
+// purchasedCoins is the lifetime sum of coins this account bought (system
+// recharge + seller recharge). Cached once per evaluation.
+func (c *ConditionSnapshot) purchasedCoins(ctx context.Context) (int64, error) {
+	if c.purchasedOK {
+		return c.purchased, nil
+	}
+	n, err := c.st.PurchasedCoinsLifetime(ctx, c.userID)
+	if err != nil {
+		return 0, err
+	}
+	c.purchased, c.purchasedOK = n, true
+	return n, nil
+}
+
 func (c *ConditionSnapshot) accountCreated(ctx context.Context) (time.Time, error) {
 	if c.hasUser {
 		return c.created, nil
@@ -649,6 +666,12 @@ func evalLeaf(in evalInput, n *condNode) (LeafState, error) {
 			return st, err
 		}
 		st.Required, st.Actual, st.Pass = true, ok, ok
+	case CondPurchasedCoins:
+		n, err := in.cs.purchasedCoins(in.ctx)
+		if err != nil {
+			return st, err
+		}
+		num(float64(n))
 	case CondQualifiedDays:
 		per := in.per
 		switch n.Window {
