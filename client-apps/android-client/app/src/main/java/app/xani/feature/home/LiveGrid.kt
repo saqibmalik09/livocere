@@ -310,13 +310,7 @@ internal fun LiveBrowsePane(
                     )
                 }
                 Box(Modifier.fillMaxWidth().height(rdp(1)).background(Color.White.copy(alpha = 0.07f)))
-                val list = remember(countryQuery) {
-                    if (countryQuery.isEmpty()) FeedStore.countries
-                    else FeedStore.countries.filter {
-                        it.label.contains(countryQuery, ignoreCase = true) ||
-                            it.code.contains(countryQuery, ignoreCase = true)
-                    }
-                }
+                val list = remember(countryQuery) { FeedStore.filterCountries(countryQuery) }
                 if (list.isEmpty()) {
                     XaniText(
                         copy.t(Copy.LiveNoCountries),
