@@ -1080,7 +1080,7 @@ func (s *Service) ExplainUser(ctx context.Context, userID int64, now time.Time) 
 	cal := s.Calendar()
 	at, _ := s.st.DBNow(ctx)
 	ex := Explain{Eligibility: el, At: at}
-	snap, err := buildSnapshot(ctx, s.st, cal, userID, cal.Start(cal.DayOf(at).AddDays(-7)), at, at)
+	snap, err := buildSnapshot(ctx, s.st, cal, userID, cal.Start(cal.DayOf(at).AddDays(-7)), at, at, s.time.CountableSince(ctx))
 	if err == nil {
 		ex.Snapshot = SnapshotView{Pieces: len(snap.Pieces), Overlaps: snap.Overlaps, ResetMs: snap.ResetMs, ResetCount: len(snap.Resets), Sessions: map[string]string{}}
 		if snap.Open != nil {

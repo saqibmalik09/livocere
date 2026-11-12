@@ -412,10 +412,25 @@ func (s *Store) LiveTimeAggMeta(ctx context.Context, db DB) (LiveTimeAggMeta, er
 	return m, err
 }
 
-// SetLiveTimeAggMeta activates a calendar (after a rebuild).
+// SetLiveTimeAggMeta activates a calendar (after a rebuild). activated_at
+// advances only when the calendar identity (tz / day-start / week-start)
+// actually changes — a same-calendar rebuild must not reset the rewards
+// countable-since floor (that would drop legitimate live time).
 func (s *Store) SetLiveTimeAggMeta(ctx context.Context, db DB, tz string, dayStartMin, weekStart int) error {
 	_, err := db.Exec(ctx,
-		`UPDATE live_time_agg_meta SET day_tz = $1, day_start_min = $2, week_start = $3, activated_at = now(), rebuild_state = '{}'::jsonb WHERE id = 1`,
+		`UPDATE live_time_agg_meta SET
+		   day_tz = $1,
+		   day_start_min = $2,
+		   week_start = $3,
+		   activated_at = CASE
+		     WHEN day_tz IS DISTINCT FROM $1
+		       OR day_start_min IS DISTINCT FROM $2
+		       OR week_start IS DISTINCT FROM $3
+		     THEN now()
+		     ELSE activated_at
+		   END,
+		   rebuild_state = '{}'::jsonb
+		 WHERE id = 1`,
 		tz, dayStartMin, weekStart)
 	return err
 }

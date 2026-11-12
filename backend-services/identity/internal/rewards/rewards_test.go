@@ -317,6 +317,61 @@ func TestHistoricalExcludedButShown(t *testing.T) {
 	}
 }
 
+// Changing the business timezone remaps which day-label a UTC instant falls
+// on. Sessions already lived (and often already paid) under the old calendar
+// must not count toward the new "today" — otherwise idle hosts are auto-paid
+// without going live after the change.
+func TestCountableSinceBlocksTZRemapPayout(t *testing.T) {
+	utc := livetime.DefaultCalendar()
+	// Host went live 22:00–23:30 UTC on Nov 11 (counts as d:2026-11-11 under UTC).
+	liveStart := time.Date(2026, 11, 11, 22, 0, 0, 0, time.UTC)
+	liveEnd := time.Date(2026, 11, 11, 23, 30, 0, 0, time.UTC)
+	// Operator switches to UTC+5 midnight: that same session now sits inside
+	// business day 2026-11-12 ([2026-11-11 19:00 UTC, 2026-11-12 19:00 UTC)).
+	pkt, err := livetime.ParseCalendar("Asia/Karachi", "00:00", "monday")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 12, 8, 0, 0, 0, time.UTC) // "today" under PKT, host not live
+	activated := time.Date(2026, 11, 12, 3, 0, 0, 0, time.UTC)
+
+	s := &TimeSnapshot{SessionStart: map[string]time.Time{}, SessionEnd: map[string]time.Time{}}
+	s.addPieces(pkt, 1, 9, "r:9", RoleHost, ModeVideo, liveStart, liveEnd, liveStart.Add(-time.Hour), now, false, false)
+	// Without the floor the remapped session would satisfy a 60-minute day campaign.
+	per := dayPeriod(pkt, pkt.DayOf(now))
+	p := fixedPolicy(t, 60*minute)
+	if v := s.Verified(p, per); v.Ms < 60*minute {
+		t.Fatalf("precondition: remapped session should count before floor, got %+v (utc day would be %s)", v, utc.DayOf(liveStart))
+	}
+	s.applyCountableSince(pkt, activated)
+	v := s.Verified(p, per)
+	if v.Ms != 0 {
+		t.Fatalf("after calendar change, idle host must not earn from remapped time: %+v", v)
+	}
+	if v.HistMs < 60*minute {
+		t.Fatalf("pre-activation time should show as historical, got %+v", v)
+	}
+}
+
+func TestCountableSinceKeepsPostActivationLive(t *testing.T) {
+	pkt, err := livetime.ParseCalendar("Asia/Karachi", "00:00", "monday")
+	if err != nil {
+		t.Fatal(err)
+	}
+	activated := time.Date(2026, 11, 12, 3, 0, 0, 0, time.UTC)
+	// Live after the calendar change — must still count.
+	liveStart := time.Date(2026, 11, 12, 4, 0, 0, 0, time.UTC)
+	liveEnd := time.Date(2026, 11, 12, 5, 30, 0, 0, time.UTC)
+	s := &TimeSnapshot{SessionStart: map[string]time.Time{}, SessionEnd: map[string]time.Time{}}
+	s.addPieces(pkt, 1, 9, "r:9", RoleHost, ModeVideo, liveStart, liveEnd, liveStart.Add(-time.Hour), liveEnd, false, false)
+	s.applyCountableSince(pkt, activated)
+	p := fixedPolicy(t, 60*minute)
+	v := s.Verified(p, dayPeriod(pkt, pkt.DayOf(liveEnd)))
+	if v.Ms != 90*minute || v.HistMs != 0 {
+		t.Fatalf("post-activation live must count: %+v", v)
+	}
+}
+
 // ─── thresholds / repeating / amounts ────────────────────────────────────────
 
 func TestReachedThresholdsAndRepeating(t *testing.T) {

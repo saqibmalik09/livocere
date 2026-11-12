@@ -200,7 +200,10 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 		addTarget(row.CampaignID, per, false)
 	}
 	// Lifetime periods read the whole ledger; everything else is bounded.
-	snap, err := buildSnapshot(ctx, s.st, cal, userID, ts.spanStart, at, at)
+	// CountableSince = when the current calendar identity activated: live
+	// before that is historical so a TZ change cannot remap old sessions
+	// into today's period and pay hosts who never went live under it.
+	snap, err := buildSnapshot(ctx, s.st, cal, userID, ts.spanStart, at, at, s.time.CountableSince(ctx))
 	if err != nil {
 		return nil, err
 	}

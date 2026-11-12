@@ -321,6 +321,23 @@ func (s *Service) Calendar() Calendar {
 	return c
 }
 
+// CountableSince is when the current calendar identity last took effect
+// (live_time_agg_meta.activated_at). Reward evaluation treats live time
+// before this instant as historical so a timezone / day-start change cannot
+// remap yesterday's sessions into today's period and auto-pay hosts who
+// never went live under the new calendar. Zero means "no floor" (meta
+// missing or unset).
+func (s *Service) CountableSince(ctx context.Context) time.Time {
+	if s == nil || s.st == nil {
+		return time.Time{}
+	}
+	m, err := s.st.LiveTimeAggMeta(ctx, s.st.Pool())
+	if err != nil {
+		return time.Time{}
+	}
+	return m.ActivatedAt
+}
+
 // Boot records this process lifetime; call once before Reload.
 func (s *Service) Boot(ctx context.Context, now time.Time) {
 	s.startedAt = now

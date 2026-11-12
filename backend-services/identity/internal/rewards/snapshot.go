@@ -52,7 +52,9 @@ type piece struct {
 }
 
 // buildSnapshot reads the ledger for [spanStart, spanEnd) as of `at`.
-func buildSnapshot(ctx context.Context, st *store.Store, cal livetime.Calendar, userID int64, spanStart, spanEnd, at time.Time) (*TimeSnapshot, error) {
+// countableSince (calendar activated_at) marks earlier live time historical so
+// a timezone change cannot remap old sessions into the new "today".
+func buildSnapshot(ctx context.Context, st *store.Store, cal livetime.Calendar, userID int64, spanStart, spanEnd, at, countableSince time.Time) (*TimeSnapshot, error) {
 	if spanEnd.After(at) {
 		spanEnd = at
 	}
@@ -88,12 +90,50 @@ func buildSnapshot(ctx context.Context, st *store.Store, cal livetime.Calendar, 
 	}
 	sort.SliceStable(snap.Pieces, func(i, j int) bool { return snap.Pieces[i].Start.Before(snap.Pieces[j].Start) })
 	snap.clipOverlaps()
+	snap.applyCountableSince(cal, countableSince)
 	resets, err := st.ActiveRewardTimeResets(ctx, userID, spanStart, at)
 	if err != nil {
 		return nil, err
 	}
 	snap.applyResets(resets)
 	return snap, nil
+}
+
+// applyCountableSince marks (or splits) live time before the current calendar
+// took effect as Historical. Changing day_tz / day_start remaps which
+// business-day label a UTC instant falls on; without this floor, sessions
+// already paid under the old calendar get counted again under a new period
+// key and hosts who never went live "today" are auto-paid.
+func (s *TimeSnapshot) applyCountableSince(cal livetime.Calendar, since time.Time) {
+	if since.IsZero() || len(s.Pieces) == 0 {
+		return
+	}
+	out := make([]piece, 0, len(s.Pieces)+1)
+	for _, p := range s.Pieces {
+		if !p.End.After(since) {
+			p.Historical = true
+			out = append(out, p)
+			continue
+		}
+		if p.Start.Before(since) {
+			hist := p
+			hist.End = since
+			hist.Ms = hist.End.Sub(hist.Start).Milliseconds()
+			hist.Historical = true
+			if hist.Ms > 0 {
+				hist.Day = cal.DayOf(hist.Start)
+				out = append(out, hist)
+			}
+			p.Start = since
+			p.Ms = p.End.Sub(p.Start).Milliseconds()
+			if p.Ms <= 0 {
+				continue
+			}
+			p.Day = cal.DayOf(p.Start)
+		}
+		out = append(out, p)
+	}
+	s.Pieces = out
 }
 
 // applyResets subtracts operator-cleared windows: a piece inside a window
