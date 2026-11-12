@@ -1034,6 +1034,10 @@ function CampaignDetail() {
   const [error, setError] = useState('')
   const [msg, setMsg] = useState('')
   const [reading, setReading] = useState<string>('')
+  const [editingMeta, setEditingMeta] = useState(false)
+  const [editName, setEditName] = useState('')
+  const [editDesc, setEditDesc] = useState('')
+  const [metaBusy, setMetaBusy] = useState(false)
   const load = useCallback(async () => {
     const r = await get<{ campaign: Campaign; versions: Version[] }>(`/v1/admin/rewards/campaigns/${id}`)
     if (!r.ok) {
@@ -1046,6 +1050,27 @@ function CampaignDetail() {
   useEffect(() => {
     void load()
   }, [load])
+
+  const startEditMeta = () => {
+    if (!c) return
+    setEditName(c.name)
+    setEditDesc(c.description || '')
+    setEditingMeta(true)
+  }
+  const saveMeta = async () => {
+    const name = editName.trim()
+    if (!name || name.length > 80) {
+      setMsg('Title must be 1–80 characters.')
+      return
+    }
+    setMetaBusy(true)
+    const r = await patch<Campaign>(`/v1/admin/rewards/campaigns/${id}`, { name, description: editDesc.trim() })
+    setMetaBusy(false)
+    setMsg(r.message)
+    if (!r.ok) return
+    setEditingMeta(false)
+    void load()
+  }
 
   const setStatus = async (status: string) => {
     if (status === 'archived' && !window.confirm('Archive this campaign? It becomes read-only and stops paying.')) return
@@ -1081,11 +1106,33 @@ function CampaignDetail() {
   return (
     <div>
       <div className="page-head" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ flex: 1 }}>
-          <h1 style={{ margin: 0 }}>{c.name}</h1>
-          <p style={{ margin: 0 }}>{c.description}</p>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          {editingMeta ? (
+            <div style={{ display: 'grid', gap: 8, maxWidth: 480 }}>
+              <Field label="Title" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="Campaign title" />
+              <TextArea label="Description" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} rows={2} />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button size="sm" disabled={metaBusy || !editName.trim()} onClick={() => void saveMeta()}>
+                  Save title
+                </Button>
+                <Button size="sm" variant="ghost" disabled={metaBusy} onClick={() => setEditingMeta(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <h1 style={{ margin: 0 }}>{c.name}</h1>
+              <p style={{ margin: 0 }}>{c.description}</p>
+            </>
+          )}
         </div>
         <StatusPill status={c.status === 'active' ? 'added' : c.status === 'archived' ? 'expired' : 'pending'} label={c.status} />
+        {!editingMeta && c.status !== 'archived' ? (
+          <Button size="sm" variant="secondary" onClick={startEditMeta}>
+            Edit title
+          </Button>
+        ) : null}
         {c.status === 'active' ? (
           <Button size="sm" variant="secondary" onClick={() => void setStatus('disabled')}>
             Disable
@@ -1098,7 +1145,7 @@ function CampaignDetail() {
         ) : null}
         {c.active_version && c.status !== 'archived' ? (
           <Button size="sm" variant="secondary" onClick={() => navigate(`/live-rewards/campaigns/${id}/new/${c.active_version!.id}`)}>
-            Edit
+            Edit rules
           </Button>
         ) : null}
         <Button size="sm" onClick={() => navigate(`/live-rewards/campaigns/${id}/new`)} disabled={c.status === 'archived'}>
