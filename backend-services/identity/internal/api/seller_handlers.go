@@ -52,6 +52,8 @@ var sellerControls = []sellerControl{
 		Label: "Seller roles", Help: "Comma-separated role ids whose active members are sellers."},
 	{Key: "sellers.target_role_ids", Name: "target_role_ids", Kind: "string", Def: "",
 		Label: "Allowed receiver roles", Help: "Comma-separated role ids sellers may send to. Empty = everyone."},
+	{Key: "sellers.allow_self", Name: "allow_self", Kind: "bool", Def: true,
+		Label: "Allow send to self", Help: "Let a seller top up their own account (seller float → their receiver currency). Off = block with “You cannot send to yourself.”"},
 	{Key: "sellers.min_send", Name: "min_send", Kind: "int", Def: 10, Min: 1, Max: 100000000,
 		Label: "Minimum per send", Help: "Smallest amount one send may move (per-seller override wins)."},
 	{Key: "sellers.max_send", Name: "max_send", Kind: "int", Def: 0, Min: 0, Max: 1000000000,
@@ -90,6 +92,7 @@ type sellerCfg struct {
 	Enabled          bool
 	RoleIDs          []int16
 	TargetRoleIDs    []int16
+	AllowSelf        bool
 	MinSend          int64
 	MaxSend          int64
 	MaxPerUserDay    int64
@@ -122,6 +125,7 @@ func (h *handlers) sellerCfg() sellerCfg {
 		Enabled:          h.settings.Bool("sellers.enabled", true),
 		RoleIDs:          parseRoleIDList(h.settings.String("sellers.role_ids", "")),
 		TargetRoleIDs:    parseRoleIDList(h.settings.String("sellers.target_role_ids", "")),
+		AllowSelf:        h.settings.Bool("sellers.allow_self", true),
 		MinSend:          int64(h.settings.Int("sellers.min_send", 10)),
 		MaxSend:          int64(h.settings.Int("sellers.max_send", 0)),
 		MaxPerUserDay:    int64(h.settings.Int("sellers.max_per_user_day", 0)),
@@ -417,7 +421,7 @@ func (h *handlers) resolveSellerFeeAccount(ctx context.Context, cfg sellerCfg) (
 func (h *handlers) performSellerSend(ctx context.Context, cfg sellerCfg, prof store.SellerProfile,
 	sellerID, receiverID, amount int64, note, idem string, requestID int64) (store.SellerTransfer, store.Balance, bool, error) {
 
-	if receiverID == sellerID {
+	if receiverID == sellerID && !cfg.AllowSelf {
 		return store.SellerTransfer{}, store.Balance{}, false,
 			httpx.E(http.StatusBadRequest, "self_send", "You cannot send to yourself.")
 	}
