@@ -419,16 +419,16 @@ func (s *Service) openPlacement(ctx context.Context, a Actor, p placement) (Requ
 	if _, err := s.activeUser(ctx, p.subjectID); err != nil {
 		return RequestView{}, err
 	}
-	parentRole, parent, err := s.parentRoleOf(ctx, p.parentID)
+	parentRole, _, err := s.parentRoleOf(ctx, p.parentID)
 	if err != nil {
 		return RequestView{}, err
 	}
 	if err := placementAllowed(role, parentRole, s.roleTitle); err != nil {
 		return RequestView{}, err
 	}
-	if p.parentID != 0 && parent.UserID == p.subjectID {
-		return RequestView{}, httpx.E(http.StatusBadRequest, "self_upline", "A person cannot report to themselves.")
-	}
+	// Same person as upline is allowed: one account may hold several roles and
+	// place a second membership under their own first (multi-role downline).
+	// A membership still cannot parent itself (checked on transfer by id).
 	if _, err := s.st.LiveMembership(ctx, p.subjectID, role.ID, store.ScopeGlobal, 0); err == nil {
 		return RequestView{}, httpx.E(http.StatusConflict, "already_member", "This account already holds that role.")
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -556,7 +556,7 @@ func (s *Service) PreviewTransfer(ctx context.Context, a Actor, in TransferInput
 	if in.NewParentID == m.ID {
 		prev.Blockers = append(prev.Blockers, "A membership cannot be its own upline.")
 	}
-	newParentRole, newParent, err := s.parentRoleOf(ctx, in.NewParentID)
+	newParentRole, _, err := s.parentRoleOf(ctx, in.NewParentID)
 	if err != nil {
 		var he *httpx.Error
 		if errors.As(err, &he) {
@@ -565,9 +565,7 @@ func (s *Service) PreviewTransfer(ctx context.Context, a Actor, in TransferInput
 			return TransferPreview{}, err
 		}
 	}
-	if in.NewParentID != 0 && newParent.UserID == m.UserID && !in.ChildrenOnly {
-		prev.Blockers = append(prev.Blockers, "A person cannot report to themselves.")
-	}
+	// Same-person upline (another membership of this user) is allowed for multi-role.
 	if in.NewParentID != 0 {
 		inside, err := s.st.IsAncestor(ctx, []int64{m.ID}, in.NewParentID, wholeTree)
 		if err != nil {
@@ -832,16 +830,14 @@ func (s *Service) executeApproval(ctx context.Context, tx pgx.Tx, a Actor, req s
 				return store.RoleRequest{}, err
 			}
 		}
-		parentRole, parent, err := s.parentRoleOf(ctx, req.ParentID)
+		parentRole, _, err := s.parentRoleOf(ctx, req.ParentID)
 		if err != nil {
 			return store.RoleRequest{}, err
 		}
 		if err := placementAllowed(role, parentRole, s.roleTitle); err != nil {
 			return store.RoleRequest{}, err
 		}
-		if req.ParentID != 0 && parent.UserID == req.SubjectUserID {
-			return store.RoleRequest{}, httpx.E(http.StatusBadRequest, "self_upline", "A person cannot report to themselves.")
-		}
+		// Same person may be their own upline across two memberships (multi-role).
 		blocked, err := s.st.BlockedMembership(ctx, req.SubjectUserID, role.ID)
 		if err != nil {
 			return store.RoleRequest{}, wrap("block check", err)
