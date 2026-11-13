@@ -621,18 +621,33 @@ export function EngineBanner() {
 }
 
 /**
- * One compact row per campaign: Paid / Eligible / Not eligible chip, what was
- * added (or why not), without dumping every condition tick.
+ * One compact row per campaign. `liveRole` is the seat on the open live
+ * (host/cohost) so a stale snapshot cannot show “Eligible” for a co-host
+ * campaign while the person is currently hosting.
  */
-function LevelCell({ levels }: { levels?: LevelBrief[] }) {
+function LevelCell({ levels, liveRole }: { levels?: LevelBrief[]; liveRole?: string }) {
   if (!levels || levels.length === 0) return <span className="muted">—</span>
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {levels.map((b) => {
         const l = b.ladder
         const paid = (b.rewards_in_period || 0) > 0 || (l?.hours_paid_today || 0) > 0
-        const chip = paid ? 'Paid' : b.eligible ? 'Eligible' : 'Not eligible'
-        const chipTone = paid ? 'added' : b.eligible ? undefined : 'warn'
+        const roles = b.roles || []
+        const cohostOnly = roles.length > 0 && roles.every((r) => r === 'cohost')
+        const hostOnly = roles.length > 0 && roles.every((r) => r === 'host')
+        // Live seat overrides a stale progress snapshot.
+        let eligible = b.eligible
+        let reason = b.reason
+        if (liveRole === 'host' && cohostOnly) {
+          eligible = false
+          reason = 'HOST_SEAT_PRIORITY'
+        } else if (liveRole === 'cohost' && hostOnly) {
+          eligible = false
+          reason = 'ROLE_NOT_ALLOWED'
+        }
+        // Paid earlier this period, but not earning now (e.g. now hosting).
+        const chip = paid && !eligible ? 'Paid earlier' : paid ? 'Paid' : eligible ? 'Eligible' : 'Not eligible'
+        const chipTone = paid ? 'added' : eligible ? undefined : 'warn'
         const failConds = (b.conditions || []).filter((c) => !c.pass)
         return (
           <div key={b.campaign_id} style={{ fontSize: 12, lineHeight: 1.35 }}>
@@ -641,28 +656,33 @@ function LevelCell({ levels }: { levels?: LevelBrief[] }) {
                 {b.campaign}
               </strong>
               <StatusPill status={chipTone === 'added' ? 'added' : chipTone === 'warn' ? 'expired' : 'claimable'} label={chip} />
-              {b.roles?.length ? <span className="muted">{b.roles.join('/')}</span> : null}
+              {roles.length ? <span className="muted">pays {roles.join('/')}</span> : null}
             </div>
             {paid ? (
               <div className="muted">
                 {l?.hours_paid_today ? `${l.hours_paid_today}h paid today` : `${b.rewards_in_period} paid this period`}
                 {l?.unlocked ? ` · ${l.tier_name} ${l.rate.toLocaleString()}${l.milestone ? '' : '/h'}` : ''}
+                {!eligible && reason ? ` · now: ${reasonText(reason)}` : ''}
               </div>
-            ) : b.eligible ? (
+            ) : eligible ? (
               <div className="muted">
-                {l?.unlocked
-                  ? `${l.tier_name} · ${fmtMs(b.verified_ms || 0, { seconds: false })} counted`
-                  : b.next_amount
-                    ? `next ${b.next_amount.toLocaleString()} ${b.next_asset || ''} · ${fmtMs(b.remaining_ms || 0, { seconds: false })} to go`
-                    : `${fmtMs(b.verified_ms || 0, { seconds: false })} counted`}
+                {(b.verified_ms || 0) === 0
+                  ? 'no time counted for this campaign’s seat yet'
+                  : l?.unlocked
+                    ? `${l.tier_name} · ${fmtMs(b.verified_ms || 0, { seconds: false })} counted`
+                    : b.next_amount
+                      ? `next ${b.next_amount.toLocaleString()} ${b.next_asset || ''} · ${fmtMs(b.remaining_ms || 0, { seconds: false })} to go`
+                      : `${fmtMs(b.verified_ms || 0, { seconds: false })} counted`}
               </div>
             ) : (
               <div style={{ color: '#991b1b' }} title={failConds.map((c) => COND_NAME[c.type] || c.type).join(', ')}>
-                {reasonText(b.reason) || 'not eligible'}
-                {failConds.length ? ` · missing: ${failConds.map((c) => COND_NAME[c.type] || c.type).join(', ')}` : ''}
+                {reasonText(reason) || 'not eligible'}
+                {failConds.length && reason !== 'HOST_SEAT_PRIORITY' && reason !== 'ROLE_NOT_ALLOWED'
+                  ? ` · missing: ${failConds.map((c) => COND_NAME[c.type] || c.type).join(', ')}`
+                  : ''}
               </div>
             )}
-            {b.stale ? <span className="muted">refreshing…</span> : null}
+            {b.stale ? <span className="muted"> · snapshot refreshing…</span> : null}
           </div>
         )
       })}
@@ -827,11 +847,17 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
       }
       if (statusFilter !== 'all') {
         const relevant = campFilter ? levels.filter((b) => b.campaign === campFilter) : levels
-        const paid = relevant.some((b) => (b.rewards_in_period || 0) > 0 || (b.ladder?.hours_paid_today || 0) > 0) || e.rewards.length > 0
-        const eligible = relevant.some((b) => b.eligible)
+        const paid = relevant.some((b) => (b.rewards_in_period || 0) > 0 || (b.ladder?.hours_paid_today || 0) > 0)
+        const seatBlocks = (b: LevelBrief) => {
+          const roles = b.roles || []
+          if (e.role === 'host' && roles.length > 0 && roles.every((r) => r === 'cohost')) return true
+          if (e.role === 'cohost' && roles.length > 0 && roles.every((r) => r === 'host')) return true
+          return false
+        }
+        const eligibleNow = relevant.some((b) => b.eligible && !seatBlocks(b))
         if (statusFilter === 'paid' && !paid) return false
-        if (statusFilter === 'eligible' && (paid || !eligible)) return false
-        if (statusFilter === 'not_eligible' && (paid || eligible)) return false
+        if (statusFilter === 'eligible' && (paid || !eligibleNow)) return false
+        if (statusFilter === 'not_eligible' && (paid || eligibleNow)) return false
       }
       return true
     })
@@ -851,7 +877,8 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
       }
     >
       <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-        Who went live {isToday ? 'today' : `on ${day}`}: live time, what was added from each campaign, and Paid / Eligible / Not eligible — one row per host.
+        Who went live {isToday ? 'today' : `on ${day}`}. <strong>Campaigns</strong> = can they earn that campaign right now (seat + rules).{' '}
+        <strong>Added today</strong> = all wallet adds for the day (every campaign) — not only the filter. Filter narrows who appears and which campaign status is shown.
       </p>
       {error ? <div className="form-error">{error}</div> : null}
       {!resp ? (
@@ -907,9 +934,9 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
                   <th>Host</th>
                   <th>Live time</th>
                   <th>When</th>
-                  <th>Added (amounts)</th>
-                  <th>Added at</th>
-                  <th>Campaigns</th>
+                  <th>Added today (all campaigns)</th>
+                  <th>Last add</th>
+                  <th>{campFilter ? `Status · ${campFilter}` : 'Campaign status'}</th>
                   <th>Gifts</th>
                 </tr>
               </thead>
@@ -960,10 +987,15 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
                           </div>
                         ))
                       )}
+                      {campFilter && e.rewards.length > 0 ? (
+                        <div className="muted" style={{ fontSize: 10 }}>
+                          may include other campaigns
+                        </div>
+                      ) : null}
                     </td>
                     <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{e.reward_last_at ? fmtClock(e.reward_last_at) : '—'}</td>
                     <td style={{ fontSize: 12 }}>
-                      <LevelCell levels={campFilter ? (e.levels || []).filter((b) => b.campaign === campFilter) : e.levels} />
+                      <LevelCell liveRole={e.role} levels={campFilter ? (e.levels || []).filter((b) => b.campaign === campFilter) : e.levels} />
                     </td>
                     <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
                       {e.gift_count ? (
