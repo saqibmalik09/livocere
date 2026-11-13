@@ -419,7 +419,7 @@ func (s *Service) openPlacement(ctx context.Context, a Actor, p placement) (Requ
 	if _, err := s.activeUser(ctx, p.subjectID); err != nil {
 		return RequestView{}, err
 	}
-	parentRole, _, err := s.parentRoleOf(ctx, p.parentID)
+	parentRole, parent, err := s.parentRoleOf(ctx, p.parentID)
 	if err != nil {
 		return RequestView{}, err
 	}
