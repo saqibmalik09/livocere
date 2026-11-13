@@ -1,4 +1,4 @@
-﻿package app.xani.core.net
+package app.xani.core.net
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +66,14 @@ class ApiClient internal constructor(
         authenticated: Boolean = false,
         map: (JSONObject) -> T,
     ): ApiResponse<T> = send("POST", path, emptyMap(), body, authenticated, retries = 0, map = map)
+
+    /** A JSON PUT: a full replace, idempotent, so a transport failure replays once. */
+    suspend fun <T> put(
+        path: String,
+        body: JSONObject,
+        authenticated: Boolean = false,
+        map: (JSONObject) -> T,
+    ): ApiResponse<T> = send("PUT", path, emptyMap(), body, authenticated, retries = 1, map = map)
 
     /**
      * Idempotent by definition, so a transport failure is safe to replay once.
@@ -482,11 +490,13 @@ class ApiClient internal constructor(
             }.orEmpty()
             RawResponse(status, payload, timeout = false)
         } catch (e: SocketTimeoutException) {
+            Log.w(TAG, "timeout $method $url", e)
             RawResponse(STATUS_TRANSPORT, "", timeout = true)
         } catch (e: UnknownHostException) {
+            Log.w(TAG, "unknown host $method $url", e)
             RawResponse(STATUS_TRANSPORT, "", timeout = false)
         } catch (e: IOException) {
-            Log.w(TAG, "$method $path failed", e)
+            Log.w(TAG, "$method $url failed", e)
             RawResponse(STATUS_TRANSPORT, "", timeout = false)
         } finally {
             connection?.disconnect()

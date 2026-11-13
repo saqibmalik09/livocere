@@ -162,6 +162,7 @@ internal object StoreShelfStore {
         var freeExpired = 0
         var freeLatest = 0L
         for (o in owned) {
+            if (o.kind == "cp") continue
             // An older server does not say which category an owned item came
             // from; the shop item it was bought from does.
             val root = if (o.categoryId != 0L) rootOf(o.categoryId) else (itemRoot[o.itemId] ?: 0L)

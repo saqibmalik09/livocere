@@ -16,6 +16,7 @@ import android.util.Log
 import android.util.Size
 import android.view.Surface
 import app.xani.core.isolate.runFeature
+import app.xani.core.lens.te.TeBeautyStage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -46,6 +47,15 @@ internal class LensEngine(
     private var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
     private var pipeline: LensPipeline? = null
 
+    /**
+     * Stopgap third-party beauty stage while Snap's review is pending, or null
+     * whenever the in-house shaders own beauty (the normal case). Built on the
+     * GL thread on the first frame and tried once per engine — a failed build
+     * must not be re-attempted per frame.
+     */
+    private var teStage: TeBeautyStage? = null
+    private var teTried = false
+
     private var inputTex = 0
     private var inputST: SurfaceTexture? = null
     private var inputSurface: Surface? = null
@@ -72,6 +82,19 @@ internal class LensEngine(
     @Volatile var failed = false
         private set
 
+    /** Logged once per streak so a context that cannot bind is visible in reports. */
+    private var anchorFailed = false
+
+    /**
+     * Frames entering [start]'s Surface were already beautified by Snap Camera
+     * Kit; skip the in-house beauty stage (shaders kept as the fallback path).
+     */
+    @Volatile var externalBeauty = false
+
+    /** True once any frame arrived on the input; the snap fallback watchdog reads it. */
+    @Volatile var framed = false
+        private set
+
     /**
      * Bring the context up (first call) and point the input at this camera
      * geometry. Returns the Surface the camera must render into, or null when
@@ -90,6 +113,7 @@ internal class LensEngine(
             this.bufW = bufW
             this.bufH = bufH
             this.sensorOrientation = sensorOrientation
+            if (this.front != front) pipeline?.resetTracking()
             this.front = front
             this.displayRotation = displayRotation
             if (inputST == null) {
@@ -135,16 +159,32 @@ internal class LensEngine(
      * targets costs a few hundred ms on a mid chip, and the GL thread is the
      * one that paints: paying it on the user's first filter tap freezes the
      * picture at exactly the moment they are looking for a change.
+     *
+     * One handler message per step, never one block: the GL thread is also the
+     * one that draws camera frames, and a single monolithic prewarm holds the
+     * first frame behind every compile — on a slow chip under memory pressure
+     * that is a black viewfinder for tens of seconds (and the stuck session
+     * gets recycled by the system before it ever shows a frame). Posting each
+     * step separately lets [onFrame] interleave, so the passthrough picture is
+     * up within milliseconds while the pipeline warms in the gaps.
      */
     private fun warm(aspect: Float) {
         handler.post {
             if (released || eglContext == EGL14.EGL_NO_CONTEXT) return@post
-            val anchor = preview?.egl ?: pbuffer
-            if (!EGL14.eglMakeCurrent(display, anchor, anchor, eglContext)) return@post
-            runFeature(Unit) {
-                val pipe = pipeline ?: LensPipeline(app, controller, caps).also { pipeline = it }
-                pipe.prewarm(aspect)
+            val pipe = pipeline ?: LensPipeline(app, controller, caps).also { pipeline = it }
+            val steps = pipe.prewarmSteps(aspect)
+            var next = 0
+            lateinit var step: Runnable
+            step = Runnable {
+                if (released || eglContext == EGL14.EGL_NO_CONTEXT || next >= steps.size) return@Runnable
+                val anchor = preview?.egl ?: record?.egl ?: pbuffer
+                if (!EGL14.eglMakeCurrent(display, anchor, anchor, eglContext)) return@Runnable
+                runFeature(Unit) { steps[next]() }
+                next++
+                if (next < steps.size) handler.post(step)
+                else Log.i(TAG, "prewarm complete (${steps.size} steps)")
             }
+            handler.post(step)
         }
     }
 
@@ -197,6 +237,10 @@ internal class LensEngine(
         if (released) return
         released = true
         handler.post {
+            // Before the pipeline: the engine holds GL objects on this context
+            // and must let go of them while it is still current.
+            runFeature(Unit) { teStage?.release() }
+            teStage = null
             runFeature(Unit) { pipeline?.release() }
             pipeline = null
             preview?.let { destroy(it) }
@@ -235,13 +279,34 @@ internal class LensEngine(
         val prev = preview
         val rec = record
         val anchor = prev?.egl ?: rec?.egl ?: pbuffer
-        if (!EGL14.eglMakeCurrent(display, anchor, anchor, eglContext)) return
+        if (!EGL14.eglMakeCurrent(display, anchor, anchor, eglContext)) {
+            // Without this line a context that cannot bind reads as a silent
+            // black viewfinder with zero evidence in the device report.
+            if (!anchorFailed) {
+                anchorFailed = true
+                Log.w(TAG, "anchor makeCurrent failed err=0x${Integer.toHexString(EGL14.eglGetError())}")
+            }
+            return
+        }
+        anchorFailed = false
         runFeature(Unit) {
             tex.updateTexImage()
             tex.getTransformMatrix(st)
         }
+        // A frame reached the engine. With Snap Camera Kit upstream this is
+        // the signal the fallback watchdog waits on: the camera can be
+        // producing happily into Camera Kit while nothing ever comes out.
+        framed = true
         val ts = tex.timestamp
         val pipe = pipeline ?: LensPipeline(app, controller, caps).also { pipeline = it }
+        // Built here, not in start(): the engine creates GL objects on whatever
+        // context is current, and this is the thread that owns ours. Tried once
+        // — build() returns null for every "not in use" verdict too.
+        if (!teTried && !externalBeauty) {
+            teTried = true
+            teStage = TeBeautyStage.build(app, "camera")
+        }
+        val te = teStage
         val swap = sensorOrientation % 180 != 0
         val uw = if (swap) bufH else bufW
         val uh = if (swap) bufW else bufH
@@ -251,8 +316,26 @@ internal class LensEngine(
             Surface.ROTATION_270 -> 90
             else -> 0
         }
-        val state = controller.value
-        val identity = state.identity
+        // Snap Camera Kit upstream already applied beauty to these frames, so
+        // the in-house beauty shaders are gated to identity here — NOT removed:
+        // they are the automatic fallback whenever Camera Kit is unavailable
+        // (no brand credentials, session failure, unsupported device). Looks,
+        // masks, background and mirror still run from this pipeline either way.
+        // Same gating for the stopgap engine: when it owns beauty, the in-house
+        // beauty shaders run as identity but are NOT removed — looks, masks,
+        // background and mirror still come from this pipeline, and the shaders
+        // take beauty back the moment the engine is unavailable.
+        val raw = controller.value
+        val state = if (externalBeauty || te != null) raw.copy(beauty = Beauty.Off) else raw
+        // With the stopgap engine on, the pipeline must still produce a 2D
+        // working texture even with every in-house effect off, because that
+        // texture is what the engine beautifies.
+        val identity = state.identity && te == null
+        // Camera2's front SurfaceTexture is already selfie-oriented; LiveKit's
+        // capturer is not. [LensState.mirror] means "selfie" on both paths, so
+        // the preview only adds an extra flip when the host turns mirror OFF
+        // (true-camera). LensRtcProcessor applies [mirror] directly instead.
+        val bakeMirror = front && !state.mirror
         var workTex = 0
         var workAspect = 1f
         if (!identity) {
@@ -261,8 +344,12 @@ internal class LensEngine(
             val (ww, wh) = pipe.workSize(workAspect)
             workAspect = ww.toFloat() / wh
             workTex = runFeature(0) {
-                pipe.render(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, workAspect, rot, front)), workAspect)
+                pipe.render(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, workAspect, rot, bakeMirror)), workAspect)
             }
+            // Beauty from the stopgap engine: 2D texture in, 2D texture out, on
+            // this same context. Returns its input untouched on any failure, so
+            // the worst case is an un-beautified frame, never a black one.
+            if (te != null && workTex != 0) workTex = te.process(workTex, ww, wh)
         }
         for (out in listOfNotNull(prev, rec)) {
             if (!EGL14.eglMakeCurrent(display, out.egl, out.egl, eglContext)) {
@@ -276,7 +363,7 @@ internal class LensEngine(
             GLES30.glViewport(0, 0, out.w, out.h)
             val ok = runFeature(false) {
                 if (identity || workTex == 0) {
-                    pipe.blitSource(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, out.aspect, rot, front)))
+                    pipe.blitSource(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, out.aspect, rot, bakeMirror)))
                 } else {
                     pipe.blit2D(workTex, LensMath.coverMatrix(workAspect, out.aspect))
                 }

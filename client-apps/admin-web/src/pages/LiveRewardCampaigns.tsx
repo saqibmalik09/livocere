@@ -77,8 +77,6 @@ type Version = {
   repeat_amount_cohost?: number | null
   max_total: number
   max_per_day: number
-  max_per_day_audio: number
-  max_per_day_video: number
   max_per_week: number
   max_per_month: number
   min_interval_ms: number
@@ -177,8 +175,6 @@ const blank = (): Version => ({
   repeat_amount_cohost: null,
   max_total: 0,
   max_per_day: 0,
-  max_per_day_audio: 0,
-  max_per_day_video: 0,
   max_per_week: 0,
   max_per_month: 0,
   min_interval_ms: 0,
@@ -368,7 +364,6 @@ const COND_WORDS: Record<string, { what: string; unit?: (n: number) => string }>
   USER_ROLE_DAYS: { what: 'days holding the role', unit: (n) => `${n} days` },
   ACCOUNT_AGE: { what: 'account age', unit: (n) => `${n} days` },
   FACE_VERIFIED: { what: 'face verification' },
-  PURCHASED_COINS: { what: 'coins purchased (lifetime, system or seller)', unit: (n) => `${n} coins` },
   RECEIVED_GIFT_VALUE: { what: 'gift coins received', unit: (n) => `${n} coins` },
   RECEIVED_GIFT_COUNT: { what: 'gifts received', unit: (n) => `${n} gifts` },
   UNIQUE_GIFTERS: { what: 'different gifters', unit: (n) => `${n} people` },
@@ -413,9 +408,6 @@ function condWords(node: CondNode, userRoles: UserRole[], depth = 0): string {
   const num = (f?: (n: number) => string) => (hasNum ? (f ? f(n) : String(n)) : '{value}')
   if (leaf.type === 'SESSION_TIME') return `one live session lasts at least ${num(mins)}`
   if (leaf.type === 'ACCOUNT_AGE') return `the account is ${op} ${num()} days old`
-  if (leaf.type === 'PURCHASED_COINS') {
-    return `the account has purchased ${op} ${num((x) => `${x} coins`)} in its lifetime (system recharge or coin seller)`
-  }
   return `${w.what} ${op} ${num(w.unit)}${win}`
 }
 
@@ -486,8 +478,6 @@ function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]):
   const limits: string[] = []
   if (v.max_total) limits.push(`at most ${v.max_total} reward${v.max_total === 1 ? '' : 's'} per ${v.period_kind === 'rolling_days' ? 'window' : v.period_kind}`)
   if (v.max_per_day) limits.push(`at most ${v.max_per_day} per day`)
-  if (v.max_per_day_audio) limits.push(`at most ${v.max_per_day_audio} audio per day`)
-  if (v.max_per_day_video) limits.push(`at most ${v.max_per_day_video} video per day`)
   if (v.max_per_week) limits.push(`at most ${v.max_per_week} per week`)
   if (v.max_per_month) limits.push(`at most ${v.max_per_month} per month`)
   if (v.min_interval_ms) limits.push(`at least ${mins(v.min_interval_ms)} between two rewards`)
@@ -594,18 +584,7 @@ type SimOut = {
   max_per_day?: number
 }
 
-type SimIn = {
-  role: number
-  audio_ms: number
-  video_ms: number
-  session_ms: number
-  already_paid_ms: number
-  received_diamonds: number
-  account_age_days: number
-  hours_paid_today: number
-  audio_paid_today: number
-  video_paid_today: number
-}
+type SimIn = { role: number; audio_ms: number; video_ms: number; session_ms: number; already_paid_ms: number; received_diamonds: number; account_age_days: number; hours_paid_today: number }
 
 /** What the simulation means, under the raw JSON. */
 function simWords(v: Version, sim: SimIn, out: SimOut): string {
@@ -614,15 +593,10 @@ function simWords(v: Version, sim: SimIn, out: SimOut): string {
   if (out.reason === 'ROLE_NOT_ALLOWED') return `A ${role} is not eligible under this rule: nothing is paid.`
   const lad = out.ladder
   if (out.reason === 'MAX_PER_DAY') return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified, but today's limit of ${out.max_per_day} reward${out.max_per_day === 1 ? '' : 's'} is already used up (${sim.hours_paid_today} paid today): nothing more is paid until tomorrow, however long they stay live.`
-  if (out.reason === 'MAX_PER_DAY_AUDIO') return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified, but today's audio limit of ${v.max_per_day_audio} is already used up: more audio time pays nothing until tomorrow (video can still pay within the total day cap).`
-  if (out.reason === 'MAX_PER_DAY_VIDEO') return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified, but today's video limit of ${v.max_per_day_video} is already used up: more video time pays nothing until tomorrow (audio can still pay within the total day cap).`
   if (out.reason && out.reason !== 'RATE_NOT_UNLOCKED' && out.reason !== 'LADDER_OFF') return `Not paid: ${out.reason}.`
   const paid = (out.amounts || []).filter((a) => !a.blocked).map((a) => `${a.amount} ${a.asset} at ${mins(a.threshold_ms)}`)
-  const modeBlocked = (out.amounts || []).some((a) => a.blocked === 'MAX_PER_DAY_AUDIO' || a.blocked === 'MAX_PER_DAY_VIDEO')
   const dayCap = out.day_limit_blocked
-    ? modeBlocked
-      ? ` A per-mode daily cap then stops the remaining ${out.day_limit_blocked} interval${out.day_limit_blocked === 1 ? '' : 's'} for this live type — the other type can still pay within Max rewards per day.`
-      : ` The daily limit of ${out.max_per_day} reward${out.max_per_day === 1 ? '' : 's'} then stops the remaining ${out.day_limit_blocked} interval${out.day_limit_blocked === 1 ? '' : 's'} — nothing more today, however long they stay live.`
+    ? ` The daily limit of ${out.max_per_day} reward${out.max_per_day === 1 ? '' : 's'} then stops the remaining ${out.day_limit_blocked} interval${out.day_limit_blocked === 1 ? '' : 's'} — nothing more today, however long they stay live.`
     : ''
   const already = sim.already_paid_ms ? ` (levels up to ${mins(sim.already_paid_ms)} already paid earlier in the period)` : ''
   const next = out.next_threshold_ms > 0 ? ` Next reward at ${mins(out.next_threshold_ms)} — ${mins(Math.max(0, out.next_threshold_ms - out.verified_ms))} more live time.` : ' No further level in this period.'
@@ -1034,10 +1008,6 @@ function CampaignDetail() {
   const [error, setError] = useState('')
   const [msg, setMsg] = useState('')
   const [reading, setReading] = useState<string>('')
-  const [editingMeta, setEditingMeta] = useState(false)
-  const [editName, setEditName] = useState('')
-  const [editDesc, setEditDesc] = useState('')
-  const [metaBusy, setMetaBusy] = useState(false)
   const load = useCallback(async () => {
     const r = await get<{ campaign: Campaign; versions: Version[] }>(`/v1/admin/rewards/campaigns/${id}`)
     if (!r.ok) {
@@ -1050,27 +1020,6 @@ function CampaignDetail() {
   useEffect(() => {
     void load()
   }, [load])
-
-  const startEditMeta = () => {
-    if (!c) return
-    setEditName(c.name)
-    setEditDesc(c.description || '')
-    setEditingMeta(true)
-  }
-  const saveMeta = async () => {
-    const name = editName.trim()
-    if (!name || name.length > 80) {
-      setMsg('Title must be 1–80 characters.')
-      return
-    }
-    setMetaBusy(true)
-    const r = await patch<Campaign>(`/v1/admin/rewards/campaigns/${id}`, { name, description: editDesc.trim() })
-    setMetaBusy(false)
-    setMsg(r.message)
-    if (!r.ok) return
-    setEditingMeta(false)
-    void load()
-  }
 
   const setStatus = async (status: string) => {
     if (status === 'archived' && !window.confirm('Archive this campaign? It becomes read-only and stops paying.')) return
@@ -1106,33 +1055,11 @@ function CampaignDetail() {
   return (
     <div>
       <div className="page-head" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 220 }}>
-          {editingMeta ? (
-            <div style={{ display: 'grid', gap: 8, maxWidth: 480 }}>
-              <Field label="Title" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="Campaign title" />
-              <TextArea label="Description" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} rows={2} />
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Button size="sm" disabled={metaBusy || !editName.trim()} onClick={() => void saveMeta()}>
-                  Save title
-                </Button>
-                <Button size="sm" variant="ghost" disabled={metaBusy} onClick={() => setEditingMeta(false)}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <h1 style={{ margin: 0 }}>{c.name}</h1>
-              <p style={{ margin: 0 }}>{c.description}</p>
-            </>
-          )}
+        <div style={{ flex: 1 }}>
+          <h1 style={{ margin: 0 }}>{c.name}</h1>
+          <p style={{ margin: 0 }}>{c.description}</p>
         </div>
         <StatusPill status={c.status === 'active' ? 'added' : c.status === 'archived' ? 'expired' : 'pending'} label={c.status} />
-        {!editingMeta && c.status !== 'archived' ? (
-          <Button size="sm" variant="secondary" onClick={startEditMeta}>
-            Edit title
-          </Button>
-        ) : null}
         {c.status === 'active' ? (
           <Button size="sm" variant="secondary" onClick={() => void setStatus('disabled')}>
             Disable
@@ -1141,11 +1068,6 @@ function CampaignDetail() {
         {c.status !== 'archived' ? (
           <Button size="sm" variant="ghost" onClick={() => void setStatus('archived')}>
             Archive
-          </Button>
-        ) : null}
-        {c.active_version && c.status !== 'archived' ? (
-          <Button size="sm" variant="secondary" onClick={() => navigate(`/live-rewards/campaigns/${id}/new/${c.active_version!.id}`)}>
-            Edit rules
           </Button>
         ) : null}
         <Button size="sm" onClick={() => navigate(`/live-rewards/campaigns/${id}/new`)} disabled={c.status === 'archived'}>
@@ -1242,8 +1164,6 @@ function CampaignDetail() {
                       <div className="muted" style={{ fontSize: 11 }}>
                         limits: {v.max_total ? `total ${v.max_total} ` : ''}
                         {v.max_per_day ? `day ${v.max_per_day} ` : ''}
-                        {v.max_per_day_audio ? `audio/day ${v.max_per_day_audio} ` : ''}
-                        {v.max_per_day_video ? `video/day ${v.max_per_day_video} ` : ''}
                         {v.max_per_week ? `week ${v.max_per_week} ` : ''}
                         {v.max_per_month ? `month ${v.max_per_month} ` : ''}
                         {v.min_interval_ms ? `gap ${fmtMs(v.min_interval_ms, { seconds: false })}` : ''}
@@ -1270,17 +1190,9 @@ function CampaignDetail() {
                         </Button>
                       </>
                     ) : (
-                      <>
-                        {/* Active / retired: open a copy in the editor so conditions
-                            (e.g. Days holding a role) can be added without rewriting
-                            the live version in place. */}
-                        <Button size="sm" variant="secondary" onClick={() => navigate(`/live-rewards/campaigns/${id}/new/${v.id}`)} disabled={c.status === 'archived'}>
-                          Edit
-                        </Button>{' '}
-                        <Button size="sm" variant="ghost" onClick={() => navigate(`/live-rewards/campaigns/${id}/new/${v.id}`)}>
-                          Copy to new
-                        </Button>
-                      </>
+                      <Button size="sm" variant="ghost" onClick={() => navigate(`/live-rewards/campaigns/${id}/new/${v.id}`)}>
+                        Copy to new
+                      </Button>
                     )}
                   </td>
                 </tr>
@@ -1520,7 +1432,7 @@ function VersionEditor() {
   const [loading, setLoading] = useState(Boolean(fromVersion || editVersion))
   // account_age_days defaults to 400 so the simulation shows the regular
   // (non-new-signup) answer unless the operator asks about a young account.
-  const [sim, setSim] = useState<SimIn>({ role: 1, audio_ms: 0, video_ms: 45 * MIN, session_ms: 45 * MIN, already_paid_ms: 0, received_diamonds: 0, account_age_days: 400, hours_paid_today: 0, audio_paid_today: 0, video_paid_today: 0 })
+  const [sim, setSim] = useState<SimIn>({ role: 1, audio_ms: 0, video_ms: 45 * MIN, session_ms: 45 * MIN, already_paid_ms: 0, received_diamonds: 0, account_age_days: 400, hours_paid_today: 0 })
   const [simOut, setSimOut] = useState<SimOut | null>(null)
   const [simFor, setSimFor] = useState<Version | null>(null)
 
@@ -1828,22 +1740,8 @@ function VersionEditor() {
             hint={
               v.reward_mode === 'repeating' && v.repeat_interval_ms
                 ? `Counts paid rewards, not hours: 2 = two ${fmtMs(v.repeat_interval_ms, { seconds: false })} rewards, then nothing more that day however long the host stays live. Applies with or without levels.`
-                : 'Counts paid rewards in the business day (audio + video together).'
+                : 'Counts paid rewards in the business day.'
             }
-          />
-          <Field
-            label="Max audio rewards / day (0 = no separate cap)"
-            type="number"
-            value={v.max_per_day_audio || 0}
-            onChange={(e) => set('max_per_day_audio', Number(e.target.value) || 0)}
-            hint="Only audio lives. Example: total day = 2, audio = 1, video = 1 → one of each. Cannot exceed Max rewards per day when that is set."
-          />
-          <Field
-            label="Max video rewards / day (0 = no separate cap)"
-            type="number"
-            value={v.max_per_day_video || 0}
-            onChange={(e) => set('max_per_day_video', Number(e.target.value) || 0)}
-            hint="Only video lives. After this many video payouts today, more video time pays nothing until tomorrow (audio can still pay within the total day cap)."
           />
           <Field label="Max per week" type="number" value={v.max_per_week} onChange={(e) => set('max_per_week', Number(e.target.value) || 0)} />
           <Field label="Max per month" type="number" value={v.max_per_month} onChange={(e) => set('max_per_month', Number(e.target.value) || 0)} />
@@ -1921,22 +1819,11 @@ function VersionEditor() {
               <Field label="Account age (days since signup)" type="number" value={sim.account_age_days} onChange={(e) => setSim({ ...sim, account_age_days: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
             </>
           ) : null}
-          <Field label="Rewards already paid today" type="number" value={sim.hours_paid_today} onChange={(e) => setSim({ ...sim, hours_paid_today: Math.max(0, Math.round(Number(e.target.value) || 0)) })} hint="Total (audio + video). Used by Max rewards per day." />
-          {(v.max_per_day_audio || v.max_per_day_video) ? (
-            <>
-              <Field label="Audio paid today" type="number" value={sim.audio_paid_today} onChange={(e) => setSim({ ...sim, audio_paid_today: Math.max(0, Math.round(Number(e.target.value) || 0)) })} hint="For Max audio / day. Pure-audio sim uses total paid today when this is 0." />
-              <Field label="Video paid today" type="number" value={sim.video_paid_today} onChange={(e) => setSim({ ...sim, video_paid_today: Math.max(0, Math.round(Number(e.target.value) || 0)) })} hint="For Max video / day. Pure-video sim uses total paid today when this is 0." />
-            </>
-          ) : null}
+          <Field label="Rewards already paid today" type="number" value={sim.hours_paid_today} onChange={(e) => setSim({ ...sim, hours_paid_today: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
         </div>
         {hasLadder(v) ? (
           <p className="muted" style={{ fontSize: 12, margin: '8px 0 0' }}>
             Diamonds are what the host is credited for gifts (the sender pays coins). Account age decides the new-signup rate; hours already paid today count against each level's daily cap.
-          </p>
-        ) : null}
-        {(v.max_per_day_audio || v.max_per_day_video) ? (
-          <p className="muted" style={{ fontSize: 12, margin: '8px 0 0' }}>
-            Mode day caps apply in Simulate when the session is pure audio or pure video (set the other minutes to 0). Mixed audio+video only applies the total Max rewards per day.
           </p>
         ) : null}
         {simOut ? (
@@ -2229,7 +2116,6 @@ const COND_LABEL: Record<string, string> = {
   USER_ROLE_DAYS: 'Days holding a role',
   ACCOUNT_AGE: 'Account age (days)',
   FACE_VERIFIED: 'Face verified (approved face identity)',
-  PURCHASED_COINS: 'Coins purchased (lifetime — system or seller)',
   RECEIVED_GIFT_VALUE: 'Gift coins received',
   RECEIVED_GIFT_COUNT: 'Gifts received',
   UNIQUE_GIFTERS: 'Different gifters',

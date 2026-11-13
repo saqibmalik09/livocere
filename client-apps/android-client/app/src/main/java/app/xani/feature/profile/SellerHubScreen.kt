@@ -263,6 +263,9 @@ private fun SellerSendTab(copy: Copy, m: SellerMeData, onSent: () -> Unit) {
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var target by remember { mutableStateOf<SellerLookupData?>(null) }
+    // The string the preview was resolved from. Send posts this, not the
+    // looked-up id, so the server applies the same id-or-username rule.
+    var resolvedTo by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var amount by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
@@ -272,28 +275,34 @@ private fun SellerSendTab(copy: Copy, m: SellerMeData, onSent: () -> Unit) {
     var clientId by remember { mutableStateOf(UUID.randomUUID().toString()) }
 
     fun find() {
-        if (query.isBlank() || searching) return
+        val q = query.trim()
+        if (q.isEmpty() || searching) return
         searching = true
         error = ""
         scope.launch {
-            val r = Xani.sellers.lookup(query.trim())
+            val r = Xani.sellers.lookup(q)
             searching = false
-            r.value?.let { target = it } ?: run {
+            r.value?.let {
+                target = it
+                resolvedTo = q
+            } ?: run {
                 target = null
+                resolvedTo = ""
                 error = r.message
             }
         }
     }
 
     fun send() {
-        val t = target ?: return
+        val to = resolvedTo
+        if (target == null || to.isBlank()) return
         val n = amount.toLongOrNull() ?: 0L
         if (n <= 0L || busy) return
         busy = true
         error = ""
         okMsg = ""
         scope.launch {
-            val r = Xani.sellers.send(t.userId.toString(), n, note.trim(), clientId)
+            val r = Xani.sellers.send(to, n, note.trim(), clientId)
             busy = false
             val got = r.value
             if (got != null) {
@@ -301,6 +310,7 @@ private fun SellerSendTab(copy: Copy, m: SellerMeData, onSent: () -> Unit) {
                 amount = ""
                 note = ""
                 target = null
+                resolvedTo = ""
                 query = ""
                 clientId = UUID.randomUUID().toString()
                 onSent()

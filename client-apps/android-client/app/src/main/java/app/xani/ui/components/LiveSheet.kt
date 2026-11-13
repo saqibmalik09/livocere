@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +78,13 @@ import kotlin.math.sign
  */
 val LocalLiveSheetDrag = compositionLocalOf<Modifier> { Modifier }
 
+/**
+ * [LocalLiveSheetDrag] for a vertical list inside the sheet: a downward pull
+ * moves the sheet only while `atTop()` is true; any other pull scrolls the
+ * list as usual. Outside a sheet it is a no-op.
+ */
+val LocalLiveSheetListDrag = compositionLocalOf<(atTop: () -> Boolean) -> Modifier> { { Modifier } }
+
 @Composable
 fun LiveSheet(
     onClose: () -> Unit,
@@ -91,6 +99,8 @@ fun LiveSheet(
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    // Gesture handlers are remembered; they must still close with the caller's latest callback.
+    val latestOnClose by rememberUpdatedState(onClose)
     // 1 = fully below the screen, 0 = resting. Fraction of the sheet's height.
     val offset = remember { Animatable(1f) }
     val state = remember { SheetMotion() }
@@ -130,7 +140,7 @@ fun LiveSheet(
             } else {
                 offset.animateTo(1f, tween(170, easing = FastOutLinearInEasing))
             }
-            onClose()
+            latestOnClose()
         }
     }
     fun close() = closeWith(0f)
@@ -193,7 +203,8 @@ fun LiveSheet(
     // Priority drag for horizontal rows: claims a vertical pull in the Initial
     // pass (parent before child) so the row's LazyRow never starts a scroll
     // that would swallow the gesture. A sideways swipe is not consumed.
-    val handleDrag = Modifier.pointerInput(Unit) {
+    // [claim] sees the pull's direction (px, + = down); false leaves it to the child.
+    fun priorityDrag(claim: (dy: Float) -> Boolean): Modifier = Modifier.pointerInput(Unit) {
         val slop = viewConfiguration.touchSlop
         val tracker = VelocityTracker()
         awaitEachGesture {
@@ -223,6 +234,7 @@ fun LiveSheet(
                     acc += delta
                     if (abs(acc.x) > slop && abs(acc.x) >= abs(acc.y)) break // the row's own scroll
                     if (abs(acc.y) > slop) {
+                        if (!claim(acc.y)) break // the list's own scroll
                         dragging = true
                         state.dragging = true
                         change.consume()
@@ -236,6 +248,8 @@ fun LiveSheet(
             if (dragging && state.dragging) settle(0f)
         }
     }
+    val handleDrag = remember { priorityDrag { true } }
+    val listDrag: (() -> Boolean) -> Modifier = remember { { atTop -> priorityDrag { dy -> dy > 0f && atTop() } } }
 
     val nested = remember {
         object : NestedScrollConnection {
@@ -267,13 +281,16 @@ fun LiveSheet(
             }
         }
     }
-    // Whole-surface drag. Children that scroll vertically win their own
-    // gesture (they consume first); everything else — handle, header rows,
-    // horizontal lists, the bottom bar — hands the vertical pull to the sheet.
+    // Whole-surface drag for non-scrolling chrome (handle, bottom bar, gaps).
+    // Must NOT use Initial + requireUnconsumed=false: that stole the gift
+    // grid's vertical scroll before LazyVerticalGrid saw it, so the sheet and
+    // the list fought every frame and the grid felt sticky. Main + unconsumed
+    // lets scrollers win; nestedScroll still pulls the sheet down at list top.
+    // Horizontal rows keep [LocalLiveSheetDrag] (Initial) for sheet-vs-row.
     val surfaceDrag = Modifier.pointerInput(Unit) {
         val tracker = VelocityTracker()
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
             tracker.resetTracking()
             // Finger travel, accumulated. Raw positions on this node are relative
             // to the sheet, which this gesture is moving, so feeding them to the
@@ -332,7 +349,7 @@ fun LiveSheet(
             // A tall grab strip: the whole band is drag surface, not just the
             // painted pill, so a thumb landing anywhere near the top works.
             Box(
-                Modifier.fillMaxWidth().height(rdp(30)),
+                Modifier.fillMaxWidth().height(rdp(30)).then(handleDrag),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -342,7 +359,10 @@ fun LiveSheet(
                         .background(Color.White.copy(alpha = 0.28f)),
                 )
             }
-            CompositionLocalProvider(LocalLiveSheetDrag provides handleDrag) {
+            CompositionLocalProvider(
+                LocalLiveSheetDrag provides handleDrag,
+                LocalLiveSheetListDrag provides listDrag,
+            ) {
                 content(::close)
             }
         }

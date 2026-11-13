@@ -77,9 +77,55 @@ fun MailIcon(size: Dp, tint: Color = Color.White) = VectorCanvas(
 )
 
 @Composable
+fun UserIcon(size: Dp, tint: Color) = VectorCanvas(
+    shapes = listOf(
+        VShape.Circle(10f, 7f, 3.2f, stroke(tint, 1.5f)),
+        VShape.D("M4.2 17c.4-3.2 2.6-5 5.8-5s5.4 1.8 5.8 5", stroke(tint, 1.5f)),
+    ),
+    viewport = 20f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
+fun LockIcon(size: Dp, tint: Color) = VectorCanvas(
+    shapes = listOf(
+        VShape.Box(5f, 9f, 10f, 8f, 2f, stroke(tint, 1.5f)),
+        VShape.D("M7 9V6.5A3 3 0 0113 6.5V9", stroke(tint, 1.5f)),
+    ),
+    viewport = 20f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
+fun CameraIcon(size: Dp, tint: Color) = VectorCanvas(
+    shapes = listOf(
+        VShape.D(
+            "M3.2 8.1C3.2 7.2 3.9 6.4 4.8 6.4h1.5l.9-1.4h5.6l.9 1.4h1.5c.9 0 1.6.8 1.6 1.7v7.4c0 .9-.7 1.7-1.6 1.7H4.8c-.9 0-1.6-.8-1.6-1.7V8.1z",
+            stroke(tint, 1.5f),
+        ),
+        VShape.Circle(10f, 11.2f, 2.6f, stroke(tint, 1.5f)),
+    ),
+    viewport = 20f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
 fun BackIcon(size: Dp, tint: Color = Color(0xFF333333)) = VectorCanvas(
     shapes = listOf(VShape.D("M10 3L5 8L10 13", stroke(tint, 1.8f))),
     viewport = 16f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
+fun GlobeIcon(size: Dp, tint: Color) = VectorCanvas(
+    shapes = listOf(
+        VShape.Circle(10f, 10f, 7.4f, stroke(tint, 1.4f)),
+        VShape.Ellipse(10f, 10f, 3.1f, 7.4f, stroke(tint, 1.25f)),
+        VShape.D("M2.6 10h14.8", stroke(tint, 1.25f)),
+        VShape.D("M4.4 6h11.2", stroke(tint, 1.15f)),
+        VShape.D("M4.4 14h11.2", stroke(tint, 1.15f)),
+    ),
+    viewport = 20f,
     modifier = Modifier.size(size),
 )
 
@@ -132,6 +178,16 @@ fun EyeOffIcon(size: Dp, tint: Color) = VectorCanvas(
 fun ArrowRightIcon(size: Dp, tint: Color) = VectorCanvas(
     shapes = listOf(VShape.D("M3 8h10M9 4l4 4-4 4", stroke(tint, 1.8f))),
     viewport = 16f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
+fun PhoneIcon(size: Dp, tint: Color) = VectorCanvas(
+    shapes = listOf(
+        VShape.Box(6.5f, 1.5f, 7f, 17f, 2.2f, stroke(tint, 1.5f)),
+        VShape.D("M9 15.6h2", stroke(tint, 1.6f)),
+    ),
+    viewport = 20f,
     modifier = Modifier.size(size),
 )
 

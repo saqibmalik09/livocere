@@ -36,6 +36,10 @@ struct LiveUi: Equatable {
     var timeAtMs: Int64 = 0
     /// The host's end card, from the server; nil until End is acknowledged.
     var summary: LiveSummaryData?
+    /// Host three-dot: leave must not close this room.
+    var keepOpen = false
+    /// This host's roles include a dashboard keep-open role.
+    var keepOpenAllowed = false
 
     var onStage: Bool { role != .viewer }
     var over: Bool { phase == .ended || phase == .ending }
@@ -158,6 +162,8 @@ final class LiveSession: ObservableObject {
             let now = Self.monotonicMs()
             update {
                 $0.roomId = data.room.id; $0.room = data.room; $0.hlsUrl = data.hlsUrl; $0.roomCoins = data.room.giftCoins
+                $0.keepOpen = data.room.keepOpen
+                $0.keepOpenAllowed = data.keepOpenAllowed || Self.keepOpenAllowed(from: data.keepOpenRoleIds, fallback: true)
                 if let t = data.time { $0.time = t; $0.timeAtMs = now }
             }
             guard let sfu = data.sfu else { fail("live_unavailable"); return }
@@ -236,11 +242,39 @@ final class LiveSession: ObservableObject {
     func leave() {
         guard let ui = state else { return }
         if ui.over { dismiss(); return }
-        if ui.role == .host { endLive(); return }
+        if ui.role == .host {
+            if ui.keepOpen && ui.keepOpenAllowed { parkLeave(); return }
+            endLive(); return
+        }
         teardown()
         state = nil
         guard ui.roomId != 0 else { return }
         Task { await Xani.calls.liveLeave(ui.roomId, mode: ui.transport) }
+    }
+
+    /// Host walks out with “don’t close my room”: this device leaves, the
+    /// room stays live for everyone else.
+    private func parkLeave() {
+        guard let ui = state, ui.role == .host, !ui.over else { return }
+        stopMedia()
+        let roomId = ui.roomId
+        let transport = ui.transport
+        teardown()
+        state = nil
+        guard roomId != 0 else { return }
+        Task { await Xani.calls.liveLeave(roomId, mode: transport) }
+    }
+
+    /// Host three-dot: persist “don’t close my room”.
+    func setKeepOpen(_ on: Bool) {
+        guard let ui = state, ui.role == .host, !ui.over, ui.keepOpenAllowed, ui.keepOpen != on else { return }
+        update { $0.keepOpen = on }
+        let mine = session
+        Task {
+            let r = await Xani.calls.liveKeepOpen(ui.roomId, enabled: on)
+            guard mine == session else { return }
+            if !r.ok { update { $0.keepOpen = !on } }
+        }
     }
 
     /// Drop a finished session (after the end card was acknowledged).
@@ -465,6 +499,19 @@ final class LiveSession: ObservableObject {
                     }
                 }
             }
+        case .liveKeepOpen(let roomId, let keepOpen, let hostParked, let roleIds):
+            if roomId == ui.roomId {
+                let allowed = Self.keepOpenAllowed(from: roleIds)
+                update {
+                    $0.keepOpen = keepOpen
+                    if $0.role == .host { $0.keepOpenAllowed = allowed }
+                }
+                if hostParked, ui.role == .host, !ui.over {
+                    stopMedia()
+                    teardown()
+                    state = nil
+                }
+            }
         case .liveGuest(let roomId, let sfu):
             if roomId == ui.roomId, ui.role == .viewer {
                 // Promoted: swap the viewer seat for a publishing one. My
@@ -524,12 +571,20 @@ final class LiveSession: ObservableObject {
                         }
                         return
                     }
+                    if data.room.hostParked, ui.role == .host, !ui.over {
+                        self.parkLeave()
+                        return
+                    }
                     let now = Self.monotonicMs()
                     self.update {
                         if data.room.id != 0 { $0.room = data.room }
                         $0.viewers = data.room.viewers
                         $0.peakViewers = max($0.peakViewers, data.room.viewers)
                         $0.roomCoins = max($0.roomCoins, data.room.giftCoins)
+                        $0.keepOpen = data.room.keepOpen
+                        if $0.role == .host {
+                            $0.keepOpenAllowed = Self.keepOpenAllowed(from: data.keepOpenRoleIds, fallback: true)
+                        }
                         if let t = data.time { $0.time = t; $0.timeAtMs = now }
                     }
                 } else if r.statusCode == 404 || r.statusCode == 410 {
@@ -558,7 +613,9 @@ final class LiveSession: ObservableObject {
                 guard let ui = self.state, !ui.over else { return }
                 let down = Self.monotonicMs() - self.lostAtMs
                 if down > Int64(self.graceSeconds) * 1000 {
-                    if ui.role == .host {
+                    if ui.role == .host, ui.keepOpen, ui.keepOpenAllowed {
+                        self.parkLeave()
+                    } else if ui.role == .host {
                         self.endLive(reason: "lost")
                     } else {
                         self.stopMedia()
@@ -616,6 +673,11 @@ final class LiveSession: ObservableObject {
         guard var s = state else { return }
         f(&s)
         state = s
+    }
+
+    private static func keepOpenAllowed(from roleIds: [Int], fallback: Bool = false) -> Bool {
+        let ids = (fallback && roleIds.isEmpty) ? MediaConfig.shared.keepOpenRoleIds : roleIds
+        return Xani.session.currentAccess.holdsAnyRole(ids)
     }
 }
 

@@ -87,10 +87,17 @@ data class RoomJoinData(val url: String, val token: String, val room: String) {
 }
 
 @Immutable
-data class CallStartData(val call: CallData, val ice: IceConfigData, val calleeOnline: Boolean, val room: RoomJoinData?)
+data class CallStartData(
+    val call: CallData,
+    val ice: IceConfigData,
+    val calleeOnline: Boolean,
+    val room: RoomJoinData?,
+    /** What this call costs its payer; null when it is free. */
+    val bill: CallBillData? = null,
+)
 
 @Immutable
-data class CallAcceptData(val call: CallData, val ice: IceConfigData, val room: RoomJoinData?)
+data class CallAcceptData(val call: CallData, val ice: IceConfigData, val room: RoomJoinData?, val bill: CallBillData? = null)
 
 @Immutable
 data class LiveHostData(
@@ -134,6 +141,8 @@ data class LiveRoomData(
     val coverUrl: String = "",
     /** #RRGGBB chosen at go-live; the listing card gradient when there is no cover. */
     val tint: String = "",
+    /** Audio-room photo backdrop the host picked from their device; empty = wash. */
+    val bgUrl: String = "",
     /** Server clock, epoch ms. */
     val startedAtMs: Long = 0L,
     /** Server-computed seconds live at the time of this snapshot. */
@@ -156,16 +165,17 @@ data class LiveRoomData(
     val requests: Boolean = true,
     /** Active PK battle; null when idle. */
     val pk: PkData? = null,
-    /** Host asked the room to stay live if they leave (allowed roles only). */
-    val keepOpen: Boolean = false,
-    /** Host has left with keep-open; room stays joinable, their time is not counting. */
-    val hostParked: Boolean = false,
+    /** A moderator pinned this broadcast to the top of the Live tab. */
+    val pinned: Boolean = false,
+    /** When it was pinned (epoch ms); newest pin sits highest. */
+    val pinnedAtMs: Long = 0L,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
             id = json.id("id"), hostId = json.id("host_id"), kind = json.str("kind", "video"),
             title = json.str("title"), viewers = json.long("viewers"), live = json.bool("live", true),
             host = LiveHostData.from(json.obj("host")), coverUrl = json.str("cover_url"), tint = json.str("tint"),
+            bgUrl = json.str("bg_url"),
             startedAtMs = json.long("started_at_ms"), durationSeconds = json.long("duration_seconds"),
             peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
             audience = json.str("audience", "public"), locked = json.bool("locked"),
@@ -173,8 +183,7 @@ data class LiveRoomData(
             giftDiamonds = json.long("gift_diamonds"),
             seats = json.int("seats"), requests = json.bool("requests", true),
             pk = json.obj("pk")?.let(PkData::from),
-            keepOpen = json.bool("keep_open"),
-            hostParked = json.bool("host_parked"),
+            pinned = json.bool("pinned"), pinnedAtMs = json.long("pinned_at_ms"),
         )
     }
 }
@@ -352,15 +361,17 @@ data class StageData(
     val rev: Long,
     /** Video: co-hosts may turn their camera on. Host's choice, default off. */
     val guestCam: Boolean = false,
+    /** Audio seats held by the host/a moderator: nobody can sit on these. */
+    val lockedSeats: Set<Int> = emptySet(),
 ) {
-    /** Everyone but the host, by seat. */
-    val guests: List<StageMemberData> get() = members.filter { it.seat != 0 }
+    /** Everyone but the room owner. The owner is role "host" on whichever chair. */
+    val guests: List<StageMemberData> get() = members.filter { it.user.role != "host" }
 
     fun member(userId: Long): StageMemberData? = members.firstOrNull { it.user.id == userId }
     fun at(seat: Int): StageMemberData? = members.firstOrNull { it.seat == seat }
 
     companion object {
-        /** Audio rooms: host is seat 0, then guests 1…; cap includes the host. */
+        /** Audio rooms: chairs are 0..cap-1 (chair 01 is seat 0). The owner starts on 0 and may move. */
         const val AudioSeatMax = 45
         val Empty = StageData(0L, "video", 0, true, emptyList(), 0L)
         fun from(json: JSONObject?) = if (json == null) Empty else StageData(
@@ -371,6 +382,7 @@ data class StageData(
             members = json.objects("members").map(StageMemberData::from).sortedBy { it.seat },
             rev = json.long("rev"),
             guestCam = json.bool("guest_cam"),
+            lockedSeats = json.ints("locked_seats").toSet(),
         )
     }
 }
@@ -601,8 +613,6 @@ data class LiveStartData(
     val time: LiveTimeView? = null,
     /** The same go-live (client_id) was already open; this is that room, not a new one. */
     val resumed: Boolean = false,
-    /** This host's roles may leave a room open without ending it. */
-    val keepOpenAllowed: Boolean = false,
 )
 
 @Immutable
@@ -685,16 +695,6 @@ sealed class CallEvent {
      * channel), so the enterer sees their own entrance too.
      */
     data class LiveEnter(val enter: LiveEnterEvent) : CallEvent()
-    /**
-     * Keep-open toggle / park state moved, or a periodic nudge for a host
-     * who left their seat while the room stayed live.
-     */
-    data class LiveKeepOpen(
-        val roomId: Long,
-        val keepOpen: Boolean,
-        val hostParked: Boolean,
-        val nudge: String = "",
-    ) : CallEvent()
 
     companion object {
         fun from(name: String, data: JSONObject): CallEvent? = when (name) {
@@ -738,12 +738,6 @@ sealed class CallEvent {
                 data.bool("mod"), data.long("expires_ms"),
             )
             "live_enter" -> LiveEnter(LiveEnterEvent.from(data))
-            "live_keep_open" -> LiveKeepOpen(
-                roomId = data.id("room_id"),
-                keepOpen = data.bool("keep_open"),
-                hostParked = data.bool("host_parked"),
-                nudge = data.str("nudge"),
-            )
             else -> null
         }
     }
@@ -763,6 +757,7 @@ class CallApi internal constructor(private val api: ApiClient) {
                 ice = IceConfigData.from(d.obj("ice") ?: JSONObject()),
                 calleeOnline = d.bool("callee_online"),
                 room = d.obj("room")?.let(RoomJoinData::from),
+                bill = CallBillData.from(d.obj("bill")),
             )
         }
 
@@ -782,6 +777,7 @@ class CallApi internal constructor(private val api: ApiClient) {
                 call = CallData.from(d.obj("call") ?: JSONObject()),
                 ice = IceConfigData.from(d.obj("ice") ?: JSONObject()),
                 room = d.obj("room")?.let(RoomJoinData::from),
+                bill = CallBillData.from(d.obj("bill")),
             )
         }
 
@@ -856,13 +852,27 @@ class CallApi internal constructor(private val api: ApiClient) {
                 stage = StageData.from(d.obj("stage")),
                 time = LiveTimeView.from(d.obj("time")),
                 resumed = d.bool("resumed"),
-                keepOpenAllowed = d.bool("keep_open_allowed"),
             )
         }
 
-    /** Host: leave the room open when they walk out (allowed roles only). */
-    suspend fun liveKeepOpen(roomId: Long, enabled: Boolean): ApiResponse<Unit> =
-        api.post("/v1/live/rooms/$roomId/keep-open", jsonOf("enabled" to enabled), authenticated = true)
+    /**
+     * Uploads an audio-room photo backdrop (raw JPEG, already compressed).
+     * Returns the storage key to pass as `bgUrl` in [liveStyle].
+     */
+    suspend fun liveBg(jpeg: ByteArray): ApiResponse<String> =
+        api.putBytes("/v1/live/bg", bytes = jpeg, contentType = "image/jpeg") { it.str("bg_url") }
+
+    /**
+     * Host repaints the room mid-broadcast: a palette colour and/or a photo
+     * key from [liveBg]. The server fans a `live_style` frame to the room —
+     * one pick moves every surface. A colour without `bgUrl` clears a photo.
+     */
+    suspend fun liveStyle(roomId: Long, tint: String = "", bgUrl: String? = null): ApiResponse<Unit> =
+        api.post(
+            "/v1/live/rooms/$roomId/style",
+            jsonOf("tint" to tint.takeIf { it.isNotEmpty() }, "bg_url" to bgUrl),
+            authenticated = true,
+        ) { }
 
     // ─── stage: co-hosts (video) and seats (audio) ───────────────────────────
 
@@ -881,6 +891,18 @@ class CallApi internal constructor(private val api: ApiClient) {
             authenticated = true,
         ) { StageData.from(it.obj("stage")) }
 
+    /**
+     * Host or moderator holds seats: one seat (`seat`, 1-based) or every
+     * seat (`all`). A lock never ejects a sitting member — it bites once
+     * the seat is empty. Answers the fresh stage to settle at once.
+     */
+    suspend fun stageLock(roomId: Long, seat: Int = 0, locked: Boolean, all: Boolean = false): ApiResponse<StageData> =
+        api.post(
+            "/v1/live/rooms/$roomId/stage/lock",
+            jsonOf("seat" to seat, "locked" to locked, "all" to all),
+            authenticated = true,
+        ) { StageData.from(it.obj("stage")) }
+
     /** Viewer asks to co-host ([cancel] withdraws). */
     suspend fun stageRequest(roomId: Long, cancel: Boolean = false): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/stage/request", jsonOf("cancel" to cancel), authenticated = true)
@@ -894,7 +916,11 @@ class CallApi internal constructor(private val api: ApiClient) {
     suspend fun stageDecide(roomId: Long, userId: Long, op: String): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/stage/decide", jsonOf("user_id" to userId.toString(), "op" to op), authenticated = true)
 
-    /** Audio: sit on [seat] (0 = first free). The reply carries the publishing door. */
+    /**
+     * Audio: sit on [seat]. A viewer passes 0 for the first free chair.
+     * The room owner passes the exact chair, including 0, and keeps the
+     * publish they already have — the reply's door is empty for them.
+     */
     suspend fun stageTake(roomId: Long, seat: Int): ApiResponse<StageSeatData> =
         api.post("/v1/live/rooms/$roomId/stage/take", jsonOf("seat" to seat), authenticated = true) { StageSeatData.from(it) }
 
@@ -955,6 +981,33 @@ class CallApi internal constructor(private val api: ApiClient) {
             jsonOf("user_id" to userId.toString(), "action" to action, "minutes" to minutes),
             authenticated = true,
         ) { it.long("until_ms") }
+
+    // ─── platform live control (live.pin / live.end_any) ─────────────────────
+
+    /**
+     * Open broadcasts a moderator may act on, pinned first then busiest.
+     * [q] matches the host's @username, their name, the title or an id.
+     * 403 `forbidden` for an account without either permission.
+     */
+    suspend fun modRooms(q: String = "", limit: Int = 20): ApiResponse<List<LiveRoomData>> =
+        api.get(
+            "/v1/live/moderation/rooms",
+            buildMap {
+                if (q.isNotBlank()) put("q", q)
+                put("limit", limit.toString())
+            },
+            authenticated = true,
+        ) { d -> d.objects("items").map(LiveRoomData::from) }
+
+    /** Pin (or unpin) a public live to the top of everyone's Live tab. */
+    suspend fun livePin(roomId: Long, pinned: Boolean): ApiResponse<LiveRoomData> =
+        api.post("/v1/live/rooms/$roomId/pin", jsonOf("pinned" to pinned), authenticated = true) { d ->
+            LiveRoomData.from(d.obj("room") ?: JSONObject())
+        }
+
+    /** End somebody else's live. The reason reaches the host as a notice. */
+    suspend fun liveForceEnd(roomId: Long, reason: String): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/force-end", jsonOf("reason" to reason), authenticated = true)
 
     // ─── PK battles ──────────────────────────────────────────────────────────
 

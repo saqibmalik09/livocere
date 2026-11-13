@@ -284,15 +284,97 @@ data class StickerCatalogData(val categories: List<StickerCategoryData>, val rev
     }
 }
 
+/** One shared background-music track the live host can pick from the server. */
+@Immutable
+data class MusicTrackData(
+    val id: Long,
+    val title: String,
+    /** Absolute, server-minted URL of a stored file — streamed, never downloaded whole. */
+    val url: String,
+    val mime: String,
+    /** 0 when the server doesn't know the length. */
+    val durationMs: Int,
+) {
+    companion object {
+        fun from(json: JSONObject) = MusicTrackData(
+            id = json.id("id"),
+            title = json.str("title"),
+            url = json.str("url"),
+            mime = json.str("mime"),
+            durationMs = json.int("duration_ms"),
+        )
+    }
+}
+
+/** The host's background-music library in one read. */
+@Immutable
+data class MusicCatalogData(val tracks: List<MusicTrackData>, val rev: Long) {
+    companion object {
+        val Empty = MusicCatalogData(emptyList(), 0L)
+        fun from(json: JSONObject) = MusicCatalogData(
+            tracks = json.objects("tracks").map(MusicTrackData::from),
+            rev = json.long("rev"),
+        )
+    }
+}
+
+/**
+ * The result of gifting a feed post: the sender's new [balance] (so the coin
+ * pill can settle without waiting for the wallet stream) plus the gift title
+ * and count for the confirmation line. No animation — a post gift is quiet.
+ */
+@Immutable
+data class PostGiftResultData(
+    val title: String,
+    val count: Int,
+    val applied: Boolean,
+    val balance: Balance,
+)
+
 /** Typed gift endpoints. */
 class GiftApi internal constructor(private val api: ApiClient) {
 
     suspend fun catalog(): ApiResponse<GiftCatalogData> =
         api.get("/v1/gifts/catalog", authenticated = true) { GiftCatalogData.from(it) }
 
+    /**
+     * Sends [count] of gift [giftId] to the author of feed post [postId].
+     * [clientId] is the idempotency key: a retry lands the gift once and debits
+     * once. 409 `insufficient_funds` when the sender cannot cover it. The server
+     * credits the creator (or holds it for claim, per the dashboard) and updates
+     * creator projections in the same transaction — this call just pays and acks.
+     */
+    suspend fun sendToPost(
+        postId: Long,
+        giftId: Long,
+        clientId: String,
+        count: Int = 1,
+    ): ApiResponse<PostGiftResultData> =
+        api.post(
+            "/v1/posts/$postId/gift",
+            jsonOf(
+                "gift_id" to giftId.toString(),
+                "count" to count,
+                "client_id" to clientId,
+            ),
+            authenticated = true,
+        ) { d ->
+            val g = d.obj("gift") ?: JSONObject()
+            PostGiftResultData(
+                title = g.str("title"),
+                count = g.int("count", 1),
+                applied = g.bool("applied"),
+                balance = Balance.from(d.obj("balance") ?: JSONObject()),
+            )
+        }
+
     /** The chat sticker tray: dashboard categories with their active stickers. */
     suspend fun stickerCatalog(): ApiResponse<StickerCatalogData> =
         api.get("/v1/stickers/catalog", authenticated = true) { StickerCatalogData.from(it) }
+
+    /** The live host's shared background-music library (active server tracks). */
+    suspend fun musicCatalog(): ApiResponse<MusicCatalogData> =
+        api.get("/v1/live/music", authenticated = true) { MusicCatalogData.from(it) }
 
     /**
      * Sends [count] of gift [giftId] to [receiverId] (0 = host). [clientId] is the

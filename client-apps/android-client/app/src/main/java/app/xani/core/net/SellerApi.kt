@@ -366,7 +366,7 @@ class SellerApi internal constructor(private val api: ApiClient) {
     suspend fun lookup(q: String): ApiResponse<SellerLookupData> =
         api.get("/v1/seller/lookup", mapOf("q" to q), authenticated = true) { SellerLookupData.from(it) }
 
-    /** Sends float to one user; [clientId] makes a retry land on the same transfer. */
+    /** Sends float to one user. [to] is the id or username the seller typed; the server resolves it. [clientId] makes a retry land on the same transfer. */
     suspend fun send(to: String, amount: Long, note: String, clientId: String): ApiResponse<SellerSendResultData> =
         api.post(
             "/v1/seller/send",

@@ -16,7 +16,7 @@ struct GiftData: Decodable, Equatable, Identifiable {
     var soundMime = ""
     /// How long every viewer holds it on screen; 0 = animation's own length.
     var durationMs = 0
-    /// Lucky: the sheet keeps it selected and every tap sends again with a combo.
+    /// Lucky: send one at a time; the combo streak is the only multiplier.
     var lucky = false
 
     var isSvga: Bool { animationMime.contains("svga") || animationUrl.lowercased().hasSuffix(".svga") }

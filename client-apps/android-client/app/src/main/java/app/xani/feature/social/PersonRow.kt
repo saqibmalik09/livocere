@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.MediaConfig
@@ -46,6 +47,9 @@ internal fun tintsFor(id: Long): Pair<Long, Long> = Tints[((id ushr 5) % Tints.s
  * otherwise — and, when they wear one, their frame ringed around it. Callers
  * whose payload carries the frame pass it in (and teach [FrameStore]); every
  * other surface reads the store by id, so one purchase updates all of them.
+ *
+ * [shape] defaults to a circle. The Party podium passes a rounded box; every
+ * other caller keeps the circle.
  */
 @Composable
 fun PersonAvatar(
@@ -55,22 +59,27 @@ fun PersonAvatar(
     size: Dp,
     frameUrl: String? = null,
     frameMime: String = "",
+    shape: Shape = CircleShape,
 ) {
     if (frameUrl != null) {
         SideEffect { FrameStore.learn(id, frameUrl, frameMime) }
     }
     val frames by FrameStore.frames.collectAsState()
+    val entrances by FrameStore.entranceAssets.collectAsState()
     val worn = frames[id]
-    val fUrl = frameUrl?.ifEmpty { null } ?: worn?.url.orEmpty()
-    val fMime = if (!frameUrl.isNullOrEmpty()) frameMime else worn?.mime.orEmpty()
+    // An entry asset is not a frame ring, even when a payload put it in frame_url.
+    val passed = frameUrl?.takeIf { it.isNotEmpty() && it !in entrances }
+    val wornUrl = worn?.url?.takeIf { it.isNotEmpty() && it !in entrances }
+    val fUrl = passed ?: wornUrl.orEmpty()
+    val fMime = if (passed != null) frameMime else worn?.mime.orEmpty()
     val (a, b) = tintsFor(id)
-    // The outer box is the layout slot; the picture clips to the circle inside
+    // The outer box is the layout slot; the picture clips to [shape] inside
     // it and the frame overflows it, so rows and grids never re-measure.
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .size(size)
-                .clip(CircleShape)
+                .clip(shape)
                 .background(Brush.linearGradient(listOf(Color(a), Color(b)))),
             contentAlignment = Alignment.Center,
         ) {

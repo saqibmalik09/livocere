@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -31,9 +32,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -51,16 +49,20 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import app.xani.core.isolate.runFeature
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.GiftCategoryNode
@@ -90,7 +92,7 @@ import java.util.Locale
 
 /**
  * The gift sheet: who to send to (host first, selected), categories, the
- * grid, and a bar with the sender's coins bottom-left and Send bottom-right.
+ * grid, and a bar with the sender's coins bottom-left and Give bottom-right.
  *
  * The receiver row is a multi-select: tapping avatars adds or removes people
  * (at least one always stays). Every selected person receives their own copy
@@ -150,6 +152,9 @@ internal fun LiveGiftSheet(
     var categoryId by remember { mutableLongStateOf(0L) }
     var subId by remember { mutableLongStateOf(0L) }
     var selectedId by remember { mutableLongStateOf(0L) }
+    var allTab by remember { mutableStateOf(true) }
+    var qty by remember { mutableIntStateOf(1) }
+    var qtyMenu by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(catalog.categories.isEmpty()) }
     // The engine's tree for this sender → receiver: sub-categories and each
     // gift's lock state. Null until it lands (or when the engine is away), in
@@ -187,16 +192,6 @@ internal fun LiveGiftSheet(
     var combo by remember { mutableIntStateOf(0) }
     val comboRing = remember { Animatable(0f) }
     var comboGift by remember { mutableLongStateOf(0L) }
-    // How many of the selected gift one tap sends (bundled in one request,
-    // priced as unit × qty — same split proportions as a single gift). Lucky
-    // gifts ignore this and always send one at a time (the combo streak is
-    // its own multiplier); the picker is hidden for them.
-    var qty by remember { mutableIntStateOf(1) }
-    var qtyOpen by remember { mutableStateOf(false) }
-    var qtyCustom by remember { mutableStateOf("") }
-    // What the last tap actually sent, for the error path: a server refusal
-    // arrives after this sheet's qty state may have moved on.
-    var lastQty by remember { mutableIntStateOf(1) }
     // Off-screen while what was just sent plays; state (selection, combo) stays.
     var hidden by remember { mutableStateOf(false) }
     var hiddenAt by remember { mutableLongStateOf(0L) }
@@ -255,15 +250,21 @@ internal fun LiveGiftSheet(
     }
     // Auto-select: the first category and its first sendable gift, once the
     // tree (or the flat catalog) is here; keep the selection across reloads.
-    LaunchedEffect(roots) {
+    LaunchedEffect(roots, allTab) {
         if (roots.isEmpty()) return@LaunchedEffect
         // The rule tree landing mid-streak (it reads ~1 s after the flat
         // catalog) must not break the combo: keep the gift selected and
         // follow it to its tab if the tabs moved, so the counter stays put.
         val home = giftHomes[selectedId]
         if (combo > 0 && home != null && leaves.firstOrNull { it.id == selectedId }?.state?.allowed == true) {
+            if (allTab) return@LaunchedEffect
             val tab = roots.firstOrNull { it.id == categoryId }
             if (tab == null || tab.allGifts.none { it.id == selectedId }) { categoryId = home.rootId; subId = home.subId }
+            return@LaunchedEffect
+        }
+        if (allTab) {
+            val cur = leaves.firstOrNull { it.id == selectedId }
+            if (cur == null || !cur.state.allowed) selectedId = leaves.firstOrNull { it.state.allowed }?.id ?: 0L
             return@LaunchedEffect
         }
         if (roots.none { it.id == categoryId }) { categoryId = roots[0].id; subId = 0L }
@@ -297,17 +298,9 @@ internal fun LiveGiftSheet(
                         // The server's word on the balance beats ours: re-read it.
                         ProfileStore.refresh()
                         val n = selectedIds.size.coerceAtLeast(1)
-                        GiftDialog.NotEnough(g?.title ?: "", g?.coinPrice ?: 0L, (g?.coinPrice ?: 0L) * n * lastQty, n, lastQty)
+                        GiftDialog.NotEnough(g?.title ?: "", g?.coinPrice ?: 0L, (g?.coinPrice ?: 0L) * n, n)
                     }
                     f.code == "too_fast" -> GiftDialog.Failed(copy.t(Copy.LiveGiftTooFast), retry = true)
-                    // The quantity picker let through more than the server
-                    // allows right now; retrying the same count would just
-                    // fail again, so this one has no retry button.
-                    f.code == "invalid_count" -> {
-                        qty = 1
-                        qtyCustom = ""
-                        GiftDialog.Failed(f.message.ifBlank { copy.t(Copy.LiveGiftTooMany) }, retry = false)
-                    }
                     // A rule said no (gift_<REASON>): the message is the rule's
                     // own English; the tree is re-read so the lock shows too.
                     f.code.startsWith("gift_") -> {
@@ -338,9 +331,6 @@ internal fun LiveGiftSheet(
     // Reads the snapshot's exact number: a recharge landing on the wallet
     // stream recomposes this sheet, so the pill moves without reopening.
     val coins = (profile.coinsValue - pendingTotal).coerceAtLeast(0L)
-    // The quantity multiplier for a normal send; a lucky streak always sends
-    // one at a time so the combo counter and ring stay meaningful.
-    val effectiveQty = if (selectedLucky) 1 else qty.coerceIn(1, GIFT_QTY_MAX)
 
     fun send() {
         val g = selected ?: return
@@ -354,24 +344,23 @@ internal fun LiveGiftSheet(
             dialog = GiftDialog.Locked(it.text.ifBlank { copy.t(Copy.LiveGiftLockedTitle) })
             return
         }
-        qtyOpen = false
-        val sendQty = effectiveQty
-        lastQty = sendQty
-        // Every selected person gets their own copy, and each copy is for
-        // sendQty of the gift: the tap costs price × people × qty.
+        // Every selected person gets their own copy: the tap costs the sum.
+        val count = qty.coerceAtLeast(1)
         val price = g.coinPrice
-        val required = price * targets.size * sendQty
+        val unit = price * count
+        val required = unit * targets.size
         // Refuse locally only on a balance the server has actually told us.
         // An unknown balance goes to the ledger, which is the only judge.
         if (ProfileStore.balanceKnown && coins < required) {
             combo = 0
             hidden = false
-            dialog = GiftDialog.NotEnough(g.title, price, required, targets.size, sendQty)
+            dialog = GiftDialog.NotEnough(g.title, unit, required, targets.size)
             return
         }
         val lucky = selectedLucky
         val next = if (lucky && combo > 0 && comboGift == g.id) combo + 1 else 1
-        val clientId = LiveSession.sendGift(g, targets, combo = next, count = sendQty) ?: return
+        qtyMenu = false
+        val clientId = LiveSession.sendGift(g, targets, combo = next, count = count) ?: return
         pending[clientId] = required
         pendingTotal += required
         // Out of the way: the sender sees the gift land like everyone else.
@@ -420,47 +409,71 @@ internal fun LiveGiftSheet(
                 }
             }
 
-            // Categories (top level)
+            // Categories (top level) + pinned All pill. All shows every gift.
             val root = roots.firstOrNull { it.id == categoryId }
             if (roots.isNotEmpty()) {
-                LazyRow(
-                    Modifier.fillMaxWidth().padding(top = rdp(6)).then(LocalLiveSheetDrag.current),
-                    contentPadding = PaddingValues(horizontal = rdp(14)),
-                    horizontalArrangement = Arrangement.spacedBy(rdp(18)),
+                Row(
+                    Modifier.fillMaxWidth().padding(top = rdp(6)),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    items(roots, key = { it.id }) { c ->
-                        val on = c.id == categoryId
-                        Column(
-                            Modifier.pressable(pressedScale = 0.96f, onClick = {
-                                categoryId = c.id
-                                subId = 0L
-                                selectedId = c.allGifts.firstOrNull { it.state.allowed }?.id ?: 0L
-                                combo = 0
-                                qty = 1; qtyOpen = false; qtyCustom = ""
-                            }),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            XaniText(
-                                if (c.lucky) "🍀 " + c.title else c.title,
-                                Type.LabelBold,
-                                color = if (on) Color.White else Color.White.copy(alpha = 0.5f),
-                                fontSizeOverride = 13f,
-                                modifier = Modifier.padding(vertical = rdp(8)),
-                            )
-                            Box(
-                                Modifier
-                                    .height(rdp(2))
-                                    .width(rdp(22))
-                                    .clip(CircleShape)
-                                    .background(if (on) Color(0xFFA78BFA) else Color.Transparent),
-                            )
+                    LazyRow(
+                        Modifier.weight(1f).then(LocalLiveSheetDrag.current),
+                        contentPadding = PaddingValues(start = rdp(14), end = rdp(8)),
+                        horizontalArrangement = Arrangement.spacedBy(rdp(16)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        items(roots, key = { it.id }) { c ->
+                            val on = !allTab && c.id == categoryId
+                            Column(
+                                Modifier.pressable(pressedScale = 0.96f, onClick = {
+                                    allTab = false
+                                    categoryId = c.id
+                                    subId = 0L
+                                    selectedId = c.allGifts.firstOrNull { it.state.allowed }?.id ?: 0L
+                                    combo = 0
+                                    qtyMenu = false
+                                }),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                XaniText(
+                                    giftCategoryLabel(c.title, c.lucky, copy),
+                                    Type.LabelBold,
+                                    color = if (on) Color.White else Color.White.copy(alpha = 0.5f),
+                                    fontSizeOverride = 13f,
+                                    modifier = Modifier.padding(vertical = rdp(8)),
+                                )
+                                Box(
+                                    Modifier
+                                        .height(rdp(2))
+                                        .width(rdp(22))
+                                        .clip(CircleShape)
+                                        .background(if (on) Color(0xFFA78BFA) else Color.Transparent),
+                                )
+                            }
                         }
+                    }
+                    Box(
+                        Modifier
+                            .padding(end = rdp(14))
+                            .clip(RoundedCornerShape(rdp(16)))
+                            .background(if (allTab) Color(0xFF8B5CF6) else Color.White.copy(alpha = 0.08f))
+                            .pressable(pressedScale = 0.95f, onClick = {
+                                allTab = true
+                                subId = 0L
+                                combo = 0
+                                qtyMenu = false
+                                val keep = leaves.firstOrNull { it.id == selectedId }?.state?.allowed == true
+                                if (!keep) selectedId = leaves.firstOrNull { it.state.allowed }?.id ?: 0L
+                            })
+                            .padding(horizontal = rdp(14), vertical = rdp(6)),
+                    ) {
+                        XaniText(copy.t(Copy.LiveAll), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
                     }
                 }
             }
             // Sub-categories: a category inside a category, as small pills.
             // "All" shows everything under the parent.
-            if (root != null && root.children.isNotEmpty()) {
+            if (!allTab && root != null && root.children.isNotEmpty()) {
                 LazyRow(
                     Modifier.fillMaxWidth().padding(top = rdp(2), bottom = rdp(4)).then(LocalLiveSheetDrag.current),
                     contentPadding = PaddingValues(horizontal = rdp(14)),
@@ -478,7 +491,6 @@ internal fun LiveGiftSheet(
                                     val node = c ?: root
                                     selectedId = node.allGifts.firstOrNull { it.state.allowed }?.id ?: 0L
                                     combo = 0
-                                    qty = 1; qtyOpen = false; qtyCustom = ""
                                 })
                                 .padding(horizontal = rdp(10), vertical = rdp(5)),
                         ) {
@@ -495,11 +507,11 @@ internal fun LiveGiftSheet(
 
             // Grid
             val node = root?.let { r -> r.children.firstOrNull { it.id == subId } ?: r }
-            val shown = node?.allGifts.orEmpty()
+            val shown = if (allTab) leaves else node?.allGifts.orEmpty()
             Box(Modifier.fillMaxWidth().height(rdp(268))) {
                 when {
                     loading && roots.isEmpty() -> Centered(copy.t(Copy.LiveGiftLoading))
-                    node == null || shown.isEmpty() -> Centered(copy.t(Copy.LiveGiftEmpty))
+                    shown.isEmpty() -> Centered(copy.t(Copy.LiveGiftEmpty))
                     else -> LazyVerticalGrid(
                         columns = GridCells.Fixed(4),
                         modifier = Modifier.fillMaxSize(),
@@ -509,7 +521,7 @@ internal fun LiveGiftSheet(
                     ) {
                         items(shown, key = { it.id }) { leaf ->
                             val g = leaf.gift
-                            val luckyCell = node.lucky || root?.lucky == true || g.lucky
+                            val luckyCell = g.lucky || giftHomes[g.id]?.lucky == true || (!allTab && (node?.lucky == true || root?.lucky == true))
                             GiftCell(
                                 g,
                                 selected = g.id == selectedId,
@@ -522,13 +534,7 @@ internal fun LiveGiftSheet(
                                         !leaf.state.allowed -> dialog = GiftDialog.Locked(leaf.state.text.ifBlank { copy.t(Copy.LiveGiftLockedTitle) })
                                         // A lucky gift already selected: the cell is a send button too.
                                         selectedId == g.id && luckyCell && combo > 0 -> send()
-                                        else -> {
-                                            // Only a real change of gift drops the chosen quantity —
-                                            // re-tapping what is already selected keeps it.
-                                            if (selectedId != g.id) { qty = 1; qtyOpen = false; qtyCustom = "" }
-                                            selectedId = g.id
-                                            combo = 0
-                                        }
+                                        else -> { selectedId = g.id; combo = 0; qtyMenu = false }
                                     }
                                 },
                             )
@@ -539,25 +545,7 @@ internal fun LiveGiftSheet(
 
             Spacer(Modifier.height(rdp(8)))
 
-            // Quantity picker: presets + a custom field, opened from the ×N
-            // chip in the bottom bar. Picking a preset sends right away;
-            // typing a custom number waits for Done/the chip to close.
-            if (qtyOpen && !selectedLucky) {
-                QtyRow(
-                    qty = qty,
-                    custom = qtyCustom,
-                    onPreset = { qty = it; qtyCustom = ""; qtyOpen = false },
-                    onCustom = { text ->
-                        val digits = text.filter(Char::isDigit).take(4)
-                        qtyCustom = digits
-                        digits.toIntOrNull()?.let { n -> qty = n.coerceIn(1, GIFT_QTY_MAX) }
-                    },
-                    onDone = { qtyOpen = false },
-                    placeholder = copy.t(Copy.LiveGiftQtyCustom),
-                )
-            }
-
-            // Bottom bar: coins (left) · Send / combo (right)
+            // Bottom bar: coins (left) · qty + Give / combo (right)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -587,7 +575,7 @@ internal fun LiveGiftSheet(
                 }
                 Spacer(Modifier.weight(1f))
                 // More than one receiver: the tap's whole price sits next to
-                // Send, so the sum is read before it is spent.
+                // Give, so the sum is read before it is spent.
                 if (selectedIds.size > 1 && selected != null) {
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(end = rdp(10))) {
                         XaniText(
@@ -597,28 +585,66 @@ internal fun LiveGiftSheet(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(4))) {
                             CoinGlyph(rdp(11))
                             XaniText(
-                                formatCoins(selected.coinPrice * selectedIds.size * effectiveQty),
+                                formatCoins(selected.coinPrice * qty.coerceAtLeast(1) * selectedIds.size),
                                 Type.LabelBold, color = Color(0xFFFDE68A), fontSizeOverride = 12f,
                             )
                         }
                     }
                 }
-                // How many of this gift one tap sends. Lucky gifts combo
-                // instead (every tap sends one, counting up), so the chip is
-                // hidden for them — the picker's choice would otherwise fight
-                // the streak's own counter.
-                if (!selectedLucky && selected != null) {
+                Box {
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(rdp(14)))
-                            .background(if (qtyOpen) Color(0x338B5CF6) else Color.White.copy(alpha = 0.08f))
-                            .pressable(pressedScale = 0.95f, onClick = { qtyOpen = !qtyOpen })
-                            .padding(horizontal = rdp(11), vertical = rdp(8)),
+                            .height(rdp(40))
+                            .clip(RoundedCornerShape(rdp(20)))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(20)))
+                            .pressable(pressedScale = 0.94f, onClick = { qtyMenu = !qtyMenu })
+                            .padding(horizontal = rdp(14)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        XaniText("×$qty", Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+                        ) {
+                            XaniText("$qty", Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+                            XaniText(if (qtyMenu) "⌃" else "⌄", Type.Caption, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 10f)
+                        }
                     }
-                    Spacer(Modifier.width(rdp(8)))
+                    if (qtyMenu) {
+                        val gapPx = with(LocalDensity.current) { rdp(6).roundToPx() }
+                        Popup(
+                            popupPositionProvider = remember(gapPx) { QtyMenuAbove(gapPx) },
+                            onDismissRequest = { qtyMenu = false },
+                            properties = PopupProperties(focusable = true, dismissOnClickOutside = true),
+                        ) {
+                            Column(
+                                Modifier
+                                    .widthIn(min = rdp(72))
+                                    .clip(RoundedCornerShape(rdp(10)))
+                                    .background(Color(0xFFF4F4F5))
+                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(rdp(10))),
+                            ) {
+                                GiftQtyChoices.forEach { n ->
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .pressable(pressedScale = 0.97f, onClick = { qty = n; qtyMenu = false })
+                                            .padding(horizontal = rdp(16), vertical = rdp(8)),
+                                        contentAlignment = Alignment.CenterEnd,
+                                    ) {
+                                        XaniText(
+                                            "$n",
+                                            Type.LabelBold,
+                                            color = if (n == qty) Color(0xFF16A34A) else Color(0xFF111827),
+                                            fontSizeOverride = 14f,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+                Spacer(Modifier.width(rdp(8)))
                 if (selectedLucky && combo > 0 && selected != null && comboGift == selected.id) {
                     ComboButton(combo, { comboRing.value }, copy, onTap = ::send)
                 } else {
@@ -626,12 +652,12 @@ internal fun LiveGiftSheet(
                         Modifier
                             .height(rdp(40))
                             .clip(RoundedCornerShape(rdp(20)))
-                            .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
+                            .background(Color(0xFF22C55E))
                             .pressable(enabled = selected != null && selectedIds.isNotEmpty(), pressedScale = 0.94f, onClick = ::send)
-                            .padding(horizontal = rdp(26)),
+                            .padding(horizontal = rdp(22)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        XaniText(copy.t(Copy.LiveGiftSend), Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+                        XaniText(copy.t(Copy.LiveGiftGive), Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
                     }
                 }
             }
@@ -676,67 +702,45 @@ private data class GiftHome(val rootId: Long, val subId: Long, val lucky: Boolea
 
 private const val HIDDEN_MIN_MS = 350L
 private const val HIDDEN_MAX_MS = 8_000L
+private val GiftQtyChoices = intArrayOf(1, 10, 30, 50, 77, 777)
 
-/** Quantity presets offered in the ×N picker; custom input is clamped to this ceiling. */
-private val GIFT_QTY_PRESETS = listOf(5, 10, 33, 50, 100)
-private const val GIFT_QTY_MAX = 1000
+/**
+ * Qty list sits in a window above the chip, right-aligned, so the sheet's
+ * measured height never grows and the gift grid does not shift.
+ */
+private class QtyMenuAbove(private val gapPx: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        val x = (anchorBounds.right - popupContentSize.width).coerceIn(0, maxX)
+        val y = (anchorBounds.top - popupContentSize.height - gapPx).coerceAtLeast(0)
+        return IntOffset(x, y)
+    }
+}
 
-/** Preset pills + a custom numeric field, for how many of one gift to send at once. */
-@Composable
-private fun QtyRow(qty: Int, custom: String, onPreset: (Int) -> Unit, onCustom: (String) -> Unit, onDone: () -> Unit, placeholder: String) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = rdp(14), vertical = rdp(6))
-            .then(LocalLiveSheetDrag.current),
-        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GIFT_QTY_PRESETS.forEach { preset ->
-            val on = qty == preset && custom.isEmpty()
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(rdp(12)))
-                    .background(if (on) Color(0x338B5CF6) else Color.White.copy(alpha = 0.06f))
-                    .then(if (on) Modifier.border(1.dp, Color(0xFFA78BFA), RoundedCornerShape(rdp(12))) else Modifier)
-                    .pressable(pressedScale = 0.95f, onClick = { onPreset(preset) })
-                    .padding(horizontal = rdp(11), vertical = rdp(7)),
-            ) {
-                XaniText("×$preset", Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
-            }
-        }
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(rdp(12)))
-                .background(if (custom.isNotEmpty()) Color(0x338B5CF6) else Color.White.copy(alpha = 0.06f))
-                .padding(horizontal = rdp(10), vertical = rdp(6)),
-        ) {
-            BasicTextField(
-                value = custom,
-                onValueChange = onCustom,
-                singleLine = true,
-                textStyle = Type.LabelBold.copy(color = Color.White, fontSize = 13.sp),
-                cursorBrush = SolidColor(Color.White),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onDone() }),
-                modifier = Modifier.width(rdp(42)),
-                decorationBox = { inner ->
-                    Box {
-                        if (custom.isEmpty()) {
-                            XaniText(placeholder, Type.LabelBold, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 12f)
-                        }
-                        inner()
-                    }
-                },
-            )
-        }
+/** Map dashboard category titles onto the sheet's labels; unknown titles stay as sent. */
+private fun giftCategoryLabel(title: String, lucky: Boolean, copy: Copy): String {
+    val t = title.trim()
+    val k = t.lowercase()
+    return when {
+        k == "normal" || k == "normal gifts" -> copy.t(Copy.LiveGiftCatNormal)
+        k == "live" || k == "live gifts" -> copy.t(Copy.LiveGiftCatLive)
+        k == "event" || k == "events" || k == "event gifts" -> copy.t(Copy.LiveGiftCatEvent)
+        k == "lucky" || k == "lucky gifts" -> copy.t(Copy.LiveGiftCatLucky)
+        k == "svip" || k == "vip" || k == "svip gifts" || k == "vip gifts" -> copy.t(Copy.LiveGiftCatSvip)
+        lucky && k.isEmpty() -> copy.t(Copy.LiveGiftCatLucky)
+        else -> t
     }
 }
 
 /** What the sheet has to say when a send does not go through. */
 private sealed interface GiftDialog {
-    /** [required] is the whole tap ([price] × [people] × [count]); the body names the gap. */
-    data class NotEnough(val gift: String, val price: Long, val required: Long, val people: Int, val count: Int = 1) : GiftDialog
+    /** [required] is the whole tap ([price] × [people]); the body names the gap. */
+    data class NotEnough(val gift: String, val price: Long, val required: Long, val people: Int) : GiftDialog
     data class Failed(val message: String, val retry: Boolean) : GiftDialog
     /** A rule says this gift cannot be sent here and now; [message] is the rule's English. */
     data class Locked(val message: String) : GiftDialog
@@ -818,25 +822,18 @@ private fun GiftModal(
             Spacer(Modifier.height(rdp(8)))
             XaniText(
                 when (d) {
-                    // Several people picked, or several of the gift at once:
-                    // the body names the whole tap's price against the
-                    // wallet — required vs there — rather than one unit.
-                    is GiftDialog.NotEnough -> when {
-                        d.people > 1 -> copy.t(
+                    // Several people picked: the body names the whole tap's
+                    // price against what is in the wallet — required vs there.
+                    is GiftDialog.NotEnough -> if (d.people > 1) {
+                        copy.t(
                             Copy.LiveGiftNotEnoughMultiBody,
                             "gift" to d.gift.ifBlank { copy.t(Copy.LiveGiftsTitle).lowercase(Locale.getDefault()) },
                             "n" to d.people.toString(),
                             "required" to formatCoins(d.required),
                             "coins" to formatCoins(coins),
                         )
-                        d.count > 1 -> copy.t(
-                            Copy.LiveGiftNotEnoughQtyBody,
-                            "gift" to d.gift.ifBlank { copy.t(Copy.LiveGiftsTitle).lowercase(Locale.getDefault()) },
-                            "count" to d.count.toString(),
-                            "required" to formatCoins(d.required),
-                            "coins" to formatCoins(coins),
-                        )
-                        else -> copy.t(
+                    } else {
+                        copy.t(
                             Copy.LiveGiftNotEnoughBody,
                             "price" to formatCoins(d.price),
                             "coins" to formatCoins(coins),

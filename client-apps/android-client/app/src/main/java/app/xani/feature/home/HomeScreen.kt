@@ -17,13 +17,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -41,9 +42,16 @@ import app.xani.core.net.AuthState
 import app.xani.core.net.Perm
 import app.xani.core.net.Xani
 import app.xani.core.net.can
+import app.xani.feature.auth.help.DialCountries
+import app.xani.feature.call.LiveHostService
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
+import app.xani.feature.create.CreateLiveEntry
+import app.xani.feature.gift.PostGiftSheet
 import app.xani.feature.notify.PushRouter
+import app.xani.feature.profile.FramesScreen
+import app.xani.feature.profile.ProfileStore
+import app.xani.feature.profile.StoreScope
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
@@ -57,12 +65,15 @@ import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
 
-private enum class HomeOverlay { None, Search, Comments, Sound }
+private enum class HomeOverlay { None, Search, Comments, Sound, Leaderboard, Gift, Mall }
 
 /**
- * For You / Following / Live. Cache-first: the first page is a typed seed so the
- * surface never opens on an error wall. Player pool is not allocated here — posters
- * are GPU gradients, so a 2 GB device can sit on this screen all day.
+ * Home is the live directory (My / Popular / Live / Party). For You / Following
+ * stay as feed code for when live.view is off, and for other surfaces that still
+ * read [FeedRepo] — they are not this tab's chrome or back stack. The separate
+ * Feed tab ([app.xani.feature.main.MainShell]) hosts the For You / Following
+ * reels experience proper, reusing [FeedRepo] and the lane chrome below
+ * ([HomeTopBar], [EmptyFollowing], [EmptyFeed]) — see that tab's own screen.
  */
 @Composable
 fun HomeScreen(
@@ -70,22 +81,32 @@ fun HomeScreen(
     device: DeviceClass,
     copy: Copy,
     onImmersive: (Boolean) -> Unit = {},
+    /** Host minimized their own broadcast: the shell returns to that room. */
+    onRestoreHost: () -> Unit = {},
 ) {
     val reduceMotion = rememberReduceMotion()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    var lane by rememberSaveable { mutableStateOf(HomeLane.ForYou) }
+    var lane by rememberSaveable { mutableStateOf(HomeLane.Live) }
     // Live is a permission, not a given: without it the tab is not drawn, and
     // an account sitting on the lane when it is revoked is moved off it. The
     // grant lands on the realtime stream, so this flips while the app is open.
     val canLive = can(Perm.LiveView)
+    // Directory is the Home tab itself — not a second tap on a For You / Following
+    // overlay. Derived so a restored ForYou saveable cannot paint for one frame.
+    val showDirectory = canLive
     LaunchedEffect(canLive) {
-        if (!canLive && lane == HomeLane.Live) lane = HomeLane.ForYou
+        lane = if (canLive) HomeLane.Live else HomeLane.ForYou
     }
     var muted by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
     var holding by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf(HomeOverlay.None) }
+    // Which ranking tab the leaderboard opens on. The CP tile asks for couples;
+    // every other entry keeps the default senders board.
+    var leaderboardKind by remember { mutableStateOf("senders") }
     var overlayPost by remember { mutableStateOf<FeedPost?>(null) }
     var viewing by remember { mutableStateOf<LiveTile?>(null) }
     var minimized by remember { mutableStateOf<LiveTile?>(null) }
@@ -100,7 +121,27 @@ fun HomeScreen(
         // side effect of browsing. The session refuses too; this keeps the
         // viewer surface from even opening on a dead end.
         val mine = LiveSession.state.value
-        if (mine != null && mine.role == LiveRole.Host && !mine.over) return@open
+        if (mine != null && mine.role == LiveRole.Host && !mine.over) {
+            onRestoreHost()
+            return@open
+        }
+        // After a kill, sticky prefs still name this account's open room —
+        // tapping My / Recent must resume as host, never open the viewer.
+        val meId = ProfileStore.currentUserId
+        val sticky = LiveHostService.peekSticky(context)
+        if (meId != 0L && tile.hostId == meId) {
+            if (sticky.present) {
+                LiveSession.resumeHost(sticky)
+                onRestoreHost()
+                return@open
+            }
+            // Explicit End Live cleared sticky; 24h Recent may still list the
+            // ended room. Owner → fresh Create Live setup (listing prefs
+            // prefill), never join-as-viewer → "closed" / ended dialog.
+            CreateLiveEntry.requestFreshSetup()
+            onRestoreHost()
+            return@open
+        }
         minimized = null
         if (tile.locked) {
             viewing = null
@@ -119,7 +160,16 @@ fun HomeScreen(
     // A full-screen live broadcast owns the screen — and so does the comments
     // sheet: the shell drops its bottom nav while one is open, so the sheet's
     // own input bar sits on the bottom edge instead of under the nav.
-    LaunchedEffect(viewing, overlay) { onImmersive(viewing != null || overlay == HomeOverlay.Comments) }
+    // The gift sheet owns the bottom edge too: the nav drops while it is open,
+    // so its coin bar sits on the screen edge instead of under the nav.
+    LaunchedEffect(viewing, overlay) {
+        onImmersive(
+            viewing != null ||
+                overlay == HomeOverlay.Comments ||
+                overlay == HomeOverlay.Gift ||
+                overlay == HomeOverlay.Mall,
+        )
+    }
 
     // While comments are open the card keeps playing, scaled into the strip the
     // sheet leaves free on top — the TikTok move.
@@ -144,11 +194,11 @@ fun HomeScreen(
         FeedRepo.signedIn(user.id)
         FeedRepo.ensureLoaded()
     }
-    LaunchedEffect(active, lane) {
-        if (active && lane != HomeLane.Live) FeedRepo.ensureLoaded()
-        // Off Home (or in Live): nothing here is showing a post, so stop paying
-        // for its realtime channel. The pager re-takes it on the next settle.
-        if (!active || lane == HomeLane.Live) FeedRepo.unwatch()
+    LaunchedEffect(active, showDirectory) {
+        if (active && !showDirectory) FeedRepo.ensureLoaded()
+        // Off Home (or on the directory): nothing here is showing a post, so stop
+        // paying for its realtime channel. The pager re-takes it on the next settle.
+        if (!active || showDirectory) FeedRepo.unwatch()
     }
 
     // Follow state is one app-wide relation (feed card, search hit, follower
@@ -160,12 +210,12 @@ fun HomeScreen(
             .map { it.creator.handle }
             .toSet()
     }
-    val posts: List<FeedPost> = when (lane) {
-        HomeLane.Live -> emptyList()
-        HomeLane.Following -> remember(feedState.items, followedSet) {
+    val posts: List<FeedPost> = when {
+        showDirectory -> emptyList()
+        lane == HomeLane.Following -> remember(feedState.items, followedSet) {
             feedState.items.filter { it.creator.handle in followedSet }
         }
-        HomeLane.ForYou -> feedState.items
+        else -> feedState.items
     }
     val likedSet = remember(posts) { posts.asSequence().filter { it.liked }.map { it.id }.toSet() }
     val savedSet = remember(posts) { posts.asSequence().filter { it.saved }.map { it.id }.toSet() }
@@ -174,10 +224,14 @@ fun HomeScreen(
     // the tab is on screen; the list is patched in place, never re-polled.
     val directory by LiveDirectory.state.collectAsState()
     val signedIn = authState is AuthState.SignedIn
-    LaunchedEffect(active, lane, signedIn) {
-        if (active && lane == HomeLane.Live && signedIn) LiveDirectory.watch()
+    LaunchedEffect(active, showDirectory, signedIn) {
+        if (active && showDirectory && signedIn) LiveDirectory.watch()
     }
     val liveTiles: List<LiveTile> = remember(directory.rooms) { directory.rooms.map { it.toTile() } }
+    val homeCountryIso = remember(authState, context) {
+        val iso = (authState as? AuthState.SignedIn)?.user?.country?.iso2.orEmpty()
+        if (iso.length == 2) iso.uppercase() else DialCountries.deviceIso(context)
+    }
     // Shared / push "open this room": join by id at once. Waiting on the
     // directory misses rooms that are not on the first page (or when Live
     // tab is not watching). Join itself answers ended / locked / friends.
@@ -232,20 +286,23 @@ fun HomeScreen(
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        when (lane) {
-            HomeLane.Live -> {
+        when {
+            showDirectory -> {
                 LiveBrowsePane(
                     tiles = liveTiles,
                     copy = copy,
                     loaded = directory.loaded,
                     onOpen = openLive,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .padding(top = rdp(56)),
+                    onRanking = { leaderboardKind = "senders"; overlay = HomeOverlay.Leaderboard },
+                    onRankingCouples = { leaderboardKind = "couples"; overlay = HomeOverlay.Leaderboard },
+                    onMall = { overlay = HomeOverlay.Mall },
+                    onSearch = { overlay = HomeOverlay.Search },
+                    homeCountryIso = homeCountryIso,
+                    onRestoreHost = onRestoreHost,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
-            HomeLane.Following, HomeLane.ForYou -> {
+            else -> {
                 if (posts.isEmpty()) {
                     when {
                         lane == HomeLane.Following -> EmptyFollowing(copy)
@@ -299,6 +356,11 @@ fun HomeScreen(
                             commentsClosing = false
                             overlay = HomeOverlay.Comments
                         },
+                        onGift = { post ->
+                            overlayPost = post
+                            overlay = HomeOverlay.Gift
+                        },
+                        onShare = { post -> PostShare.share(context, scope, copy, post) },
                         onSound = { post ->
                             overlayPost = post
                             overlay = HomeOverlay.Sound
@@ -310,32 +372,9 @@ fun HomeScreen(
             }
         }
 
-        // Top bar hides while scrubbing at 2×
-        val topAlpha by animateFloatAsState(
-            targetValue = if (holding) 0f else 1f,
-            animationSpec = tween(180),
-            label = "topbar",
-        )
-        if (topAlpha > 0.01f) {
-            HomeTopBar(
-                lane = lane,
-                showLive = canLive,
-                onLane = {
-                    lane = it
-                    page = 0
-                    paused = false
-                },
-                onSearch = { overlay = HomeOverlay.Search },
-                copy = copy,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .graphicsLayer { alpha = topAlpha },
-            )
-        }
-
-        // PiP mini player — Live lane only, hidden while a stream is fullscreen
+        // PiP mini player — directory only, hidden while a stream is fullscreen
         val pip = minimized
-        if (lane == HomeLane.Live && pip != null && viewing == null) {
+        if (showDirectory && pip != null && viewing == null) {
             LivePipCard(
                 stream = pip,
                 copy = copy,
@@ -418,17 +457,34 @@ fun HomeScreen(
             HomeOverlay.Sound -> overlayPost?.let { post ->
                 FeedSoundPage(post = post, copy = copy, onClose = { overlay = HomeOverlay.None })
             }
+            HomeOverlay.Leaderboard -> LeaderboardScreen(copy = copy, initialKind = leaderboardKind, onClose = { overlay = HomeOverlay.None })
+            HomeOverlay.Mall -> FramesScreen(copy = copy, scope = StoreScope.All, onBack = { overlay = HomeOverlay.None })
+            HomeOverlay.Gift -> overlayPost?.let { post ->
+                PostGiftSheet(
+                    postId = post.id,
+                    creatorName = post.creator.name,
+                    copy = copy,
+                    onClose = { overlay = HomeOverlay.None },
+                )
+            }
             HomeOverlay.None -> Unit
         }
     }
 }
 
+/**
+ * Live / Following / For You lane chrome. Retired from Home (the directory
+ * replaced it there; not composed by [HomeScreen]) but kept — and reused as-is
+ * — by the Feed tab's screen, which calls this with [showLive] = false since
+ * Live stays exclusive to Home.
+ */
 @Composable
-private fun HomeTopBar(
+internal fun HomeTopBar(
     lane: HomeLane,
     showLive: Boolean,
     onLane: (HomeLane) -> Unit,
     onSearch: () -> Unit,
+    onLeaderboard: () -> Unit,
     copy: Copy,
     modifier: Modifier = Modifier,
 ) {
@@ -472,10 +528,11 @@ private fun HomeTopBar(
                 .align(Alignment.CenterEnd)
                 .padding(end = rdp(14))
                 .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-                .pressable(onClick = onSearch),
+                .pressable(onClick = if (lane == HomeLane.Live) onLeaderboard else onSearch),
             contentAlignment = Alignment.Center,
         ) {
-            if (lane == HomeLane.Live) BellIcon() else SearchIcon(size = rdp(22), tint = Color.White)
+            // Live lane: the trophy opens the gift leaderboards; other lanes search.
+            if (lane == HomeLane.Live) TrophyIcon() else SearchIcon(size = rdp(22), tint = Color.White)
         }
     }
 }
@@ -530,7 +587,7 @@ private fun LaneTab(
 }
 
 @Composable
-private fun EmptyFollowing(copy: Copy) {
+internal fun EmptyFollowing(copy: Copy) {
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -557,15 +614,27 @@ private fun EmptyFollowing(copy: Copy) {
     }
 }
 
+/** Trophy cup: opens the live gift leaderboards (replaced the old bell). */
 @Composable
-private fun BellIcon() {
+private fun TrophyIcon() {
+    // Open strokes only (no closed z-paths) — same style as SearchIcon /
+    // the old BellIcon, so round caps stay crisp at 22dp instead of blobbing.
     VectorCanvas(
         shapes = listOf(
+            // Rim
+            VShape.D("M6 3.5h10", stroke(Color.White, 1.7f)),
+            // Cup sides + rounded bottom
             VShape.D(
-                "M11 3C7.5 3 4.5 5.7 4.5 9v4.5L2.5 16h17l-2-2.5V9C17.5 5.7 14.5 3 11 3z",
-                stroke(Color.White, 1.8f),
+                "M6 3.5v5.2C6 11.8 8.2 13.8 11 13.8s5-2 5-5.1V3.5",
+                stroke(Color.White, 1.7f),
             ),
-            VShape.D("M9 17.5a2 2 0 004 0", stroke(Color.White, 1.8f)),
+            // Handles
+            VShape.D("M6 5.2C3.6 5.2 3.2 7 3.6 8.4c.4 1.3 1.8 1.8 2.8 1.6", stroke(Color.White, 1.7f)),
+            VShape.D("M16 5.2C18.4 5.2 18.8 7 18.4 8.4c-.4 1.3-1.8 1.8-2.8 1.6", stroke(Color.White, 1.7f)),
+            // Stem + pedestal + base
+            VShape.D("M11 13.8v3", stroke(Color.White, 1.7f)),
+            VShape.D("M8.5 16.8h5", stroke(Color.White, 1.7f)),
+            VShape.D("M7 19.2h8", stroke(Color.White, 1.7f)),
         ),
         viewport = 22f,
         modifier = Modifier.size(rdp(22)),
@@ -574,7 +643,7 @@ private fun BellIcon() {
 
 /** Empty For You: nothing published yet, or offline with no cached head. */
 @Composable
-private fun EmptyFeed(copy: Copy, offline: Boolean, onRetry: () -> Unit) {
+internal fun EmptyFeed(copy: Copy, offline: Boolean, onRetry: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,

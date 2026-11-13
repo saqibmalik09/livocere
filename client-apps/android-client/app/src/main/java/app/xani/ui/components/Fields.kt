@@ -62,6 +62,7 @@ fun LightField(
     prefix: String? = null,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    pill: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -74,7 +75,7 @@ fun LightField(
         },
         label = "fieldBorder",
     )
-    val shape = RoundedCornerShape(rdp(6))
+    val shape = RoundedCornerShape(rdp(if (pill) 18f else 6f))
 
     BasicTextField(
         value = value,
@@ -145,6 +146,7 @@ fun CountedField(
     prefix: String? = null,
     footnote: String? = null,
     sanitize: ((String) -> String)? = null,
+    pill: Boolean = false,
 ) {
     val atLimit = value.length >= maxChars
     val left = if (atLimit) LimitReached else footnote
@@ -161,6 +163,7 @@ fun CountedField(
             capitalization = capitalization,
             maxChars = maxChars,
             prefix = prefix,
+            pill = pill,
         )
         Row(
             modifier = Modifier
@@ -210,6 +213,8 @@ fun PasswordField(
     modifier: Modifier = Modifier,
     imeAction: ImeAction = ImeAction.Next,
     showStrength: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
+    pill: Boolean = false,
 ) {
     Column(modifier) {
         LightField(
@@ -224,6 +229,8 @@ fun PasswordField(
             } else {
                 PasswordVisualTransformation()
             },
+            leading = leading,
+            pill = pill,
             trailing = {
                 Box(
                     Modifier

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,10 @@ private fun ExpiredSheet() {
     var identifier by remember { mutableStateOf(remembered?.email ?: remembered?.username ?: "") }
     var password by remember { mutableStateOf("") }
     var revealed by remember { mutableStateOf(false) }
+
+    // Same reason as the auth wall: the sheet often appears right after a cold
+    // start, so bind Google's provider before the link is tapped.
+    LaunchedEffect(Unit) { controller.warmUpGoogle(context) }
 
     BackHandler(enabled = true) { }
 

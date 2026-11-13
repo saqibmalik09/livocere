@@ -70,7 +70,7 @@ data class FeedPost(
 enum class LiveKind { Video, Audio }
 
 /** Browse category — server sends these as data; enum is the client's typed view. */
-enum class LiveCategory { Explore, Live, Pk, Audio }
+enum class LiveCategory { Explore, Live, Pk, Audio, My, Popular, Party }
 
 enum class LiveMedia { All, Video, Audio }
 
@@ -100,8 +100,13 @@ data class LiveTile(
     val friendsOnly: Boolean = false,
     /** Host-picked card picture (storage key); empty → tinted gradient. */
     val coverUrl: String = "",
+    /** Avatar frame the host is wearing; empty when none. */
+    val frameUrl: String = "",
+    val frameMime: String = "",
     /** The host's receiver level (what they have been gifted); null = none. */
     val hostLevel: LevelData? = null,
+    /** Pinned to the top of the Live tab by a moderator; the card says so. */
+    val pinned: Boolean = false,
 )
 
 @Immutable

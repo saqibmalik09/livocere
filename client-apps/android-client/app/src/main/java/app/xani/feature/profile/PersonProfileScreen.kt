@@ -66,6 +66,7 @@ import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.social.AvatarFrame
 import app.xani.feature.social.FollowStore
+import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonRouter
@@ -194,7 +195,9 @@ fun PersonProfileScreen(
                             // A worn frame is drawn a third wider than the face
                             // and is the ring itself: the slot grows to hold it
                             // and the flat ring steps aside, so nothing clips.
-                            val framed = person?.frameUrl?.isNotEmpty() == true
+                            val entrances by FrameStore.entranceAssets.collectAsState()
+                            val frameUrl = person?.frameUrl.orEmpty()
+                            val framed = frameUrl.isNotEmpty() && frameUrl !in entrances
                             Box(
                                 Modifier
                                     .size(rdp(if (framed) 116 else 90))
@@ -457,7 +460,9 @@ private fun PersonPicture(
             }
         }
         // Their frame, from the profile read (or whatever surface saw it last).
-        if (person != null && person.frameUrl.isNotEmpty()) {
+        // An entry asset is not a frame, even if the read put it in frame_url.
+        val entrances by FrameStore.entranceAssets.collectAsState()
+        if (person != null && person.frameUrl.isNotEmpty() && person.frameUrl !in entrances) {
             AvatarFrame(person.frameUrl, person.frameMime, size)
         }
     }

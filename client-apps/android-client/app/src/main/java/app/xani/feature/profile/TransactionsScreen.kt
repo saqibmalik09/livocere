@@ -247,6 +247,8 @@ private fun txnCategoryLabel(c: TxnCategory): String = when (c) {
     TxnCategory.GameWins -> Copy.TxnCatGameWins
     TxnCategory.Withdrawals -> Copy.TxnCatWithdrawals
     TxnCategory.Adjustments -> Copy.TxnCatAdjustments
+    TxnCategory.PaidContactPaid -> Copy.TxnCatPaidContactPaid
+    TxnCategory.PaidContactEarned -> Copy.TxnCatPaidContactEarned
 }
 
 private fun txnCategoryPage(c: TxnCategory): TxnPage = when (c) {

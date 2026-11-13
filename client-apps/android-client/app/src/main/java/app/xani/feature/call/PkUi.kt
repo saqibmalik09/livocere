@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -51,6 +52,8 @@ import app.xani.feature.social.LevelMark
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.LiveSheet
+import app.xani.ui.components.LocalLiveSheetDrag
+import app.xani.ui.components.LocalLiveSheetListDrag
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
@@ -106,109 +109,119 @@ internal fun PkInviteSheet(
                 .padding(horizontal = rdp(18))
                 .padding(bottom = rdp(28)),
         ) {
-            XaniText(copy.t(Copy.PkTitle), Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
-            XaniText(
-                copy.t(Copy.PkHint),
-                Type.Caption,
-                color = Color.White.copy(alpha = 0.55f),
-                fontSizeOverride = 12f,
-                modifier = Modifier.padding(top = rdp(4), bottom = rdp(14)),
-            )
+            // Chips and fields claim the touch, so a pull on them would never reach
+            // the sheet; this claims the vertical pull first (taps and typing still work).
+            Column(Modifier.fillMaxWidth().then(LocalLiveSheetDrag.current)) {
+                XaniText(copy.t(Copy.PkTitle), Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
+                XaniText(
+                    copy.t(Copy.PkHint),
+                    Type.Caption,
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSizeOverride = 12f,
+                    modifier = Modifier.padding(top = rdp(4), bottom = rdp(14)),
+                )
 
-            XaniText(copy.t(Copy.PkDuration), Type.LabelBold, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 11f)
-            Row(
-                Modifier.padding(top = rdp(8)),
-                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
-            ) {
-                listOf(120 to "2m", 300 to "5m", 600 to "10m").forEach { (sec, label) ->
-                    val on = durationSec == sec && custom.isBlank()
+                XaniText(copy.t(Copy.PkDuration), Type.LabelBold, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 11f)
+                Row(
+                    Modifier.padding(top = rdp(8)),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                ) {
+                    listOf(120 to "2m", 300 to "5m", 600 to "10m").forEach { (sec, label) ->
+                        val on = durationSec == sec && custom.isBlank()
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(rdp(14)))
+                                .then(
+                                    if (on) Modifier.background(Brush.linearGradient(listOf(PkPurple, PkPink)))
+                                    else Modifier.background(Color.White.copy(alpha = 0.08f)),
+                                )
+                                .pressable(pressedScale = 0.92f, onClick = { durationSec = sec; custom = "" })
+                                .padding(horizontal = rdp(14), vertical = rdp(8)),
+                        ) { XaniText(label, Type.LabelBold, color = Color.White, fontSizeOverride = 13f) }
+                    }
                     Box(
                         Modifier
+                            .width(rdp(72))
                             .clip(RoundedCornerShape(rdp(14)))
-                            .then(
-                                if (on) Modifier.background(Brush.linearGradient(listOf(PkPurple, PkPink)))
-                                else Modifier.background(Color.White.copy(alpha = 0.08f)),
-                            )
-                            .pressable(pressedScale = 0.92f, onClick = { durationSec = sec; custom = "" })
-                            .padding(horizontal = rdp(14), vertical = rdp(8)),
-                    ) { XaniText(label, Type.LabelBold, color = Color.White, fontSizeOverride = 13f) }
+                            .background(if (custom.isNotBlank()) Color(0x338B5CF6) else Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(14)))
+                            .padding(horizontal = rdp(10), vertical = rdp(8)),
+                    ) {
+                        BasicTextField(
+                            value = custom,
+                            onValueChange = {
+                                custom = it.filter(Char::isDigit).take(2)
+                                custom.toIntOrNull()?.coerceIn(1, 60)?.let { m -> durationSec = m * 60 }
+                            },
+                            textStyle = Type.LabelBold.copy(color = Color.White),
+                            singleLine = true,
+                            cursorBrush = SolidColor(Color.White),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (custom.isEmpty()) {
+                                        XaniText(copy.t(Copy.PkCustomMin), Type.Caption, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 11f)
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                    }
                 }
+
+                Spacer(Modifier.height(rdp(16)))
+                XaniText(copy.t(Copy.PkSearch), Type.LabelBold, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 11f)
                 Box(
                     Modifier
-                        .width(rdp(72))
-                        .clip(RoundedCornerShape(rdp(14)))
-                        .background(if (custom.isNotBlank()) Color(0x338B5CF6) else Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(14)))
-                        .padding(horizontal = rdp(10), vertical = rdp(8)),
+                        .padding(top = rdp(8))
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(rdp(16)))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(rdp(16)))
+                        .padding(horizontal = rdp(14), vertical = rdp(11)),
                 ) {
                     BasicTextField(
-                        value = custom,
-                        onValueChange = {
-                            custom = it.filter(Char::isDigit).take(2)
-                            custom.toIntOrNull()?.coerceIn(1, 60)?.let { m -> durationSec = m * 60 }
-                        },
-                        textStyle = Type.LabelBold.copy(color = Color.White),
+                        value = query,
+                        onValueChange = { query = it.take(40) },
+                        textStyle = Type.Caption.copy(color = Color.White),
                         singleLine = true,
                         cursorBrush = SolidColor(Color.White),
+                        modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
                             Box {
-                                if (custom.isEmpty()) {
-                                    XaniText(copy.t(Copy.PkCustomMin), Type.Caption, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 11f)
+                                if (query.isEmpty()) {
+                                    XaniText(copy.t(Copy.PkSearchHint), Type.Caption, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 13f)
                                 }
                                 inner()
                             }
                         },
                     )
                 }
+                Spacer(Modifier.height(rdp(14)))
             }
 
-            Spacer(Modifier.height(rdp(16)))
-            XaniText(copy.t(Copy.PkSearch), Type.LabelBold, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 11f)
-            Box(
-                Modifier
-                    .padding(top = rdp(8))
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(16)))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(rdp(16)))
-                    .padding(horizontal = rdp(14), vertical = rdp(11)),
-            ) {
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it.take(40) },
-                    textStyle = Type.Caption.copy(color = Color.White),
-                    singleLine = true,
-                    cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { inner ->
-                        Box {
-                            if (query.isEmpty()) {
-                                XaniText(copy.t(Copy.PkSearchHint), Type.Caption, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 13f)
-                            }
-                            inner()
-                        }
-                    },
-                )
-            }
-
-            Spacer(Modifier.height(rdp(14)))
             // Fixed height: the sheet itself is what the thumb drags up and
             // down (LiveSheet owns that gesture), and this list scrolls its
-            // rows, so the two never fight for the same vertical pull.
+            // rows; a downward pull moves the sheet only once the list is at its top.
             val listHeight = rdp(PkListDp)
+            val listState = rememberLazyListState()
+            val sheetListDrag = LocalLiveSheetListDrag.current
+            val listDrag = remember(sheetListDrag, listState) {
+                sheetListDrag { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
+            }
             when {
                 searching && hits.isEmpty() -> Box(
-                    Modifier.fillMaxWidth().height(listHeight),
+                    Modifier.fillMaxWidth().height(listHeight).then(LocalLiveSheetDrag.current),
                     contentAlignment = Alignment.Center,
                 ) { XaniText("…", Type.LabelBold, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 18f) }
                 hits.isEmpty() -> Box(
-                    Modifier.fillMaxWidth().height(listHeight),
+                    Modifier.fillMaxWidth().height(listHeight).then(LocalLiveSheetDrag.current),
                     contentAlignment = Alignment.Center,
                 ) {
                     XaniText(copy.t(Copy.PkNoHosts), Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 13f)
                 }
                 else -> LazyColumn(
-                    Modifier.fillMaxWidth().height(listHeight),
+                    Modifier.fillMaxWidth().height(listHeight).then(listDrag),
+                    state = listState,
                     verticalArrangement = Arrangement.spacedBy(rdp(6)),
                 ) {
                     items(hits, key = { it.host.id }) { hit ->
@@ -337,7 +350,17 @@ internal fun PkArena(
     /** Primary room host video for viewers (SFU / HLS already chosen by caller). */
     myHostVideo: (@Composable () -> Unit)? = null,
 ) {
-    val mine = if (pk.left.roomId == myRoomId || pk.left.host.id == myHostId) pk.left else pk.right
+    // Prefer room id, then host id. The old `left matches else right` fallback
+    // swapped the halves when a viewer joined before hostId was on the session
+    // (connecting state is 0): both tiles asked for the same renderer and the
+    // second AndroidView took the process down.
+    val mine = when {
+        myRoomId != 0L && pk.left.roomId == myRoomId -> pk.left
+        myRoomId != 0L && pk.right.roomId == myRoomId -> pk.right
+        myHostId != 0L && pk.left.host.id == myHostId -> pk.left
+        myHostId != 0L && pk.right.host.id == myHostId -> pk.right
+        else -> pk.left
+    }
     val opp = if (mine === pk.left) pk.right else pk.left
     val remain = pkCountdown(pk)
     val leader = when {
@@ -366,7 +389,13 @@ internal fun PkArena(
                     copy = copy,
                     video = null,
                     // Their live is gone: no picture to ask for, say so instead.
-                    remoteOf = if (pk.opponentLeft) null else opp.host.id,
+                    // Same person as this room's host: the other half already
+                    // mounts that renderer; asking again is the parent crash.
+                    remoteOf = when {
+                        pk.opponentLeft -> null
+                        opp.host.id != 0L && (opp.host.id == myHostId || opp.host.id == mine.host.id) -> null
+                        else -> opp.host.id
+                    },
                     gone = pk.opponentLeft,
                     mediaRev = mediaRev,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -511,13 +540,13 @@ private fun PkScoreBar(mine: Long, opp: Long, modifier: Modifier) {
         Row(Modifier.fillMaxSize()) {
             Box(
                 Modifier
-                    .weight(frac)
+                    .weight(frac.coerceIn(0.12f, 0.88f))
                     .fillMaxHeight()
                     .background(Brush.horizontalGradient(listOf(PkBlue, PkPurple))),
             )
             Box(
                 Modifier
-                    .weight(1f - frac)
+                    .weight((1f - frac).coerceIn(0.12f, 0.88f))
                     .fillMaxHeight()
                     .background(Brush.horizontalGradient(listOf(PkPink, PkOrange))),
             )

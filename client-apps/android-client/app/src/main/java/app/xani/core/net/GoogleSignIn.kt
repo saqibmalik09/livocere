@@ -2,6 +2,7 @@ package app.xani.core.net
 
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -13,7 +14,10 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Google Sign-In via Credential Manager. Produces an ID token whose `aud` is the
@@ -25,12 +29,20 @@ import kotlinx.coroutines.delay
  * an app release. Unavailable (button stays hidden / soft-fails) while it is
  * empty, so a deployment without credentials still runs.
  *
- * Play Services / Credential Manager often isn't fully bound on the first tap
- * after a cold start, which surfaces as [NoCredentialException]. We retry with
- * a short backoff so the user does not see a developer SHA-1 message that goes
- * away on the next tap. The picker always lists every Google account on the
- * device (no authorized-only filter): this app supports multiple accounts per
- * device and must never hide accounts that have not signed in here yet.
+ * Play Services finishes its first-run setup lazily, so on a fresh install the
+ * first tap is the one that pays for it — and the one that failed with
+ * [NoCredentialException], the "no account on this device" that cleared when
+ * the user tapped again seconds later. Three things answer that: the config
+ * refresh runs beside the picker instead of in front of it, so the first
+ * attempt starts at once; [warmUp] prepares the provider while the auth screen
+ * is still being read (Android 14+, the only place preparation exists); and the
+ * attempt is repeated across [COLD_BACKOFF_MS] — roughly the window the user's
+ * second tap used to land in — without anything on screen, because a missing
+ * credential raises no UI.
+ *
+ * The picker always lists every Google account on the device (no
+ * authorized-only filter): this app supports multiple accounts per device and
+ * must never hide accounts that have not signed in here yet.
  */
 class CredentialGoogleSignIn(
     private val clientId: () -> String = { MediaConfig.googleWebClientId },
@@ -39,11 +51,40 @@ class CredentialGoogleSignIn(
     override val available: Boolean
         get() = clientId().isNotEmpty()
 
-    override suspend fun idToken(context: Context): GoogleTokenResult {
-        // Re-read the dashboard's client id first: a key rotated a minute ago has
-        // to work on this tap, not after the config cache window.
-        MediaConfig.freshen()
+    /** Set once the provider has been prepared; nothing to gain from doing it twice. */
+    @Volatile
+    private var warmed = false
+
+    private val warming = AtomicBoolean(false)
+
+    /**
+     * Lets the provider bind and build its account list with nothing on screen,
+     * so the first tap does not have to. Does nothing below Android 14, where
+     * no provider implements preparation — see [prepare].
+     */
+    override suspend fun warmUp(context: Context) {
         val webClientId = clientId()
+        if (!CAN_PREPARE || webClientId.isEmpty() || warmed || !warming.compareAndSet(false, true)) return
+        try {
+            prepare(CredentialManager.create(context), webClientId)
+        } finally {
+            warming.set(false)
+        }
+    }
+
+    override suspend fun idToken(context: Context): GoogleTokenResult {
+        // The dashboard's client id has to be current on this tap, but waiting
+        // for the config round trip in front of the picker delays every tap by
+        // up to MediaConfig's deadline. Refresh beside the attempt instead and
+        // re-read the id before each retry: a key rotated a minute ago still
+        // applies within this tap. Only an empty id has to wait for it.
+        var webClientId = clientId()
+        if (webClientId.isEmpty()) {
+            MediaConfig.freshen()
+            webClientId = clientId()
+        } else {
+            MediaConfig.freshenAsync()
+        }
         if (webClientId.isEmpty()) {
             return GoogleTokenResult.Failed("Google sign-in isn't set up yet. Use your email.")
         }
@@ -57,7 +98,8 @@ class CredentialGoogleSignIn(
         // supports several accounts per device, so the user must see them all.
         // Retries cover a cold Credential Manager after process start.
         var lastMessage = MSG_TRY_AGAIN
-        repeat(COLD_RETRIES) { attempt ->
+        val attempts = COLD_BACKOFF_MS.size + 1
+        repeat(attempts) { attempt ->
             when (val got = request(cm, activity, webClientId, authorizedOnly = false)) {
                 is Attempt.Ok -> return GoogleTokenResult.Ok(got.token)
                 Attempt.Cancelled -> return GoogleTokenResult.Cancelled
@@ -71,15 +113,63 @@ class CredentialGoogleSignIn(
                     // exactly what to register, instead of leaving a dead button.
                     Log.w(
                         TAG,
-                        "no credential (attempt ${attempt + 1}/$COLD_RETRIES) " +
+                        "no credential (attempt ${attempt + 1}/$attempts) " +
                             "package=${context.packageName} sha1=${SigningIdentity.sha1(context)} " +
                             "audience=$webClientId",
                     )
-                    if (attempt < COLD_RETRIES - 1) delay(RETRY_DELAY_MS * (attempt + 1))
+                    if (attempt < COLD_BACKOFF_MS.size) {
+                        // Almost always a provider that has not finished binding:
+                        // prepare it where that is supported, rather than only
+                        // sleeping and hoping. Then take any client id the
+                        // background refresh has landed.
+                        prepare(cm, webClientId)
+                        webClientId = clientId().ifEmpty { webClientId }
+                        delay(COLD_BACKOFF_MS[attempt])
+                    }
                 }
             }
         }
         return GoogleTokenResult.Failed(lastMessage)
+    }
+
+    /**
+     * One request shape for the warm-up and the real call, so what is prepared
+     * is what is asked for. A fresh nonce per call, as the server expects.
+     */
+    private fun buildRequest(webClientId: String, authorizedOnly: Boolean = false): GetCredentialRequest {
+        val option = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(authorizedOnly)
+            .setServerClientId(webClientId)
+            .setAutoSelectEnabled(false)
+            .setNonce(UUID.randomUUID().toString())
+            .build()
+        return GetCredentialRequest.Builder()
+            .addCredentialOption(option)
+            .build()
+    }
+
+    /**
+     * Best effort and bounded: the real request decides the outcome, so a
+     * provider that refuses to prepare (no account yet, a device without the
+     * provider at all) must cost a moment and nothing else.
+     *
+     * Only the platform provider implements preparation. Routed through Play
+     * Services — every device below Android 14 — `onPrepareCredential` is an
+     * empty default whose callback never fires, so asking there would hang
+     * until the timeout for nothing; those devices are covered by the backoff
+     * in [idToken] instead.
+     */
+    private suspend fun prepare(cm: CredentialManager, webClientId: String) {
+        if (!CAN_PREPARE) return
+        try {
+            if (withTimeoutOrNull(PREPARE_TIMEOUT_MS) { cm.prepareGetCredential(buildRequest(webClientId)) } != null) {
+                warmed = true
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Log.d(TAG, "warm-up skipped: ${t.javaClass.simpleName}")
+        }
     }
 
     private suspend fun request(
@@ -88,15 +178,7 @@ class CredentialGoogleSignIn(
         webClientId: String,
         authorizedOnly: Boolean,
     ): Attempt {
-        val option = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(authorizedOnly)
-            .setServerClientId(webClientId)
-            .setAutoSelectEnabled(false)
-            .setNonce(UUID.randomUUID().toString())
-            .build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(option)
-            .build()
+        val request = buildRequest(webClientId, authorizedOnly)
         return try {
             val response = cm.getCredential(activity, request)
             val credential = response.credential
@@ -150,8 +232,20 @@ class CredentialGoogleSignIn(
 
     private companion object {
         const val TAG = "GoogleSignIn"
-        const val COLD_RETRIES = 3
-        const val RETRY_DELAY_MS = 400L
+        /**
+         * Backoff between cold attempts, in ms; one attempt more than entries.
+         * Spread over about four seconds because the cause is Play Services
+         * finishing its first-run setup after an install: 400/800 ms gave up
+         * before that was done, and the user's second tap — seconds later —
+         * was the one that worked. None of this shows: a missing credential
+         * raises [NoCredentialException] without putting anything on screen,
+         * so the user sees one spinner instead of an error and a retry.
+         */
+        val COLD_BACKOFF_MS = longArrayOf(250, 600, 1_200, 2_000)
+        const val PREPARE_TIMEOUT_MS = 1_500L
+
+        /** Preparation exists only in the platform provider (Android 14+). */
+        val CAN_PREPARE = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
         const val MSG_TRY_AGAIN =
             "Google sign-in isn't ready yet. Please try again in a moment."

@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Immutable
+import app.xani.core.media.ImageLoader
 import app.xani.core.media.PickedImage
+import app.xani.core.net.MediaConfig
 import app.xani.core.net.Xani
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +26,9 @@ import kotlinx.coroutines.withContext
  * thumbnail in the setup form, and uploaded while the host keeps filling in
  * the form. Go Live sends only the returned key; the server refuses a key the
  * host did not upload.
+ *
+ * [restore] reloads the last committed key from [LiveListingPrefs] so the
+ * setup form opens with the same card picture without asking the gallery again.
  */
 internal object LiveCoverStore {
     private const val W = 540
@@ -77,6 +82,34 @@ internal object LiveCoverStore {
                 return@launch
             }
             _state.value = State(preview = cut, key = key)
+        }
+    }
+
+    /**
+     * Bring back a previously uploaded cover for the setup chip. No-op when
+     * the store already holds this key (same process, form remount) or a pick
+     * is in flight. A missing CDN preview still keeps the key so Go Live can
+     * reuse it.
+     */
+    fun restore(context: Context, key: String) {
+        if (key.isEmpty()) return
+        val cur = _state.value
+        if (cur.uploading) return
+        if (cur.key == key && cur.preview != null) return
+        val app = context.applicationContext
+        job?.cancel()
+        job = scope.launch {
+            _state.value = State(key = key, preview = cur.takeIf { it.key == key }?.preview)
+            var url = MediaConfig.url(key)
+            if (url.isEmpty()) {
+                MediaConfig.refresh()
+                url = MediaConfig.url(key)
+            }
+            if (url.isEmpty()) return@launch
+            ImageLoader.attach(app)
+            val bmp = ImageLoader.load(url, H) ?: return@launch
+            if (_state.value.key != key || _state.value.uploading) return@launch
+            _state.value = State(preview = bmp, key = key)
         }
     }
 

@@ -223,6 +223,14 @@ struct Access: Decodable, Equatable {
     }
 
     func hasRole(_ role: String) -> Bool { roles.contains(role) }
+
+    /// True when this account holds any of `roleIds`. Role 1 (default user)
+    /// matches everyone the same way the server's memberships read does.
+    func holdsAnyRole(_ roleIds: [Int]) -> Bool {
+        if roleIds.isEmpty { return false }
+        if roleIds.contains(1) { return true }
+        return memberships.contains { roleIds.contains($0.roleId) }
+    }
 }
 
 /// Tokens as the server issued them.
@@ -321,11 +329,14 @@ struct AppConfig: Decodable {
     let maxVideoMb: Int
     let maxImageMb: Int
     let maxCaption: Int
+    /// Role ids that may leave a live they created without closing it. Empty = nobody.
+    let keepOpenRoleIds: [Int]
 
     private enum CodingKeys: String, CodingKey {
         case appName, signupEnabled, googleEnabled, sessionHours
         case codeResendSeconds, maxAccountsPerDevice
         case mediaBaseUrl, mediaMaxVideoSeconds, mediaMaxVideoMb, mediaMaxImageMb, mediaMaxCaption
+        case keepOpenRoleIds
     }
 
     init(from decoder: Decoder) throws {
@@ -341,6 +352,7 @@ struct AppConfig: Decodable {
         maxVideoMb = (try? container.decode(Int.self, forKey: .mediaMaxVideoMb)) ?? 2048
         maxImageMb = (try? container.decode(Int.self, forKey: .mediaMaxImageMb)) ?? 25
         maxCaption = (try? container.decode(Int.self, forKey: .mediaMaxCaption)) ?? 2200
+        keepOpenRoleIds = ((try? container.decodeIfPresent([Int].self, forKey: .keepOpenRoleIds)) ?? []).filter { $0 > 0 }
     }
 }
 

@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.ModUser
+import app.xani.core.net.Perm
 import app.xani.core.net.Xani
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
@@ -48,16 +49,28 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The separate in-app moderation screen for delegated accounts: search any
- * user by id / username / name, then allow or revoke screen capture, disable
- * or re-enable their microphone, send a warning with a reason, and block or
- * unblock the account. Which sections show follows the caller's permissions —
- * screen.capture.manage for capture, mod.app_users for the rest — and every
- * action is enforced server-side regardless of what this screen shows.
+ * The separate in-app moderation screen for delegated accounts, in two lanes.
+ *
+ * Accounts: search any user by id / username / name, then allow or revoke
+ * screen capture, disable or re-enable their microphone, send a warning with
+ * a reason, and block or unblock the account.
+ *
+ * Live: search any open broadcast, pin it to the top of everyone's Live tab,
+ * or end it with a reason the host is told ([LiveControlPane]).
+ *
+ * Which lanes and which sections show follows the caller's permissions —
+ * screen.capture.manage for capture, mod.app_users for the rest of Accounts,
+ * live.pin / live.end_any for Live — and every action is enforced
+ * server-side regardless of what this screen shows.
  */
 @Composable
 internal fun ModerationScreen(copy: Copy, onBack: () -> Unit) {
     var open by remember { mutableStateOf<ModUser?>(null) }
+    val canAccounts = Xani.session.can(Perm.ModerateUsers) || Xani.session.can(Perm.ManageCapture)
+    val canLive = Xani.session.can(Perm.PinLive) || Xani.session.can(Perm.EndAnyLive)
+    // A role with only live powers opens straight on the Live lane; nobody
+    // lands on a lane they cannot act in.
+    var live by remember { mutableStateOf(!canAccounts && canLive) }
     BackHandler { if (open != null) open = null else onBack() }
 
     Column(
@@ -88,11 +101,26 @@ internal fun ModerationScreen(copy: Copy, onBack: () -> Unit) {
         }
         Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.Hairline))
 
+        // The lane switch only exists for an account that holds both kinds of
+        // power; one-sided roles see their lane with no chrome to explain.
+        if (canAccounts && canLive && open == null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.White)
+                    .padding(horizontal = rdp(16), vertical = rdp(10)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+            ) {
+                ModChip(copy.t(Copy.ModTabAccounts), !live, Modifier.weight(1f)) { live = false }
+                ModChip(copy.t(Copy.ModTabLive), live, Modifier.weight(1f)) { live = true }
+            }
+        }
+
         val picked = open
-        if (picked == null) {
-            ModSearch(copy) { open = it }
-        } else {
-            ModUserCard(copy, picked, onChanged = { open = it })
+        when {
+            live && canLive -> LiveControlPane(copy)
+            picked == null -> ModSearch(copy) { open = it }
+            else -> ModUserCard(copy, picked, onChanged = { open = it })
         }
     }
 }

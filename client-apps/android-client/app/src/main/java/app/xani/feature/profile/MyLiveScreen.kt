@@ -174,7 +174,7 @@ internal fun MyLiveScreen(copy: Copy, onBack: () -> Unit, onRewards: () -> Unit 
                 Box(
                     Modifier.clip(RoundedCornerShape(rdp(14))).background(Color(0x14F59E0B)).pressable(onClick = onRewards)
                         .padding(horizontal = rdp(12), vertical = rdp(6)),
-                ) { XaniText(copy.t(Copy.MyLiveRewards), Type.LabelBold, color = Color(0xFFD97706), fontSizeOverride = 12f) }
+                ) { XaniText(copy.t(Copy.ProfileIncome), Type.LabelBold, color = Color(0xFFD97706), fontSizeOverride = 12f) }
             }
 
             LazyColumn(
@@ -445,6 +445,7 @@ private fun reasonLabel(copy: Copy, reason: String): String = when (reason) {
     "app_closed", "background", "battery" -> copy.t(Copy.MyLiveReasonAppClosed)
     "max_length" -> copy.t(Copy.MyLiveReasonMax)
     "stand", "kicked", "left", "room_ended", "moved" -> copy.t(Copy.MyLiveReasonStand)
+    "mod_ended", "admin_ended", "live_restricted" -> copy.t(Copy.MyLiveReasonMod)
     else -> copy.t(Copy.MyLiveReasonOther, "r" to reason.replace('_', ' '))
 }
 

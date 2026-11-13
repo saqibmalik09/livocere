@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import app.xani.core.net.ShelfCategoryData
 import app.xani.core.net.StoreShelfData
+import app.xani.i18n.AppLang
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -48,10 +49,53 @@ internal data class StoreScope(
     val icon: String,
     /** The Free box: items the user got without paying (signup / role / admin). */
     val free: Boolean = false,
+    /**
+     * One area only: the store opens on this category and stays there — no tab
+     * strip back out to the rest of the mall, and the title names the area.
+     * The Mall box leaves this off and still opens everything.
+     */
+    val confined: Boolean = false,
 ) {
     companion object {
         val All = StoreScope(0L, "", "bag")
+
+        /**
+         * A category id no real shelf category ever has. Server category ids
+         * are positive, so this never matches a catalog category or item.
+         */
+        private const val NO_CATEGORY = -1L
+
+        /**
+         * A confined area whose backing category is not on the live shelf.
+         * The store opens inside this (empty) area and stays there — it never
+         * falls back to [All] / the whole mall. Used when, e.g., the SVIP tile
+         * is tapped on a deployment whose shelf has no VIP-named category yet:
+         * the user still lands in an SVIP context, just an empty one.
+         */
+        fun confinedArea(title: String, icon: String): StoreScope =
+            StoreScope(NO_CATEGORY, title, icon, confined = true)
     }
+}
+
+/**
+ * Known shop kinds are translated. A category the app does not recognise
+ * keeps the title the server sent.
+ */
+internal fun shelfTitle(copy: Copy, kind: String, title: String): String {
+    if (AppLang.current.value == AppLang.English) return title
+    val key = shelfKindKey(kind) ?: shelfKindKey(title) ?: return title
+    return copy.t(key)
+}
+
+/** Known shop kinds, from the server kind or from a title such as "VIP". */
+private fun shelfKindKey(raw: String): String? = when (raw.trim().lowercase().trimEnd('s')) {
+    "frame" -> Copy.StoreKindFrames
+    "badge" -> Copy.StoreKindBadges
+    "entrance", "entry" -> Copy.StoreKindEntrance
+    "vip", "crown" -> Copy.StoreKindVip
+    "bubble" -> Copy.StoreKindBubbles
+    "cp" -> Copy.StoreKindCp
+    else -> null
 }
 
 /** "VIP" → vip, "Frames" → frame, "Entry" → entrance: the box icon when the admin picked none. */
@@ -63,6 +107,10 @@ private fun iconFromTitle(title: String): String = when (title.trim().lowercase(
     "bubble" -> "bubble"
     "crown" -> "crown"
     "gift" -> "gift"
+    "car" -> "car"
+    "dressup", "dress", "dress-up" -> "dressup"
+    "roomframe", "room frame", "room" -> "roomframe"
+    "business" -> "business"
     else -> ""
 }
 
@@ -87,13 +135,14 @@ internal fun StoreShelfRow(copy: Copy, shelf: StoreShelfData, now: Long, onOpen:
         // still usually names one in its title ("VIP", "Frames"): a brand-new
         // category draws its own glyph, not the generic bag.
         val icon = c.icon.ifEmpty { c.kind }.ifEmpty { iconFromTitle(c.title) }
+        val title = shelfTitle(copy, c.kind.ifEmpty { icon }, c.title)
         boxes += { m ->
             StoreBox(
-                title = c.title,
+                title = title,
                 icon = icon,
                 state = shelfState(c, now),
                 modifier = m,
-                onClick = { onOpen(StoreScope(c.id, c.title, icon)) },
+                onClick = { onOpen(StoreScope(c.id, title, icon)) },
             )
         }
     }
@@ -296,6 +345,10 @@ private class IconLook(val tint: Color, val bg: Color)
 /** Each category gets its own hue so the row reads as four things, not one. */
 private fun iconLook(icon: String): IconLook = when (icon) {
     "frame" -> IconLook(Color(0xFF7C3AED), Color(0xFFF3EEFF))
+    "car" -> IconLook(Color(0xFFEA580C), Color(0xFFFFF1E6))
+    "dressup" -> IconLook(Color(0xFFDB2777), Color(0xFFFFEAF3))
+    "roomframe" -> IconLook(Color(0xFF7C3AED), Color(0xFFF3EEFF))
+    "business" -> IconLook(Color(0xFF2563EB), Color(0xFFEAF1FF))
     "badge" -> IconLook(Color(0xFF2563EB), Color(0xFFEAF1FF))
     "entrance" -> IconLook(Color(0xFFDB2777), Color(0xFFFFEAF3))
     "vip", "crown" -> IconLook(Color(0xFFD97706), Color(0xFFFFF4E0))
@@ -322,6 +375,37 @@ internal fun StoreBoxIcon(icon: String, tint: Color, size: Dp) {
                 VShape.D("M12 2.8l1.1 1.6M21.2 12l-1.6 1.1M12 21.2l-1.1-1.6M2.8 12l1.6-1.1", stroke(tint, 1.9f)),
                 VShape.Circle(12f, 10.3f, 2.6f, fill(tint)),
                 VShape.D("M7.4 17.2c.9-2.2 2.6-3.3 4.6-3.3s3.7 1.1 4.6 3.3", fill(tint)),
+            ),
+            viewport = 24f, modifier = m,
+        )
+        "car" -> VectorCanvas(
+            shapes = listOf(
+                VShape.D("M4 13l2.2-5h11.6L20 13", stroke(tint, 1.8f)),
+                VShape.Box(3f, 13f, 18f, 5.5f, 1.6f, stroke(tint, 1.8f)),
+                VShape.Circle(7.5f, 18.6f, 1.7f, fill(tint)),
+                VShape.Circle(16.5f, 18.6f, 1.7f, fill(tint)),
+            ),
+            viewport = 24f, modifier = m,
+        )
+        "dressup" -> VectorCanvas(
+            shapes = listOf(
+                VShape.D("M8 4.5l4 2.4 4-2.4 2 3.4-3.2 1.2V20H9.2V8.7L6 7z", stroke(tint, 1.8f)),
+                VShape.D("M9.2 12h5.6", stroke(tint, 1.5f)),
+            ),
+            viewport = 24f, modifier = m,
+        )
+        "roomframe" -> VectorCanvas(
+            shapes = listOf(
+                VShape.Box(4f, 5f, 16f, 14f, 1.6f, stroke(tint, 1.8f)),
+                VShape.Box(7f, 8f, 10f, 8f, 0.8f, stroke(tint, 1.5f)),
+            ),
+            viewport = 24f, modifier = m,
+        )
+        "business" -> VectorCanvas(
+            shapes = listOf(
+                VShape.Box(4f, 8f, 16f, 11f, 1.8f, stroke(tint, 1.8f)),
+                VShape.D("M9 8V6.4A1.4 1.4 0 0110.4 5h3.2A1.4 1.4 0 0115 6.4V8", stroke(tint, 1.6f)),
+                VShape.D("M4 13h16", stroke(tint, 1.5f)),
             ),
             viewport = 24f, modifier = m,
         )

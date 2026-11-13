@@ -205,8 +205,10 @@ data class Tokens(
         val Empty = Tokens("", "", 0L, 0L)
 
         fun from(json: JSONObject, nowMillis: Long): Tokens {
-            val accessIn = json.long("access_expires_in", 600L)
-            val refreshIn = json.long("refresh_expires_in", 72 * 3600L)
+            // Fallbacks match the server defaults (72h access, 72-day refresh)
+            // for a reply that omits them; the server's numbers always win.
+            val accessIn = json.long("access_expires_in", 72 * 3600L)
+            val refreshIn = json.long("refresh_expires_in", 72 * 24 * 3600L)
             return Tokens(
                 accessToken = json.str("access_token"),
                 refreshToken = json.str("refresh_token"),
@@ -275,6 +277,14 @@ data class AppConfig(
      * initialise Messaging without shipping `google-services.json`.
      */
     val firebaseWeb: FirebaseWebConfig? = null,
+    /**
+     * Licence for the third-party beauty SDK (Settings → Camera beauty). Read
+     * at launch so a renewed or reissued licence reaches installed apps without
+     * a release — a trial licence stops working on a fixed date. Either field
+     * empty = the camera uses the in-house beauty.
+     */
+    val beautyLicenseUrl: String = "",
+    val beautyLicenseKey: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = AppConfig(
@@ -296,6 +306,8 @@ data class AppConfig(
             tagline = json.str("tagline"),
             usernameChangeDays = json.int("username_change_days", 30),
             firebaseWeb = json.obj("firebase_web")?.let(FirebaseWebConfig::from),
+            beautyLicenseUrl = json.str("beauty_license_url"),
+            beautyLicenseKey = json.str("beauty_license_key"),
         )
     }
 }
@@ -359,6 +371,26 @@ data class AccountHint(
             maskedTo = json.str("masked_to"),
             channel = json.str("channel"),
             hasSocial = json.bool("has_social"),
+        )
+    }
+}
+
+/**
+ * A pending account deletion. [pending] false means the account is not parked
+ * for deletion; [purgeAt] is epoch millis for when it closes, and signing in
+ * before then cancels it.
+ */
+@Immutable
+data class AccountDeletion(
+    val pending: Boolean,
+    val purgeAt: Long,
+    val graceHours: Int,
+) {
+    companion object {
+        fun from(json: JSONObject) = AccountDeletion(
+            pending = json.bool("pending"),
+            purgeAt = json.epoch("purge_at"),
+            graceHours = json.int("grace_hours", 48),
         )
     }
 }

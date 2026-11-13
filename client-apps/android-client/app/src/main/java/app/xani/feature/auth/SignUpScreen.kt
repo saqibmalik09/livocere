@@ -1,6 +1,5 @@
 package app.xani.feature.auth
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +8,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,12 +18,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import app.xani.core.net.MediaConfig
+import app.xani.i18n.Copy
+import app.xani.i18n.rememberCopy
 import app.xani.ui.components.AuthScaffold
 import app.xani.ui.components.BackIcon
 import app.xani.ui.components.BirthdayPicker
@@ -34,15 +33,12 @@ import app.xani.ui.components.CountedField
 import app.xani.ui.components.HelpIcon
 import app.xani.ui.components.LightField
 import app.xani.ui.components.PasswordField
-import app.xani.ui.components.PrimaryCta
-import app.xani.ui.components.TextLink
 import app.xani.ui.components.XaniMark
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.daysInMonth
 import app.xani.ui.components.sanitizeUsername
-import app.xani.ui.theme.BrandGradient
-import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Colors
+import app.xani.ui.theme.LocalXaniColors
 import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -66,8 +62,33 @@ fun SignUpScreen(
     onBack: () -> Unit,
     onHelp: () -> Unit,
     onSubmit: (SignUpForm) -> Unit,
+    onLogIn: () -> Unit = onBack,
 ) {
-    SystemBarIcons()
+    CompositionLocalProvider(LocalXaniColors provides AuthLight.SheetColors) {
+        SignUpBody(
+            appName = appName,
+            busy = busy,
+            error = error,
+            onBack = onBack,
+            onHelp = onHelp,
+            onSubmit = onSubmit,
+            onLogIn = onLogIn,
+        )
+    }
+}
+
+@Composable
+private fun SignUpBody(
+    appName: String,
+    busy: Boolean,
+    error: String,
+    onBack: () -> Unit,
+    onHelp: () -> Unit,
+    onSubmit: (SignUpForm) -> Unit,
+    onLogIn: () -> Unit,
+) {
+    SystemBarIcons(lightBackground = true)
+    val copy = rememberCopy()
 
     var fullName by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
@@ -85,143 +106,126 @@ fun SignUpScreen(
 
     val age = remember(month, day, year, today) { ageYears(year, month, day, today) }
     val tooYoung = age != null && age < MinimumAgeYears
-    // The server's floor is 8 characters; enforcing it here turns a round trip and a
-    // "weak_password" error into an inline hint the user can act on immediately.
     val valid = fullName.trim().length >= 2 &&
         username.length >= UsernameMin &&
         isPlausibleEmail(email) &&
         password.length >= PasswordMin &&
         age != null && age >= MinimumAgeYears
 
-    AuthScaffold(background = Colors.Background) {
+    val formPad = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = rdp(32))
+
+    AuthScaffold(background = AuthLight.Page, glow = AuthLight.Sky) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = rdp(20), vertical = rdp(12)),
+                .padding(horizontal = rdp(20), vertical = rdp(8)),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CircleIconButton(
                 diameter = rdp(36),
-                borderColor = Colors.BorderIcon,
+                borderColor = AuthLight.Line,
                 onClick = onBack,
-                contentDescription = "Back",
+                contentDescription = copy.t(Copy.AuthBack),
             ) {
-                BackIcon(size = rdp(16))
+                BackIcon(size = rdp(16), tint = AuthLight.Ink)
             }
             CircleIconButton(
                 diameter = rdp(36),
-                borderColor = Colors.BorderIcon,
+                borderColor = AuthLight.Line,
                 onClick = onHelp,
-                contentDescription = "Help",
+                contentDescription = copy.t(Copy.AuthHelp),
             ) {
-                HelpIcon(size = rdp(16))
+                HelpIcon(size = rdp(16), tint = AuthLight.Sub)
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = rdp(28)),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            XaniMark(size = rdp(56))
-
-            Spacer(Modifier.height(rdp(16)))
-
-            XaniText(
-                text = "Create your account",
-                style = Type.H2,
-                color = Colors.Text,
-                align = TextAlign.Center,
-            )
-
-            Spacer(Modifier.height(rdp(6)))
-
-            XaniText(
-                text = "Step 1 of 2 · Basic info",
-                style = Type.Caption,
-                color = Colors.Hint,
-            )
-
-            Spacer(Modifier.height(rdp(12)))
-
-            Box(
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            AuthFireworks()
+            Column(
                 modifier = Modifier
-                    .widthIn(max = rdp(280))
                     .fillMaxWidth()
-                    .height(rdp(3))
-                    .clip(RoundedCornerShape(rdp(2)))
-                    .background(Colors.Border),
+                    .padding(top = rdp(28)),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(0.5f)
-                        .height(rdp(3))
-                        .clip(RoundedCornerShape(rdp(2)))
-                        .background(BrandGradient),
+                XaniMark(size = rdp(84))
+                Spacer(Modifier.height(rdp(16)))
+                XaniText(
+                    text = copy.t(Copy.AuthCreateAccount),
+                    style = Type.H1,
+                    color = AuthLight.Ink,
+                    align = TextAlign.Center,
                 )
             }
+        }
 
-            Spacer(Modifier.height(rdp(24)))
+        Spacer(Modifier.height(rdp(20)))
 
+        Column(
+            modifier = formPad,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(rdp(12)),
+                verticalArrangement = Arrangement.spacedBy(rdp(14)),
             ) {
+                AuthFieldLabel(copy.t(Copy.AuthFullName))
                 CountedField(
                     value = fullName,
                     onValueChange = { fullName = it },
-                    placeholder = "Full name",
+                    placeholder = copy.t(Copy.AuthFullName),
                     maxChars = FullNameMax,
                     capitalization = KeyboardCapitalization.Words,
+                    pill = true,
                 )
 
+                AuthFieldLabel(copy.t(Copy.AuthUsername))
                 CountedField(
                     value = username,
                     onValueChange = { username = it },
-                    placeholder = "Username",
+                    placeholder = copy.t(Copy.AuthUsername),
                     maxChars = UsernameMax,
                     prefix = "@",
                     keyboardType = KeyboardType.Ascii,
                     sanitize = ::sanitizeUsername,
-                    // The lock window comes from Settings → Profile, so the
-                    // promise made here is the one the server keeps.
-                    footnote = "You can change your username after ${MediaConfig.usernameChangeDays} days.",
+                    footnote = copy.t(Copy.AuthUsernameChangeDays, "n" to MediaConfig.usernameChangeDays.toString()),
+                    pill = true,
                 )
 
+                AuthFieldLabel(copy.t(Copy.AuthEmail))
                 LightField(
                     value = email,
                     onValueChange = { email = it.trim() },
-                    placeholder = "Email address",
+                    placeholder = copy.t(Copy.AuthEmailHint),
                     keyboardType = KeyboardType.Email,
                     maxChars = 254,
+                    pill = true,
                 )
 
+                AuthFieldLabel(copy.t(Copy.AuthSetPassword))
                 PasswordField(
                     value = password,
                     onValueChange = { password = it },
-                    placeholder = "Password (at least $PasswordMin characters)",
+                    placeholder = copy.t(Copy.AuthPasswordMin, "n" to PasswordMin.toString()),
                     revealed = revealed,
                     onToggleReveal = { revealed = !revealed },
                     showStrength = true,
                     imeAction = ImeAction.Done,
+                    pill = true,
                 )
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.Start,
                 ) {
-                    XaniText(
-                        text = "When's your birthday?",
-                        style = Type.LabelStrong,
-                        color = Colors.Text,
-                    )
+                    AuthFieldLabel(copy.t(Copy.AuthBirthday))
                     Spacer(Modifier.height(rdp(4)))
                     XaniText(
-                        text = "Your birthday won't be shown publicly.",
+                        text = copy.t(Copy.AuthBirthdayPrivate),
                         style = Type.Caption,
-                        color = Colors.Hint,
+                        color = AuthLight.Sub,
                     )
                     Spacer(Modifier.height(rdp(10)))
                     BirthdayPicker(
@@ -243,7 +247,7 @@ fun SignUpScreen(
                     if (tooYoung) {
                         Spacer(Modifier.height(rdp(8)))
                         XaniText(
-                            text = "Sorry. Looks like you're not eligible for $appName ... but thanks for checking us out!",
+                            text = copy.t(Copy.AuthTooYoung, "name" to appName),
                             style = Type.Micro,
                             color = Colors.Error,
                         )
@@ -257,17 +261,17 @@ fun SignUpScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = rdp(28), end = rdp(28), bottom = rdp(40)),
+                .padding(start = rdp(32), end = rdp(32), bottom = rdp(28)),
             verticalArrangement = Arrangement.spacedBy(rdp(14)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             AuthMessageCard(text = error)
 
-            PrimaryCta(
-                text = "Continue",
-                enabled = valid,
+            AuthFillCta(
+                text = copy.t(Copy.AuthContinue),
+                fill = AuthLight.Purple,
+                enabled = valid && !busy,
                 loading = busy,
-                trailingArrow = true,
                 onClick = {
                     onSubmit(
                         SignUpForm(
@@ -280,17 +284,11 @@ fun SignUpScreen(
                 },
             )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(4)),
-            ) {
-                XaniText(
-                    text = "Already have an account?",
-                    style = Type.Label,
-                    color = Colors.TextSoft,
-                )
-                TextLink(text = "Log in", onClick = onBack, color = Dark.Primary)
-            }
+            AuthSwitchRow(
+                prompt = copy.t(Copy.AuthHaveAccount),
+                action = copy.t(Copy.AuthSignIn),
+                onClick = onLogIn,
+            )
         }
     }
 }

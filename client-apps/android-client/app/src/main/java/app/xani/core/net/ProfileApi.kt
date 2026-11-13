@@ -47,6 +47,11 @@ data class ProfileData(
     val balance: Balance = Balance(),
     val followers: Int = 0,
     val following: Int = 0,
+    /**
+     * Accounts this user follows who follow them back. Absent on an old
+     * server, which [from] reads as 0.
+     */
+    val friends: Int = 0,
     /** How many people have opened this profile. Only the owner is told. */
     val profileViews: Long = 0,
     /** Lifetime gifting and the rungs it has reached (null = none yet). */
@@ -58,6 +63,7 @@ data class ProfileData(
     fun toJson(): JSONObject = jsonOf(
         "followers" to followers,
         "following" to following,
+        "friends" to friends,
         "profile_views" to profileViews,
         "sent_coins" to sentCoins,
         "received_coins" to receivedCoins,
@@ -102,6 +108,7 @@ data class ProfileData(
             balance = json.obj("balance")?.let(Balance::from) ?: Balance(),
             followers = json.int("followers"),
             following = json.int("following"),
+            friends = json.int("friends"),
             profileViews = json.long("profile_views"),
             sentCoins = json.long("sent_coins"),
             receivedCoins = json.long("received_coins"),
@@ -218,6 +225,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onVersion: () -> Unit = {},
         onReward: (RewardToast) -> Unit = {},
         onGifting: (GiftingUserEvent) -> Unit = {},
+        onPaid: (PaidChargeEvent) -> Unit = {},
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
@@ -246,6 +254,9 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             // A gift reached me / left me: the engine's per-user frame with
             // the new day totals, so statements move without a re-read.
             "gift_received", "gift_sent" -> onGifting(GiftingUserEvent.from(name, data))
+            // A paid message / call minute was charged on one of my chats:
+            // the thread banner, the call's cost line and My earnings move at once.
+            "paid_charge" -> onPaid(PaidChargeEvent.from(data))
             // Chat rides the same connection: one socket per device.
             else -> when {
                 name.startsWith("chat_") -> onChat(name, data)

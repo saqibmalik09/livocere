@@ -1,26 +1,22 @@
-﻿package app.xani.feature.profile
+package app.xani.feature.profile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.combinedClickable
@@ -30,13 +26,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +47,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,31 +54,31 @@ import app.xani.core.device.DeviceClass
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.AuthState
 import app.xani.core.net.PostData
-import app.xani.core.net.StoreShelfData
 import app.xani.core.net.Xani
-import app.xani.feature.social.FrameStore
-import app.xani.feature.social.LevelMark
-import app.xani.feature.social.NameBadge
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
 import app.xani.ui.components.Spinner
-import app.xani.ui.components.XaniMark
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import kotlinx.coroutines.async
 
 /**
- * UpdatedFigma Profile — home grid + right drawer + edit/settings/stats overlays.
- * Snapshot comes from [ProfileStore]; overlays never remount the grid while open.
+ * Own profile: jewel header, Mall/My Props banners plus SVIP/My Live/My roles/
+ * My income as the same banner tiles. The posts / only-me / fav / liked grid
+ * stays off this screen. Snapshot comes from
+ * [ProfileStore]; overlays never remount the home column.
  */
 @Composable
 fun ProfileScreen(
     copy: Copy,
     device: DeviceClass,
     onImmersive: (Boolean) -> Unit = {},
+    onLightChrome: (Boolean) -> Unit = {},
+    active: Boolean = true,
 ) {
     // One cache the whole app reads: edits made here, on another screen, or on
     // another device all arrive through this flow.
@@ -118,16 +113,17 @@ fun ProfileScreen(
         // Live profile and balance updates, held only while this screen is on screen.
         ProfileStore.observeLive()
         // The frame and badge this account wears, so the header survives a restart.
-        Xani.frames.mine().value?.let { owned ->
-            val active = owned.firstOrNull { it.kind == "frame" && it.active && !it.expired }
-            FrameStore.learn(user.id, active?.assetKey.orEmpty(), active?.assetMime.orEmpty())
-            val badge = owned.firstOrNull { it.kind == "badge" && it.active && !it.expired }
-            FrameStore.learnBadge(user.id, badge?.assetKey.orEmpty(), badge?.assetMime.orEmpty())
+        // Catalog is only needed to tell an Entry-category item from a frame; the
+        // mall leaves it cached, and a cold start reads it once here.
+        val catalogJob = async {
+            val cached = StoreListingCache.catalog
+            if (cached.items.isNotEmpty() || cached.categories.isNotEmpty()) cached
+            else Xani.frames.catalog().value?.also { StoreListingCache.catalog = it } ?: cached
         }
+        val owned = async { Xani.frames.mine().value }.await() ?: return@LaunchedEffect
+        teachWornCosmetics(user.id, owned, catalogJob.await())
     }
 
-    var filter by rememberSaveable { mutableStateOf(ProfileFilter.Posts) }
-    var sort by rememberSaveable { mutableStateOf(ProfileSort.Latest) }
     var statusSheet by rememberSaveable { mutableStateOf(false) }
     /** Camera-or-gallery for the profile picture. */
     var photoSheet by rememberSaveable { mutableStateOf(false) }
@@ -173,6 +169,7 @@ fun ProfileScreen(
     // revalidated on every profile open and after every purchase / activation.
     val shelf by StoreShelfStore.state.collectAsState()
     var storeScope by remember { mutableStateOf(StoreScope.All) }
+    var storeMine by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(signedIn?.user?.id) { StoreShelfStore.ensure(signedIn?.user?.id ?: 0L) }
     /** A grid cell opened full-screen. */
     var viewing by remember { mutableStateOf<PostData?>(null) }
@@ -202,72 +199,21 @@ fun ProfileScreen(
         }
     }
 
-    LaunchedEffect(drawer, route, statusSheet, photoSheet, viewing, acting, editing) {
+    LaunchedEffect(drawer, route, statusSheet, photoSheet, viewing, acting, editing, pictureOpen, accountSheet, active) {
         onImmersive(
             drawer || route != ProfileRoute.Home || statusSheet || photoSheet ||
-                viewing != null || acting != null || editing != null,
+                viewing != null || acting != null || editing != null || pictureOpen || accountSheet,
         )
-    }
-
-    val mine by MyPosts.state.collectAsState()
-    val liked by ReactedPosts.Liked.state.collectAsState()
-    val saved by ReactedPosts.Saved.state.collectAsState()
-    // The reaction tabs are separate lists on the server; they are read when
-    // the user asks for them, not on every profile open.
-    LaunchedEffect(filter) {
-        when (filter) {
-            ProfileFilter.Liked -> ReactedPosts.Liked.open()
-            ProfileFilter.Saved -> ReactedPosts.Saved.open()
-            else -> Unit
-        }
-    }
-    val tab = when (filter) {
-        ProfileFilter.Liked -> liked
-        ProfileFilter.Saved -> saved
-        else -> null
-    }
-
-    // A post can go away while the app is showing it — deleted here, or on the
-    // user's other device. Close whatever is pointing at it rather than leave a
-    // viewer playing a post that no longer exists.
-    LaunchedEffect(mine.raw) {
-        // Only the owner's own posts leave through this grid; a liked or saved
-        // cell belongs to somebody else and is closed by the post bus instead.
-        viewing?.let { if (it.authorId == ProfileStore.currentUserId && it.id !in mine.raw) viewing = null }
-        acting?.let { if (it.id !in mine.raw) acting = null }
-        editing?.let { if (it.id !in mine.raw) editing = null }
-    }
-    val posts = remember(mine.items, liked.items, saved.items, sort, filter) {
-        val raw = when (filter) {
-            ProfileFilter.Posts -> mine.items.filter { !it.isPrivate }
-            ProfileFilter.Private -> mine.items.filter { it.isPrivate }
-            ProfileFilter.Liked -> liked.items
-            ProfileFilter.Saved -> saved.items
-        }
-        if (sort == ProfileSort.Popular) raw.sortedByDescending { it.rank } else raw
-    }
-    // Which list a tapped cell comes from, so the viewer opens with no re-read.
-    val cells = tab?.raw ?: mine.raw
-
-    // One grid scroller, kept across recompositions. Pagination reads its
-    // layout here rather than from inside the last cell, so the next page is
-    // asked for while rows are still below the fold — the scroll never stalls
-    // at the bottom waiting for a fetch, then jumps.
-    val gridState = rememberLazyGridState()
-    val nearEnd by remember {
-        derivedStateOf {
-            val info = gridState.layoutInfo
-            val total = info.totalItemsCount
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            total > 0 && last >= total - 7
-        }
-    }
-    LaunchedEffect(nearEnd, filter) {
-        if (!nearEnd) return@LaunchedEffect
-        when (filter) {
-            ProfileFilter.Liked -> ReactedPosts.Liked.loadMore()
-            ProfileFilter.Saved -> ReactedPosts.Saved.loadMore()
-            else -> MyPosts.loadMore()
+        if (active) {
+            onLightChrome(
+                when {
+                    drawer || accountSheet || statusSheet || photoSheet -> true
+                    route == ProfileRoute.Home && viewing == null && acting == null &&
+                        editing == null && !pictureOpen -> false
+                    route == ProfileRoute.Frames || route == ProfileRoute.Nobel -> false
+                    else -> true
+                },
+            )
         }
     }
 
@@ -279,6 +225,12 @@ fun ProfileScreen(
             "logout" -> Xani.session.signOut()
             "frames" -> {
                 storeScope = StoreScope.All
+                storeMine = false
+                route = ProfileRoute.Frames
+            }
+            "my_props" -> {
+                storeScope = StoreScope.All
+                storeMine = true
                 route = ProfileRoute.Frames
             }
             "gifting" -> route = ProfileRoute.GiftRecord
@@ -287,6 +239,9 @@ fun ProfileScreen(
             "recharge" -> route = ProfileRoute.Recharge
             "seller_hub" -> route = ProfileRoute.SellerHub
             "coin_sellers" -> route = ProfileRoute.CoinSellers
+            "transfer" -> route = ProfileRoute.Transfer
+            "exchange" -> route = ProfileRoute.Exchange
+            "paid_contact" -> route = ProfileRoute.PaidContact
             "diamonds" -> route = ProfileRoute.Withdraw
             "help" -> {
                 helpTicketId = 0L
@@ -302,20 +257,19 @@ fun ProfileScreen(
             "find_friends" -> route = ProfileRoute.FindFriends
             "live" -> route = ProfileRoute.MyLive
             "rewards" -> route = ProfileRoute.MyRewards
+            "liked" -> route = ProfileRoute.Liked
         }
     }
 
-    // Nothing else is open on top of the grid: the only time a swipe in from
+    // Nothing else is open on top of home: the only time a swipe in from
     // the right edge means "open the menu".
     val homeIdle = route == ProfileRoute.Home && !drawer && !statusSheet && !photoSheet && !accountSheet &&
         !pictureOpen && viewing == null && acting == null && editing == null
     Box(
         Modifier
             .fillMaxSize()
-            .background(ProfileTokens.Bg)
+            .background(MeProfile.Canvas)
             // Edge swipe opens the drawer, the same gesture that closes it.
-            // The grid takes vertical drags first; a horizontal pull that
-            // starts inside the right-edge band reaches here untouched.
             .pointerInput(homeIdle) {
                 if (!homeIdle) return@pointerInput
                 val edge = 28.dp.toPx()
@@ -339,93 +293,45 @@ fun ProfileScreen(
                 )
             },
     ) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(3),
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(bottom = bottom + rdp(8)),
-            horizontalArrangement = Arrangement.spacedBy(rdp(2)),
-            verticalArrangement = Arrangement.spacedBy(rdp(2)),
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = bottom + rdp(8)),
         ) {
-            item(span = { GridItemSpan(3) }, key = "header") {
-                ProfileHeader(
-                    copy = copy,
-                    handle = handle,
-                    // Live memberships from the session: the role title(s) this
-                    // account holds, refreshed with the access token.
-                    roleTitles = signedIn?.access?.memberships
-                        ?.map { it.roleTitle.trim() }
-                        ?.filter { it.isNotEmpty() }
-                        ?.distinct()
-                        .orEmpty(),
-                    onRoles = { route = ProfileRoute.Roles },
-                    snapshot = snapshot,
-                    onVisits = { route = ProfileRoute.Visits },
-                    status = snapshot.status,
-                    whatsOnMind = copy.t(Copy.ProfileWhatsOnMind),
-                    onOpenStatus = { statusSheet = true },
-                    onPickPhoto = { photoSheet = true },
-                    onHoldPhoto = { pictureOpen = true },
-                    filter = filter,
-                    onFilter = { filter = it },
-                    sort = sort,
-                    onSort = { sort = it },
-                    onDrawer = { drawer = true },
-                    onEdit = { route = ProfileRoute.Edit },
-                    onShare = { route = ProfileRoute.Share },
-                    shelf = shelf,
-                    onStore = {
-                        storeScope = it
-                        route = ProfileRoute.Frames
-                    },
-                    onQuick = act,
-                    onSwitchAccounts = { accountSheet = true },
-                    onCopied = { toast = copy.t(Copy.ProfileCopied) },
-                    onStats = {
-                        statsKind = it
-                        route = ProfileRoute.Stats
-                    },
-                    onBalance = { route = ProfileRoute.Balance },
-                )
-            }
-            val loaded = tab?.loaded ?: mine.loaded
-            if (posts.isEmpty() && !loaded) {
-                item(span = { GridItemSpan(3) }, key = "loading") {
-                    Box(Modifier.fillMaxWidth().padding(vertical = rdp(40)), contentAlignment = Alignment.Center) {
-                        Spinner(rdp(22), ProfileTokens.Muted)
-                    }
-                }
-            } else if (posts.isEmpty()) {
-                item(span = { GridItemSpan(3) }, key = "empty") {
-                    XaniText(
-                        copy.t(
-                            when (filter) {
-                                ProfileFilter.Liked -> Copy.ProfileNoLiked
-                                ProfileFilter.Saved -> Copy.ProfileNoSaved
-                                ProfileFilter.Private -> Copy.ProfileNoPrivate
-                                ProfileFilter.Posts -> Copy.ProfileNoPosts
-                            },
-                        ),
-                        Type.Caption,
-                        color = ProfileTokens.Muted,
-                        align = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = rdp(40)),
-                    )
-                }
-            }
-            items(posts, key = { it.id }, contentType = { "post" }) { post ->
-                PostCell(
-                    post = post,
-                    device = device,
-                    copy = copy,
-                    onOpen = { if (post.state == "live") viewing = cells[post.id] },
-                    // Edit and delete are the author's, so a liked or saved
-                    // post that belongs to somebody else has no hold menu.
-                    onActions = { cells[post.id]?.let { if (it.authorId == ProfileStore.currentUserId) acting = it } },
-                )
-            }
+            ProfileHeader(
+                copy = copy,
+                handle = handle,
+                snapshot = snapshot,
+                countryIso = signedIn?.user?.country?.iso2.orEmpty(),
+                onVisits = { route = ProfileRoute.Visits },
+                onPickPhoto = { photoSheet = true },
+                onHoldPhoto = { pictureOpen = true },
+                // The gear is the settings screen now; the drawer is still there
+                // on the right-edge swipe, with the same rows.
+                onSettings = { route = ProfileRoute.Settings },
+                onEdit = { route = ProfileRoute.Edit },
+                shelf = shelf,
+                onStore = { scope, mine ->
+                    storeScope = scope
+                    storeMine = mine
+                    route = ProfileRoute.Frames
+                },
+                onNobel = { route = ProfileRoute.Nobel },
+                onCopied = { toast = copy.t(Copy.ProfileCopied) },
+                onStats = {
+                    statsKind = it
+                    route = ProfileRoute.Stats
+                },
+                // Coin / diamond chips and the Wallet tile share one path into
+                // My Balance: the same router key the drawer and settings use.
+                onBalance = { act("balance") },
+                onIncome = { route = ProfileRoute.GiftRecord },
+                onLive = { act("live") },
+                onRewards = { act("rewards") },
+                onRoles = { act("roles") },
+                onInvite = { route = ProfileRoute.Share },
+            )
         }
 
         ProfileDrawer(
@@ -461,6 +367,7 @@ fun ProfileScreen(
                             Xani.session.signOut()
                         }
                         "password" -> route = ProfileRoute.Password
+                        "delete_account" -> route = ProfileRoute.DeleteAccount
                         "txn" -> route = ProfileRoute.Transactions
                         "withdraw" -> route = ProfileRoute.Withdraw
                         "notifications" -> route = ProfileRoute.Notifications
@@ -471,14 +378,32 @@ fun ProfileScreen(
                         }
                         "terms" -> route = ProfileRoute.Terms
                         "find_friends" -> route = ProfileRoute.FindFriends
+                        "language" -> route = ProfileRoute.Language
+                        "share" -> route = ProfileRoute.Share
+                        "gifting" -> route = ProfileRoute.GiftRecord
+                        "live" -> route = ProfileRoute.MyLive
+                        "rewards" -> route = ProfileRoute.MyRewards
+                        "roles" -> {
+                            roleRequestId = 0L
+                            route = ProfileRoute.Roles
+                        }
                         "switch" -> {
                             route = ProfileRoute.Home
                             accountSheet = true
                         }
+                        // Everything else (wallet, seller, transfer, exchange,
+                        // paid contact, moderation, report) goes where the
+                        // drawer already sent it — one router, one destination
+                        // per key.
+                        else -> act(action)
                     }
                 },
             )
             ProfileRoute.Blocked -> BlockedAccountsScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Settings },
+            )
+            ProfileRoute.Language -> LanguageScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Settings },
             )
@@ -489,6 +414,14 @@ fun ProfileScreen(
             ProfileRoute.Password -> ProfilePasswordScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Settings },
+            )
+            ProfileRoute.DeleteAccount -> DeleteAccountScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Settings },
+                onDeleted = { message ->
+                    toast = message
+                    route = ProfileRoute.Home
+                },
             )
             ProfileRoute.Stats -> ProfileStatsScreen(
                 copy = copy,
@@ -503,6 +436,11 @@ fun ProfileScreen(
             ProfileRoute.Frames -> FramesScreen(
                 copy = copy,
                 scope = storeScope,
+                onBack = { route = ProfileRoute.Home },
+                initialMine = storeMine,
+            )
+            ProfileRoute.Nobel -> NobelScreen(
+                copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.GiftRecord -> GiftRecordScreen(
@@ -533,11 +471,29 @@ fun ProfileScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )
+            ProfileRoute.Liked -> LikedPostsScreen(
+                copy = copy,
+                device = device,
+                onBack = { route = ProfileRoute.Home },
+                onOpen = { viewing = it },
+            )
             ProfileRoute.Recharge -> RechargeScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Balance },
             )
             ProfileRoute.SellerHub -> SellerHubScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Transfer -> TransferScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Exchange -> ExchangeScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.PaidContact -> app.xani.feature.paid.PaidContactScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )
@@ -658,6 +614,74 @@ fun ProfileScreen(
 }
 
 /**
+ * Posts this account liked. Same grid cells as the hidden profile tab; opened
+ * from the Like tile so the home profile stays chrome-only.
+ */
+@Composable
+private fun LikedPostsScreen(
+    copy: Copy,
+    device: DeviceClass,
+    onBack: () -> Unit,
+    onOpen: (PostData) -> Unit,
+) {
+    val state by ReactedPosts.Liked.state.collectAsState()
+    LaunchedEffect(Unit) { ReactedPosts.Liked.open() }
+    BackHandler(onBack = onBack)
+    Box(Modifier.fillMaxSize().background(ProfileTokens.Bg)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = rdp(20), vertical = rdp(14)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(rdp(32)).clip(CircleShape).background(ProfileTokens.Bg2).pressable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) { ProfileIco.Back(ProfileTokens.Text, rdp(18)) }
+                Spacer(Modifier.width(rdp(12)))
+                XaniText(
+                    copy.t(Copy.ProfileLike),
+                    Type.H2,
+                    color = ProfileTokens.Text,
+                    fontSizeOverride = 18f,
+                    modifier = Modifier.weight(1f),
+                )
+                if (state.loading) Spinner(rdp(18), ProfileTokens.Accent)
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = rdp(28)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(2)),
+                verticalArrangement = Arrangement.spacedBy(rdp(2)),
+            ) {
+                if (state.items.isEmpty() && state.loaded) {
+                    item(span = { GridItemSpan(3) }, key = "empty") {
+                        XaniText(
+                            copy.t(Copy.ProfileNoLiked),
+                            Type.Caption,
+                            color = ProfileTokens.Muted,
+                            align = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = rdp(40)),
+                        )
+                    }
+                }
+                items(state.items, key = { it.id }) { post ->
+                    if (post.id == state.items.lastOrNull()?.id && state.cursor.isNotEmpty()) {
+                        LaunchedEffect(post.id) { ReactedPosts.Liked.loadMore() }
+                    }
+                    PostCell(
+                        post = post,
+                        device = device,
+                        copy = copy,
+                        onOpen = { state.raw[post.id]?.let(onOpen) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * The signed-in account's own picture, large. A circle on a dimmed screen —
  * the same thing holding anyone else's picture does, so the gesture means one
  * thing everywhere.
@@ -694,271 +718,6 @@ private fun MyPicturePane(handle: String, onClose: () -> Unit) {
     }
 }
 
-@Composable
-private fun ProfileHeader(
-    copy: Copy,
-    handle: String,
-    roleTitles: List<String>,
-    onRoles: () -> Unit,
-    snapshot: ProfileSnapshot,
-    onVisits: () -> Unit,
-    status: String,
-    whatsOnMind: String,
-    onOpenStatus: () -> Unit,
-    onPickPhoto: () -> Unit,
-    onHoldPhoto: () -> Unit,
-    filter: ProfileFilter,
-    onFilter: (ProfileFilter) -> Unit,
-    sort: ProfileSort,
-    onSort: (ProfileSort) -> Unit,
-    onDrawer: () -> Unit,
-    onEdit: () -> Unit,
-    onShare: () -> Unit,
-    shelf: StoreShelfData,
-    onStore: (StoreScope) -> Unit,
-    onQuick: (String) -> Unit,
-    onSwitchAccounts: () -> Unit,
-    onCopied: () -> Unit,
-    onStats: (ProfileStatsKind) -> Unit,
-    onBalance: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth()) {
-        // Figma: foot · @handle · share + hamburger
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = rdp(20), end = rdp(20), top = rdp(14)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Top-left is who has been looking at this profile: the eye and the
-            // count, straight into the visits list. (It used to open a search
-            // field over the user's own grid, which is not a thing anybody was
-            // looking for on their own profile.)
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(rdp(16)))
-                    .background(ProfileTokens.AccentSoft)
-                    .pressable(onClick = onVisits)
-                    .padding(horizontal = rdp(10), vertical = rdp(5)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(5)),
-            ) {
-                ProfileIco.Eye(ProfileTokens.AccentDeep, rdp(17))
-                XaniText(
-                    snapshot.profileViews,
-                    Type.LabelBold,
-                    color = ProfileTokens.AccentDeep,
-                    fontSizeOverride = 13f,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(rdp(8)))
-                    .pressable(onClick = onSwitchAccounts)
-                    .padding(horizontal = rdp(6), vertical = rdp(4)),
-            ) {
-                XaniText(handle, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 16f)
-            }
-            Spacer(Modifier.weight(1f))
-            Box(
-                modifier = Modifier
-                    .size(rdp(34))
-                    .clip(CircleShape)
-                    .background(ProfileTokens.Bg2)
-                    .border(rdp(1), ProfileTokens.Border, CircleShape)
-                    .pressable(onClick = onShare),
-                contentAlignment = Alignment.Center,
-            ) { ProfileIco.Share(ProfileTokens.Text, rdp(18)) }
-            Spacer(Modifier.width(rdp(8)))
-            Hit(onClick = onDrawer) { ProfileIco.Hamburger(ProfileTokens.Text) }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = rdp(24), end = rdp(24), top = rdp(18)),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // Centred: the tooltip above is wider than the picture, and a Box
-            // sizes to its widest child, so without this the avatar sits at
-            // the left edge of the tooltip rather than under the middle of it.
-            Box(contentAlignment = Alignment.Center) {
-                // Room for the camera badge: the ring used to be only 3dp wider
-                // than the face, which clipped half the badge.
-                Box(
-                    modifier = Modifier
-                        .size(rdp(108))
-                        .background(ProfileTokens.AvatarRing, CircleShape)
-                        .padding(rdp(3)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // Tap anywhere on the picture (or the camera badge) to change
-                    // it; the new one is on screen before the upload finishes.
-                    // Hold to see it full size, as on anyone else's profile.
-                    MyAvatar(size = rdp(84), onPick = onPickPhoto, onHold = onHoldPhoto)
-                }
-                // Status tooltip floats over the avatar — tap opens the write sheet.
-                StatusTooltip(
-                    text = status.ifBlank { whatsOnMind },
-                    muted = status.isBlank(),
-                    onClick = onOpenStatus,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .offset(y = (-32).dp),
-                )
-            }
-
-            Row(
-                modifier = Modifier.padding(top = rdp(12)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-            ) {
-                XaniText(snapshot.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 20f)
-                if (snapshot.verified) {
-                    ProfileIco.Verified(rdp(16))
-                }
-                // The badge this account wears — same store the live surfaces read,
-                // persisted, so it is on the header from the first frame.
-                val wornBadges by FrameStore.badges.collectAsState()
-                wornBadges[ProfileStore.currentUserId]?.takeIf { it.url.isNotEmpty() }?.let { b ->
-                    NameBadge(b.url, b.mime, rdp(20))
-                }
-                LevelMark(snapshot.senderLevel, rdp(20))
-                LevelMark(snapshot.receiverLevel, rdp(20))
-            }
-
-            var handleFlash by remember { mutableStateOf(false) }
-            LaunchedEffect(handleFlash) {
-                if (!handleFlash) return@LaunchedEffect
-                kotlinx.coroutines.delay(700)
-                handleFlash = false
-            }
-            Box(
-                modifier = Modifier
-                    .padding(top = rdp(4))
-                    .clip(RoundedCornerShape(rdp(8)))
-                    .background(Color.Transparent)
-                    .pressable(onClick = onSwitchAccounts)
-                    .padding(horizontal = rdp(8), vertical = rdp(2)),
-            ) {
-                XaniText(handle, Type.Caption, color = ProfileTokens.Sub)
-            }
-            // Account id under the handle: support asks for it, copy is one tap.
-            CopyableUserId(
-                copy = copy,
-                userId = ProfileStore.currentUserId,
-                onCopied = onCopied,
-                modifier = Modifier.padding(top = rdp(6)),
-            )
-            if (roleTitles.isNotEmpty()) {
-                // Current role title(s); tap opens the roles workspace.
-                Box(
-                    modifier = Modifier
-                        .padding(top = rdp(6))
-                        .clip(RoundedCornerShape(rdp(12)))
-                        .background(ProfileTokens.AccentSoft)
-                        .pressable(onClick = onRoles)
-                        .padding(horizontal = rdp(10), vertical = rdp(4)),
-                ) {
-                    XaniText(
-                        roleTitles.joinToString(" · "),
-                        Type.LabelBold,
-                        color = ProfileTokens.AccentDeep,
-                        fontSizeOverride = 12f,
-                        maxLines = 1,
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = rdp(12))
-                    .border(width = rdp(1), color = ProfileTokens.Border, shape = RoundedCornerShape(0)),
-            ) {
-                Stat(snapshot.following, copy.t(Copy.ProfileFollowing), true) { onStats(ProfileStatsKind.Following) }
-                Stat(snapshot.followers, copy.t(Copy.ProfileFollowers), true) { onStats(ProfileStatsKind.Followers) }
-                Stat(snapshot.sending, copy.t(Copy.ProfileSending), true) { onStats(ProfileStatsKind.Sending) }
-                Stat(snapshot.receiving, copy.t(Copy.ProfileReceiving), false) { onStats(ProfileStatsKind.Receiving) }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = rdp(10)),
-                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
-            ) {
-                Wallet(snapshot.coins, copy.t(Copy.ProfileCoins), onBalance) {
-                    ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(20))
-                }
-                Wallet(snapshot.diamonds, copy.t(Copy.ProfileDiamonds), onBalance) {
-                    ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(20))
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = rdp(10))
-                    .clip(RoundedCornerShape(rdp(12)))
-                    .background(ProfileTokens.Bg2)
-                    .border(rdp(1), ProfileTokens.Border, RoundedCornerShape(rdp(12)))
-                    .padding(horizontal = rdp(14), vertical = rdp(10)),
-            ) {
-                XaniText(snapshot.bio, Type.Caption, color = ProfileTokens.Sub)
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = rdp(10), bottom = rdp(4)),
-                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
-            ) {
-                Pill(copy.t(Copy.ProfileEdit), Modifier.weight(1f), onClick = onEdit)
-                Pill(
-                    copy.t(Copy.ProfileShare),
-                    Modifier.weight(1f),
-                    onClick = onShare,
-                    leading = { ProfileIco.ShareMini(ProfileTokens.Text) },
-                )
-            }
-
-            // Store boxes: Frame · Badge · Entry · VIP · Free — one per active
-            // category, centered, each opening its own listing and "My …" tab.
-            // Account shortcuts moved out of the hamburger: Wallet / Coins,
-            // Gifting record, My Live, My Rewards, My roles.
-            ProfileQuickRow(copy = copy, onAction = onQuick)
-            // Then the store: one box per active category, plus Free.
-            StoreShelfRow(copy = copy, shelf = shelf, now = System.currentTimeMillis(), onOpen = onStore)
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = rdp(14))
-                .border(width = rdp(1), color = ProfileTokens.Border, shape = RoundedCornerShape(0)),
-        ) {
-            FilterTab(filter == ProfileFilter.Posts, { onFilter(ProfileFilter.Posts) }) { ProfileIco.GridTab(it) }
-            FilterTab(filter == ProfileFilter.Private, { onFilter(ProfileFilter.Private) }) { ProfileIco.LockTab(it) }
-            FilterTab(filter == ProfileFilter.Saved, { onFilter(ProfileFilter.Saved) }) { ProfileIco.SaveTab(it) }
-            FilterTab(filter == ProfileFilter.Liked, { onFilter(ProfileFilter.Liked) }) { ProfileIco.HeartTab(it) }
-        }
-
-        if (filter == ProfileFilter.Posts) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = rdp(16), vertical = rdp(8)),
-                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
-            ) {
-                SortChip(copy.t(Copy.ProfileLatest), sort == ProfileSort.Latest) { onSort(ProfileSort.Latest) }
-                SortChip(copy.t(Copy.ProfilePopular), sort == ProfileSort.Popular) { onSort(ProfileSort.Popular) }
-            }
-        }
-    }
-}
-
 /**
  * One grid tile. The thumbnail paints over the author gradient (the gradient is
  * what a text post — or a still-processing upload — shows); the like count sits
@@ -970,7 +729,7 @@ private fun PostCell(
     device: DeviceClass,
     copy: Copy,
     onOpen: () -> Unit,
-    onActions: () -> Unit,
+    onActions: (() -> Unit)? = null,
 ) {
     val color = Color(post.color)
     Box(
@@ -990,11 +749,17 @@ private fun PostCell(
             }
             // Tap opens it full-screen; hold is where the author's own edit and
             // delete live, as it does on every grid this app's users already know.
-            .combinedClickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() },
-                onLongClick = onActions,
-                onClick = onOpen,
+            .then(
+                if (onActions != null) {
+                    Modifier.combinedClickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        onLongClick = onActions,
+                        onClick = onOpen,
+                    )
+                } else {
+                    Modifier.pressable(pressedScale = 1f, onClick = onOpen)
+                },
             ),
     ) {
         if (post.thumbUrl.isNotEmpty()) {
@@ -1079,170 +844,4 @@ private fun StateBadge(label: String, modifier: Modifier) {
 private fun formatClip(ms: Int): String {
     val s = ms / 1000
     return "%d:%02d".format(s / 60, s % 60)
-}
-
-@Composable
-private fun StatusTooltip(
-    text: String,
-    muted: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .sizeIn(maxWidth = rdp(200))
-                .clip(RoundedCornerShape(rdp(14)))
-                .background(ProfileTokens.Text)
-                .pressable(onClick = onClick)
-                .padding(horizontal = rdp(12), vertical = rdp(7)),
-        ) {
-            XaniText(
-                text,
-                Type.Caption,
-                color = Color.White.copy(alpha = if (muted) 0.72f else 1f),
-                fontSizeOverride = 12f,
-                align = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        // Speech-bubble tail pointing toward the avatar.
-        Box(
-            Modifier
-                .size(rdp(10))
-                .offset(y = (-3).dp)
-                .drawWithCache {
-                    val path = androidx.compose.ui.graphics.Path().apply {
-                        moveTo(size.width / 2f, size.height)
-                        lineTo(0f, 0f)
-                        lineTo(size.width, 0f)
-                        close()
-                    }
-                    onDrawBehind {
-                        drawPath(path, ProfileTokens.Text)
-                    }
-                },
-        )
-    }
-}
-
-@Composable
-private fun RowScope.Stat(value: String, label: String, divider: Boolean, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .weight(1f)
-            .then(if (divider) Modifier.border(rdp(1), ProfileTokens.Border, RoundedCornerShape(0)) else Modifier)
-            .pressable(onClick = onClick)
-            .padding(vertical = rdp(10)),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        XaniText(value, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 18f)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(rdp(2)),
-        ) {
-            XaniText(label, Type.Caption, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
-            ProfileIco.Chevron(ProfileTokens.AccentDeep, rdp(11))
-        }
-    }
-}
-
-@Composable
-private fun RowScope.Wallet(value: String, label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .weight(1f)
-            .clip(RoundedCornerShape(rdp(12)))
-            .background(ProfileTokens.Bg2)
-            .border(rdp(1), ProfileTokens.Border, RoundedCornerShape(rdp(12)))
-            .pressable(onClick = onClick)
-            .padding(vertical = rdp(10)),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        icon()
-        Spacer(Modifier.height(rdp(4)))
-        XaniText(value, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
-        XaniText(label, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 10f)
-    }
-}
-
-@Composable
-private fun Pill(label: String, modifier: Modifier, onClick: () -> Unit, leading: (@Composable () -> Unit)? = null) {
-    Row(
-        modifier = modifier
-            .height(rdp(38))
-            .clip(RoundedCornerShape(rdp(10)))
-            .background(ProfileTokens.Bg2)
-            .border(rdp(1), ProfileTokens.BorderStrong, RoundedCornerShape(rdp(10)))
-            .pressable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(rdp(5)))
-        }
-        XaniText(label, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13f)
-    }
-}
-
-@Composable
-private fun RowScope.FilterTab(
-    selected: Boolean,
-    onClick: () -> Unit,
-    icon: @Composable (Color) -> Unit,
-) {
-    val tint = if (selected) ProfileTokens.Accent else ProfileTokens.Muted
-    Box(
-        modifier = Modifier
-            .weight(1f)
-            .height(rdp(40))
-            .pressable(role = Role.Tab, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            icon(tint)
-            Box(
-                Modifier
-                    .padding(top = rdp(6))
-                    .height(rdp(2))
-                    .fillMaxWidth()
-                    .background(if (selected) ProfileTokens.Accent else Color.Transparent),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SortChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(rdp(20)))
-            .background(if (selected) ProfileTokens.AccentSoft else Color.Transparent)
-            .border(
-                rdp(1),
-                if (selected) ProfileTokens.Accent else ProfileTokens.BorderStrong,
-                RoundedCornerShape(rdp(20)),
-            )
-            .pressable(onClick = onClick)
-            .padding(horizontal = rdp(14), vertical = rdp(4)),
-    ) {
-        XaniText(
-            label,
-            Type.LabelBold,
-            color = if (selected) ProfileTokens.AccentDeep else ProfileTokens.Sub,
-            fontSizeOverride = 12f,
-        )
-    }
-}
-
-@Composable
-private fun Hit(onClick: () -> Unit, content: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-            .pressable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { content() }
 }

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -57,16 +58,23 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.xani.core.isolate.runFeature
+import app.xani.core.device.DeviceClass
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensTray
+import app.xani.core.lens.snap.SnapAttribution
+import app.xani.core.lens.snap.SnapTermsDialog
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.inbox.LocalThumb
 import app.xani.feature.inbox.TextureHolder
 import app.xani.feature.inbox.captureDir
+import app.xani.feature.inbox.saveSharedMedia
 import app.xani.feature.upload.PostFormScreen
 import app.xani.feature.upload.TextPoster
 import app.xani.core.net.Perm
 import app.xani.core.net.can
+import app.xani.feature.call.LiveHostService
+import app.xani.feature.call.LiveRole
+import app.xani.feature.call.LiveSession
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -75,11 +83,19 @@ import app.xani.ui.theme.rdp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 internal enum class CreateLane { Post, Live }
+
+/**
+ * Post camera stays in [PostStudio] for a later release. While this is false
+ * the + button opens Go Live only: no Post lane, no Post/Live switch.
+ */
+private const val ShowPostLane = false
 
 /** Figma modes: 5m · 60s · 15s · PHOTO (Text opens its own screen) */
 internal enum class ShootMode { Fifteen, Sixty, FiveMin, Photo }
@@ -105,16 +121,38 @@ fun CreateScreen(
      */
     onMinimize: () -> Unit,
 ) {
-    var lane by rememberSaveable { mutableStateOf(CreateLane.Post) }
+    // Snap's Terms of Service prompt (see SnapLegal) — a full-window overlay,
+    // renders nothing while no prompt is pending.
+    SnapTermsDialog(copy)
+    val context = LocalContext.current
+    val liveUi by LiveSession.state.collectAsState()
+    val hosting = liveUi.let { it != null && it.role == LiveRole.Host && !it.over }
+    // After kill / sticky resume, Recent and the minimized card switch to Create
+    // — open the Live lane (room), not the Post camera or a fresh setup form.
+    val stickyResume = remember(hosting) {
+        hosting || LiveHostService.peekSticky(context).present
+    }
     var closing by remember { mutableStateOf(false) }
     // Going live and posting are each a permission: without Go Live the Live
     // lane is not drawn, without Posts the Post lane is not, and a revoke
     // mid-session moves whoever is in that flow to the lane they still hold.
     val canGoLive = can(Perm.GoLive)
     val canPost = can(Perm.PostCreate)
-    LaunchedEffect(canGoLive, canPost) {
-        if (!canGoLive && lane == CreateLane.Live) lane = CreateLane.Post
-        if (!canPost && canGoLive && lane == CreateLane.Post) lane = CreateLane.Live
+    val showPostLane = ShowPostLane && canPost
+    var lane by rememberSaveable {
+        mutableStateOf(if (stickyResume || canGoLive) CreateLane.Live else CreateLane.Post)
+    }
+    val freshGen by CreateLiveEntry.freshGen.collectAsState()
+    var handledFreshGen by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(canGoLive, showPostLane, stickyResume) {
+        if (canGoLive && (!showPostLane || stickyResume)) lane = CreateLane.Live
+        else if (!canGoLive && showPostLane && lane == CreateLane.Live) lane = CreateLane.Post
+    }
+    // Owner tapped ended Recent history: open Live setup, not Post camera.
+    LaunchedEffect(freshGen, canGoLive) {
+        if (freshGen == 0 || freshGen == handledFreshGen) return@LaunchedEffect
+        handledFreshGen = freshGen
+        if (canGoLive) lane = CreateLane.Live
     }
     val slide = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
@@ -132,13 +170,18 @@ fun CreateScreen(
         scope.launch {
             slide.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
             onClose()
-            // Fresh start on next open: Live flow unmounts, timers stop, lane is Post.
-            lane = CreateLane.Post
+            // Fresh start on next open: the Live flow unmounts and its timers stop.
+            // Post stays hidden, so the next + opens Go Live again.
+            lane = when {
+                showPostLane && canPost -> CreateLane.Post
+                canGoLive -> CreateLane.Live
+                else -> CreateLane.Post
+            }
         }
     }
 
     BackHandler(enabled = active && !closing) {
-        if (lane == CreateLane.Live && canPost) lane = CreateLane.Post else dismiss()
+        if (lane == CreateLane.Live && showPostLane) lane = CreateLane.Post else dismiss()
     }
 
     Box(
@@ -149,11 +192,12 @@ fun CreateScreen(
                 alpha = 0.9f + 0.1f * (1f - slide.value)
             },
     ) {
-        if (lane == CreateLane.Live && canGoLive) {
+        if (canGoLive && (lane == CreateLane.Live || !showPostLane)) {
             CreateLiveFlow(
                 copy = copy,
                 active = active && !closing,
-                onPost = { if (canPost) lane = CreateLane.Post },
+                // Close leaves Go Live. Post is not on this screen until ShowPostLane is on.
+                onPost = { if (showPostLane) lane = CreateLane.Post else dismiss() },
                 onMinimize = onMinimize,
             )
         } else {
@@ -179,10 +223,20 @@ private fun PostStudio(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val holder = remember { TextureHolder() }
-    val lensOn by Lens.post.state.collectAsState()
+    // Only the one bit this screen actually shows, not the whole lens state.
+    // Collecting the state itself recomposed the entire camera — viewfinder,
+    // rails, tray — on every value a slider drag emits, dozens a second.
+    val beautyOn by remember {
+        Lens.post.state.map { !it.identity }.distinctUntilChanged()
+    }.collectAsState(initial = !Lens.post.value.identity)
     var front by rememberSaveable { mutableStateOf(false) }
     var flash by rememberSaveable { mutableStateOf(false) }
-    var mode by rememberSaveable { mutableStateOf(ShootMode.Fifteen) }
+    // Photo is the default take: one tap shoots a picture. The video modes
+    // stay on the rail, one tap away.
+    var mode by rememberSaveable { mutableStateOf(ShootMode.Photo) }
+    // A state restored from before 5m was hidden would record at a cap the
+    // rail can no longer show or change.
+    LaunchedEffect(Unit) { if (mode == ShootMode.FiveMin) mode = ShootMode.Sixty }
     var textPost by rememberSaveable { mutableStateOf(false) }
     var camOk by remember {
         mutableStateOf(
@@ -294,6 +348,39 @@ private fun PostStudio(
     var micAsked by rememberSaveable { mutableStateOf(false) }
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startClip() }
 
+    // Save a capture to the gallery: the same MediaStore copy chat uses
+    // (Pictures / Movies). Android 8–9 still gate that behind the legacy
+    // write permission; Q+ needs none for the app's own inserts.
+    fun saveCapture(uri: Uri, video: Boolean) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { saveSharedMedia(context, uri.toString(), video) }
+            android.widget.Toast.makeText(
+                context,
+                copy.t(if (ok) Copy.CreateSavedToGallery else Copy.CreateSaveFailed),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    var pendingSave by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) }
+    val savePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val p = pendingSave ?: return@rememberLauncherForActivityResult
+        pendingSave = null
+        if (granted) saveCapture(p.first, p.second) else {
+            android.widget.Toast.makeText(context, copy.t(Copy.CreateSaveFailed), android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun requestSave(uri: Uri, video: Boolean) {
+        val needsLegacyWrite = Build.VERSION.SDK_INT < 29 &&
+            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (needsLegacyWrite) {
+            pendingSave = uri to video
+            savePerm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            saveCapture(uri, video)
+        }
+    }
+
     // Leaving mid-take drops it: the camera is about to be closed under the
     // encoder, and half a clip is not something to hand anyone.
     LaunchedEffect(active) {
@@ -355,11 +442,15 @@ private fun PostStudio(
     composing?.let { uri ->
         if (!previewed) {
             // Capture / pick → watch it back → Next → details form.
+            // Save is offered for what the camera just made (our own
+            // provider); a gallery pick is already in the gallery.
+            val captured = uri.authority == "${context.packageName}.files"
             MediaPreviewScreen(
                 copy = copy,
                 uri = uri,
                 onBack = { composing = null },
                 onNext = { previewed = true },
+                onSave = if (captured) { video -> requestSave(uri, video) } else null,
             )
             return
         }
@@ -413,6 +504,11 @@ private fun PostStudio(
             )
             if (grid) GridOverlay()
             if (flash) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
+            SnapAttribution(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(rdp(12)),
+            )
         }
 
         // Top bar — glass, Figma placement
@@ -469,7 +565,7 @@ private fun PostStudio(
                 ) { CreateIco.Grid(if (grid) Color.White else CreateTokens.ToolDim, rdp(28)) }
                 LabeledTool(
                     label = copy.t(Copy.CreateBeauty),
-                    active = !lensOn.identity,
+                    active = beautyOn,
                     onClick = { },
                 ) { CreateIco.Beauty(Color.White, rdp(28)) }
             }
@@ -523,6 +619,10 @@ private fun PostStudio(
                 controller = Lens.post,
                 copy = copy,
                 compact = recording,
+                // Beauty only on the post camera for now: Looks, Background
+                // and Masks are hidden, not removed — flip this to false to
+                // bring the full tray back.
+                beautyOnly = true,
             )
             Spacer(Modifier.height(rdp(10)))
 
@@ -634,8 +734,10 @@ private fun ModeRail(copy: Copy, mode: ShootMode, onPick: (ShootMode) -> Unit, o
         horizontalArrangement = Arrangement.spacedBy(rdp(4)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Figma order: 5m · 60s · 15s · Photo · Text (Text opens its own screen)
-        listOf(ShootMode.FiveMin, ShootMode.Sixty, ShootMode.Fifteen, ShootMode.Photo).forEach { m ->
+        // Figma order: 5m · 60s · 15s · Photo · Text (Text opens its own screen).
+        // 5m is hidden, not removed — 60s is the longest post for now; put
+        // ShootMode.FiveMin back at the head of this list to offer it again.
+        listOf(ShootMode.Sixty, ShootMode.Fifteen, ShootMode.Photo).forEach { m ->
             val on = mode == m
             val label = when (m) {
                 ShootMode.FiveMin -> copy.t(Copy.Create5m)
@@ -743,7 +845,15 @@ private fun formatClock(sec: Int): String {
 
 private fun snap(holder: TextureHolder, context: Context, scope: CoroutineScope, onDone: (Uri) -> Unit) {
     scope.launch(Dispatchers.Default) {
-        val bmp = holder.snapshot() ?: return@launch
+        // Stacked frames cancel the sensor noise a single viewfinder frame
+        // carries (see snapshotStacked). A low-RAM chip takes the single frame:
+        // the stack holds two screen-sized pixel buffers while it runs.
+        val stack = when (DeviceClass.read(context)) {
+            DeviceClass.Low -> 1
+            DeviceClass.Mid -> 3
+            DeviceClass.High -> 4
+        }
+        val bmp = holder.snapshotStacked(stack) ?: return@launch
         val uri = withContext(Dispatchers.IO) {
             runFeature(null as Uri?) {
                 val file = File(captureDir(context), "cap_${System.currentTimeMillis()}.jpg")

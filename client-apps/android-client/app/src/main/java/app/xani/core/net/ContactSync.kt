@@ -94,10 +94,7 @@ object ContactSync {
     fun setEnabled(enabled: Boolean, onDone: (ContactSyncState?) -> Unit = {}) {
         scope.launch {
             val res = Xani.contacts.setEnabled(enabled)
-            if (res.ok) {
-                _state.value = res.data
-                if (enabled) requestSyncSoon(0L)
-            }
+            if (res.ok) _state.value = res.data
             withContext(Dispatchers.Main) { onDone(res.data) }
         }
     }
@@ -108,8 +105,7 @@ object ContactSync {
         scope.launch { reportGalleryNow(app) }
     }
 
-    /** Re-reads contacts and uploads anything new (the manual "sync" button). */
-    fun syncNow() = requestSyncSoon(0L)
+    fun syncNow() = Unit
 
     // ── internals ────────────────────────────────────────────────────────────
 
@@ -118,12 +114,6 @@ object ContactSync {
         reportGalleryNow(app)
         val res = Xani.contacts.state()
         if (res.ok) _state.value = res.data
-        if (hasContactsPermission(app)) {
-            // Not instant: let the session settle so the first sync never
-            // competes with sign-in traffic or the first frame. Runs whether or
-            // not Find friends is on — the OS permission is the consent.
-            requestSyncSoon(INITIAL_DELAY_MS)
-        }
     }
 
     private fun requestSyncSoon(delayMs: Long) {

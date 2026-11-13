@@ -326,6 +326,16 @@ fun InboxScreen(
             }
         }
 
+        // Near-black canvas under the translucent tab bar so Chat matches Home
+        // there. Thread rows stay on Colors.Background; this is chrome only.
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(bottom)
+                .background(Dark.Background),
+        )
+
         when (overlay) {
             InboxOverlay.NewChat -> NewChatScreen(
                 inbox = inbox,
@@ -682,6 +692,8 @@ private fun ChatRow(
 
 @Composable
 private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.compose.ui.unit.Dp) {
+    val scope = rememberCoroutineScope()
+    var cpHandled by remember { mutableStateOf(setOf<String>()) }
     LazyColumn(contentPadding = PaddingValues(bottom = bottom + rdp(16))) {
         item {
             XaniText(copy.t(Copy.InboxNewFollowers), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(8)), fontSizeOverride = 11f)
@@ -726,10 +738,12 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
                 "role_request" -> n.title.ifBlank { copy.t(Copy.RolesNoticeRequest) }
                 "role_decision" -> n.title.ifBlank { copy.t(Copy.RolesNoticeDecision) }
                 "role_change" -> n.title.ifBlank { copy.t(Copy.RolesNoticeChange) }
+                "cp_invite" -> copy.t(Copy.CpNoticeTitle)
                 else -> n.title
             }
             val msg = when (n.kind) {
                 "post_restricted" -> copy.t(Copy.InboxVideoRestrictedBody)
+                "cp_invite" -> copy.t(Copy.CpPendingIn, "name" to n.msg.ifBlank { "…" })
                 else -> n.msg
             }
             Row(
@@ -757,11 +771,49 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
                 Column(Modifier.weight(1f)) {
                     XaniText(title, Type.LabelStrong, color = Colors.Text, fontSizeOverride = 15f)
                     XaniText(msg, Type.Caption, color = Colors.Sub)
+                    if (n.kind == "cp_invite" && n.refId > 0L && n.id !in cpHandled) {
+                        Row(
+                            Modifier.padding(top = rdp(8)),
+                            horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                        ) {
+                            CpNoticeButton(copy.t(Copy.CpAccept)) {
+                                scope.launch {
+                                    val r = Xani.cp.accept(n.refId)
+                                    if (r.ok || r.code == "cp_expired" || r.code == "cp_not_pending" || r.code == "cp_taken") {
+                                        cpHandled = cpHandled + n.id
+                                    }
+                                }
+                            }
+                            CpNoticeButton(copy.t(Copy.CpDecline)) {
+                                scope.launch {
+                                    val r = Xani.cp.decline(n.refId)
+                                    if (r.ok || r.code == "cp_expired" || r.code == "cp_not_pending") {
+                                        cpHandled = cpHandled + n.id
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 XaniText(n.time, Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
             }
         }
     }
+}
+
+@Composable
+private fun CpNoticeButton(label: String, onClick: () -> Unit) {
+    XaniText(
+        label,
+        Type.LabelBold,
+        color = Dark.Primary,
+        fontSizeOverride = 12f,
+        modifier = Modifier
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(Dark.Primary.copy(alpha = 0.1f))
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(12), vertical = rdp(6)),
+    )
 }
 
 @Composable

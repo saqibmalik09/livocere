@@ -3,6 +3,8 @@ package app.xani.core.net
 import android.content.Context
 import app.xani.BuildConfig
 import app.xani.core.isolate.CrashLog
+import app.xani.core.lens.te.TeBeauty
+import app.xani.i18n.AppLang
 import app.xani.core.media.AssetCache
 import app.xani.feature.call.CallController
 import app.xani.feature.call.LiveSession
@@ -12,6 +14,8 @@ import app.xani.feature.profile.AvatarStore
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.profile.StoreShelfStore
 import app.xani.feature.upload.UploadManager
+import app.xani.ui.brand.PromoBannerStore
+import app.xani.ui.brand.SplashBannerStore
 
 /**
  * Obtains a Google ID token from the device.
@@ -38,6 +42,15 @@ sealed class GoogleTokenResult {
 
 interface GoogleIdTokenProvider {
     suspend fun idToken(context: Context): GoogleTokenResult
+
+    /**
+     * Gets the provider ready before the user taps: no UI, no sign-in, safe to
+     * call repeatedly. Play Services binds its credential provider lazily, so
+     * without this the first tap after an install is the one that pays for it —
+     * and the one that fails. Default no-op: a provider that needs nothing
+     * prepared does nothing.
+     */
+    suspend fun warmUp(context: Context) {}
 
     /** False when this build cannot do Google sign-in, so the UI hides the button. */
     val available: Boolean
@@ -128,6 +141,9 @@ object Xani {
     /** Typed avatar-frames shop endpoints. */
     val frames: FramesApi get() = FramesApi(api)
 
+    /** Nobel tiers: packages of store items, priced on the server. */
+    val nobel: NobelApi get() = NobelApi(api)
+
     /** Typed gifting-level endpoints: the ladders and the caller's record. */
     val levels: LevelApi get() = LevelApi(api)
 
@@ -136,6 +152,24 @@ object Xani {
 
     /** Typed coin-seller endpoints: the seller hub and the user-side list. */
     val sellers: SellerApi get() = SellerApi(api)
+
+    /** User → user transfers: rule-gated sends, history and disputes. */
+    val transfers: TransferApi get() = TransferApi(api)
+
+    /** Currency exchange with the system: instant conversions and history. */
+    val exchange: ExchangeApi get() = ExchangeApi(api)
+
+    /** Live leaderboards: top gift senders, hosts and agencies per period. */
+    val leaderboard: LeaderboardApi get() = LeaderboardApi(api)
+
+    /** Explicit CP pairing: look up by id, invite, accept. */
+    val cp: CpApi get() = CpApi(api)
+
+    /** Creator rewards: post-gift earnings, milestone bonuses, claim. */
+    val creator: CreatorApi get() = CreatorApi(api)
+
+    /** Paid chat & calls: my policy card, own rates, earnings record and claims. */
+    val paid: PaidContactApi get() = PaidContactApi(api)
 
     /** In-app moderation: capture grants, mic, warnings, block/unblock. */
     val mod: ModApi get() = ModApi(api)
@@ -151,6 +185,7 @@ object Xani {
             // Before anything else: a death during startup is the one we most
             // need the reason for.
             CrashLog.install(app)
+            AppLang.attach(app)
             deviceKey = DeviceIdentity.key(app)
             google = googleProvider
             api = ApiClient(baseUrl = baseUrl(), userAgent = userAgent(), appVersion = AppGate.version)
@@ -160,6 +195,12 @@ object Xani {
             StoreShelfStore.attach(app)
             AvatarStore.attach(app)
             MediaConfig.attach(app)
+            // After MediaConfig, which has just loaded the cached licence: this
+            // only starts the background licence fetch and resource unpack, so
+            // the engine is ready by the time a camera opens instead of the
+            // first open of every process falling back to in-house beauty. No
+            // licence (the normal state) makes it an immediate no-op.
+            TeBeauty.ensureInit(app)
             AssetCache.attach(app)
             UploadManager.attach(app)
             FeedRepo.attach(app)
@@ -167,6 +208,17 @@ object Xani {
             LiveSession.attach(app)
             PushRegistrar.attach(app)
             ContactSync.attach(app)
+            // Splash cover: dashboard-configurable image that replaces the
+            // mark + wordmark on launch. Fires in parallel with the brand
+            // round trip above so the image is in the ImageLoader cache by
+            // the time SplashScreen composes. Empty on first install or
+            // when unset — the splash falls back to the drawn mark.
+            SplashBannerStore.prefetch()
+            // Pre-sign-in promo: optional image or MP4 shown between
+            // splash and Get Started. Also fires here so AuthFlow knows
+            // whether to insert the promo screen before advancing — empty
+            // = no extra screen, splash goes straight to Get Started.
+            PromoBannerStore.prefetch()
             initialized = true
         }
         session.restore()

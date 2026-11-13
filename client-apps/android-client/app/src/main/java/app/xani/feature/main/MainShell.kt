@@ -56,7 +56,8 @@ import app.xani.feature.call.CallHost
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
 import app.xani.feature.create.CreateScreen
-import app.xani.feature.games.GamesScreen
+import app.xani.feature.games.requestLiveGamesOpen
+import app.xani.feature.home.FeedScreen
 import app.xani.feature.home.HomeScreen
 import app.xani.feature.home.compactCount
 import app.xani.feature.inbox.InboxController
@@ -84,8 +85,9 @@ import app.xani.ui.theme.SystemBarIcons
 import kotlin.math.roundToInt
 
 /**
- * Five-tab shell. Visited tabs stay composed on mid/high devices so switching
+ * Main shell. Visited tabs stay composed on mid/high devices so switching
  * is a layer change, not a remount. A failure in one slot cannot dispose Home.
+ * Games is not a bar tab: it opens from a live the user joined as a viewer.
  */
 @Composable
 fun MainShell() {
@@ -95,10 +97,10 @@ fun MainShell() {
     var visited by remember { mutableStateOf(setOf(MainTab.Home)) }
     var inboxImmersive by rememberSaveable { mutableStateOf(false) }
     var profileImmersive by rememberSaveable { mutableStateOf(false) }
-    // Games/Home go full-bleed too: an open game (Games tab) and a live broadcast
-    // (Home tab) each own the whole screen, so the bottom nav steps aside.
-    var gamesImmersive by rememberSaveable { mutableStateOf(false) }
+    // A live broadcast on Home owns the whole screen, so the bottom nav steps aside.
     var homeImmersive by rememberSaveable { mutableStateOf(false) }
+    // Same rule on the Feed tab: its comments / gift sheet owns the bottom edge.
+    var feedImmersive by rememberSaveable { mutableStateOf(false) }
     // Read straight off the controller (attached below at startup), so the
     // badge counts chats + notices before the Inbox tab is ever opened.
     val inboxUnread = InboxController.shared.unreadTotal
@@ -108,8 +110,8 @@ fun MainShell() {
     // Each bottom-nav surface is its own permission, so an admin can hide any of
     // them per role from the dashboard. live.view is NOT one of these — it gates
     // only the Live lane inside Home (HomeScreen), so turning Live off never
-    // takes the Home tab away. Games and Profile are always present as anchors,
-    // and are the fallback when the current tab is revoked while the app is open.
+    // takes the Home tab away. Profile is the anchor when Home is revoked.
+    // Games is not on this bar; a Games route opens inside a joined live.
     val canHome = can(Perm.HomeView)
     val canInbox = can(Perm.InboxView)
     // `can` is a @Composable (it reads the session state), so every one of these
@@ -125,9 +127,12 @@ fun MainShell() {
     val canGoLive = can(Perm.GoLive)
     // Create needs at least one usable lane, or the tab would open empty.
     val canCreate = canCreateTab && (canPost || canGoLive)
-    val fallbackTab = if (canHome) MainTab.Home else MainTab.Games
+    val fallbackTab = if (canHome) MainTab.Home else MainTab.Profile
+    // A restored Games selection must not paint a catalog on the home shell.
+    if (tab == MainTab.Games) tab = fallbackTab
     LaunchedEffect(canHome, canCreate, canInbox) {
-        val blocked = (tab == MainTab.Home && !canHome) ||
+        val blocked = tab == MainTab.Games ||
+            (tab == MainTab.Home && !canHome) ||
             (tab == MainTab.Create && !canCreate) ||
             (tab == MainTab.Inbox && !canInbox)
         if (blocked) tab = fallbackTab
@@ -154,14 +159,47 @@ fun MainShell() {
     }
 
     val chromeLight = if (tab.cinematic) false else !Colors.isDark
-    SystemBarIcons(lightBackground = if (person != null) true else chromeLight)
-    MatchWindowTo(if (person != null || chromeLight) Colors.Background else Dark.Background)
+    var profileLightChrome by remember { mutableStateOf(false) }
+    val hideBar = (tab == MainTab.Inbox && inboxImmersive) ||
+        tab == MainTab.Create ||
+        (tab == MainTab.Profile && profileImmersive) ||
+        (tab == MainTab.Home && homeImmersive) ||
+        (tab == MainTab.Feed && feedImmersive) ||
+        person != null
+    val statusLight = when {
+        person != null -> true
+        tab == MainTab.Profile -> profileLightChrome
+        else -> chromeLight
+    }
+    SystemBarIcons(
+        lightBackground = statusLight,
+        // Tab bar is always near-black; keep system nav glyphs light on it.
+        lightNavigationBars = if (hideBar) statusLight else false,
+    )
+    MatchWindowTo(
+        when {
+            !hideBar -> Dark.Background
+            person != null -> Colors.Background
+            tab == MainTab.Profile && profileLightChrome -> Colors.Background
+            chromeLight -> Colors.Background
+            else -> Dark.Background
+        },
+    )
 
     BackHandler(enabled = tab != fallbackTab && !inboxImmersive && person == null) {
         tab = fallbackTab
     }
 
     fun go(next: MainTab) {
+        // Games is not a shell tab. Inside someone else's live, open the
+        // viewer's existing catalog. Anywhere else, leave the bar as it is.
+        if (next == MainTab.Games) {
+            val live = LiveSession.state.value
+            if (live != null && live.role != LiveRole.Host && !live.over && live.roomId != 0L) {
+                requestLiveGamesOpen()
+            }
+            return
+        }
         // Never land on a hidden surface (push route, deep link): clamp to the
         // fallback so a revoked tab can't strand the user on a blank pane.
         val target = when {
@@ -267,12 +305,6 @@ fun MainShell() {
         }
     }
 
-    val hideBar = (tab == MainTab.Inbox && inboxImmersive) ||
-        tab == MainTab.Create ||
-        (tab == MainTab.Profile && profileImmersive) ||
-        (tab == MainTab.Games && gamesImmersive) ||
-        (tab == MainTab.Home && homeImmersive) ||
-        person != null
     val homeAlive = canHome && (pinOff || tab == MainTab.Home)
     // A host who minimized their broadcast is still that broadcast: the live
     // room disposes with the Create pane (and a disposed room ends the live
@@ -292,14 +324,20 @@ fun MainShell() {
                             device = device,
                             copy = copy,
                             onImmersive = { homeImmersive = it },
+                            onRestoreHost = { go(MainTab.Create) },
                         )
                     }
                 }
             }
-            if (keep(MainTab.Games)) {
-                AlivePane(active = tab == MainTab.Games) {
-                    FeatureGate(name = "games", light = chromeLight) {
-                        GamesScreen(copy, onImmersive = { gamesImmersive = it })
+            if (keep(MainTab.Feed)) {
+                AlivePane(active = tab == MainTab.Feed) {
+                    FeatureGate(name = "feed", light = chromeLight) {
+                        FeedScreen(
+                            active = tab == MainTab.Feed,
+                            device = device,
+                            copy = copy,
+                            onImmersive = { feedImmersive = it },
+                        )
                     }
                 }
             }
@@ -338,6 +376,8 @@ fun MainShell() {
                             copy = copy,
                             device = device,
                             onImmersive = { profileImmersive = it },
+                            onLightChrome = { profileLightChrome = it },
+                            active = tab == MainTab.Profile,
                         )
                     }
                 }
@@ -387,6 +427,8 @@ fun MainShell() {
                     onTab = { go(it) },
                     copy = copy,
                     showHome = canHome,
+                    showFeed = true,
+                    showGames = false,
                     showCreate = canCreate,
                     showInbox = canInbox,
                     inboxUnread = inboxUnread,

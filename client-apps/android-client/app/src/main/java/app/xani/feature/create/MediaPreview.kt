@@ -51,10 +51,13 @@ internal fun MediaPreviewScreen(
     uri: Uri,
     onBack: () -> Unit,
     onNext: () -> Unit,
+    /** Save a capture to the device gallery; null (gallery picks) shows no Save. Arg = is video. */
+    onSave: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var info by remember(uri) { mutableStateOf<MediaInfo?>(null) }
     var muted by remember { mutableStateOf(false) }
+    var saved by remember(uri) { mutableStateOf(false) }
     LaunchedEffect(uri) { info = withContext(Dispatchers.IO) { MediaProbe.probe(context, uri) } }
     BackHandler(onBack = onBack)
 
@@ -96,18 +99,48 @@ internal fun MediaPreviewScreen(
             }
         }
 
-        // Bottom: Next
-        Box(
+        // Bottom: Save (captures only) · Next
+        Row(
             Modifier
-                .align(Alignment.BottomEnd)
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = rdp(16), vertical = rdp(18))
-                .clip(RoundedCornerShape(rdp(24)))
-                .background(Color(0xFFEC4899))
-                .pressable(onClick = onNext)
-                .padding(horizontal = rdp(28), vertical = rdp(12)),
+                .padding(horizontal = rdp(16), vertical = rdp(18)),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            XaniText(copy.t(Copy.CreateNext) + "  ›", Type.LabelBold, color = Color.White, fontSizeOverride = 15f)
+            if (onSave != null) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(24)))
+                        .background(Color(0x66000000))
+                        .pressable(onClick = {
+                            // One copy per capture; a second tap is a no-op,
+                            // not a duplicate in the gallery.
+                            if (!saved) {
+                                saved = true
+                                onSave(isVideo)
+                            }
+                        })
+                        .padding(horizontal = rdp(22), vertical = rdp(12)),
+                ) {
+                    XaniText(
+                        if (saved) "✓ " + copy.t(Copy.CreateSaved) else "⤓ " + copy.t(Copy.CreateSave),
+                        Type.LabelBold,
+                        color = Color.White,
+                        fontSizeOverride = 15f,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(24)))
+                    .background(Color(0xFFEC4899))
+                    .pressable(onClick = onNext)
+                    .padding(horizontal = rdp(28), vertical = rdp(12)),
+            ) {
+                XaniText(copy.t(Copy.CreateNext) + "  ›", Type.LabelBold, color = Color.White, fontSizeOverride = 15f)
+            }
         }
     }
 }

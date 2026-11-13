@@ -12,6 +12,11 @@ import androidx.compose.ui.platform.LocalContext
  * First-launch classing. Drives pager prefetch, infinite animations, and whether
  * Home stays composed under another tab. Low-RAM devices must still scroll; they
  * just keep fewer neighbours alive.
+ *
+ * [pagerNeighbours] is how many pages beyond the viewport stay composed so cover
+ * posters for the next swipe are already decoding. Video players are gated
+ * separately in the feed pager (current + next only) so this never becomes an
+ * unbounded MediaPlayer pool.
  */
 @Immutable
 enum class DeviceClass {
@@ -20,8 +25,12 @@ enum class DeviceClass {
     High,
     ;
 
+    /** Pages kept composed past the viewport — posters for the next 1–2 cards. */
     val pagerNeighbours: Int
-        get() = if (this == Low) 0 else 1
+        get() = when (this) {
+            Low -> 1
+            Mid, High -> 2
+        }
 
     val pinHomeOffTab: Boolean
         get() = this != Low

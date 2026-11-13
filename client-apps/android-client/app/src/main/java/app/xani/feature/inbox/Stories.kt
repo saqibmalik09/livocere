@@ -157,6 +157,16 @@ private fun storyTint(bg: String): Color = runFeature(Color(0xFF7C3AED)) {
     if (bg.length == 7 && bg[0] == '#') Color(0xFF000000 or bg.substring(1).toLong(16)) else Color(0xFF7C3AED)
 }
 
+private fun activityAgo(ms: Long, copy: Copy): String {
+    val d = ((System.currentTimeMillis() - ms) / 60_000L).coerceAtLeast(0L)
+    return when {
+        d < 1 -> copy.t(Copy.InboxJustNow)
+        d < 60 -> "${d}m"
+        d < 24 * 60 -> "${d / 60}h"
+        else -> "${d / (24 * 60)}d"
+    }
+}
+
 private fun ago(ms: Long): String {
     val d = ((System.currentTimeMillis() - ms) / 60_000L).coerceAtLeast(0L)
     return when {
@@ -682,7 +692,7 @@ internal fun ActivityLane(copy: Copy, bottom: androidx.compose.ui.unit.Dp, onOpe
                         },
                         Type.Caption, color = Colors.Text,
                     )
-                    XaniText(ago(a.createdMs), Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
+                    XaniText(activityAgo(a.createdMs, copy), Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
                 }
                 when (a.kind) {
                     "story_view" -> XaniText("👁", Type.Label, fontSizeOverride = 14f)

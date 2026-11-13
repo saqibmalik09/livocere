@@ -118,9 +118,13 @@ func (h *handlers) facesStatus(w http.ResponseWriter, r *http.Request, p princip
 
 // requireFacesReview gates face admin routes. Platform reach on a membership
 // (admin / administrator) is enough; ScopeGlobal-only CanSlug misses that.
+// requests.approve is accepted too so Organization reviewers keep access when
+// faces.review was never backfilled (see migration 00101).
 func (h *handlers) requireFacesReview(next authedHandler) authedHandler {
 	return func(w http.ResponseWriter, r *http.Request, p principal) {
-		if !p.Grants.HasAny("faces.review") && !p.Grants.Platform("faces.review") {
+		ok := p.Grants.HasAny("faces.review") || p.Grants.Platform("faces.review") ||
+			p.Grants.HasAny("requests.approve") || p.Grants.Platform("requests.approve")
+		if !ok {
 			httpx.WriteError(w, httpx.E(http.StatusForbidden, "forbidden",
 				"You do not have permission to review faces."))
 			return

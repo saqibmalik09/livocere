@@ -60,4 +60,10 @@ object Perm {
 
     /** May use the microphone in lives and calls. */
     const val Mic = "voice.mic"
+
+    /** May end anybody's live, with a reason, from the app. */
+    const val EndAnyLive = "live.end_any"
+
+    /** May pin a live to the top of the Live tab for everyone. */
+    const val PinLive = "live.pin"
 }

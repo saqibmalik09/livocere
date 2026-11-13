@@ -37,6 +37,61 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /**
+     * Settings cog: eight even teeth and a punched hub. One filled contour so
+     * the hole is a winding cut, not a stroked blob of a fill-only path.
+     */
+    @Composable
+    fun Gear(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D(
+                "M9.26 5.39L10.6 2.05L13.4 2.05L14.74 5.39L18.05 3.97L20.03 5.95L18.61 9.26L21.95 10.6L21.95 13.4L18.61 14.74L20.03 18.05L18.05 20.03L14.74 18.61L13.4 21.95L10.6 21.95L9.26 18.61L5.95 20.03L3.97 18.05L5.39 14.74L2.05 13.4L2.05 10.6L5.39 9.26L3.97 5.95L5.95 3.97Z " +
+                    "M12 8.7C10.18 8.7 8.7 10.18 8.7 12C8.7 13.82 10.18 15.3 12 15.3C13.82 15.3 15.3 13.82 15.3 12C15.3 10.18 13.82 8.7 12 8.7Z",
+                fill(tint),
+            ),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** Wallet beans chip. */
+    @Composable
+    fun Bean(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M7 5c4.2-1.6 10 1.2 11.2 6.4 1.2 5.2-2.4 9.8-7.2 10.2C6.4 22 3 17.6 3.6 12.2 4 8.4 5.4 5.8 7 5z", fill(tint.copy(alpha = 0.18f))),
+            VShape.D("M7 5c4.2-1.6 10 1.2 11.2 6.4 1.2 5.2-2.4 9.8-7.2 10.2C6.4 22 3 17.6 3.6 12.2 4 8.4 5.4 5.8 7 5z", stroke(tint, 1.6f)),
+            VShape.D("M9 8c2.4 1.6 4.6 4.2 5.4 7.4", stroke(tint, 1.4f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** My Props tile: sparkle wand. */
+    @Composable
+    fun Wand(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M5 19l9.2-9.2", stroke(tint, 1.8f)),
+            VShape.D("M14.8 8.4l2.4-2.4 1.6 1.6-2.4 2.4z", fill(tint)),
+            VShape.D("M16.2 3.2l.7 1.7 1.7.7-1.7.7-.7 1.7-.7-1.7-1.7-.7 1.7-.7z", fill(tint)),
+            VShape.D("M20.4 9.2l.5 1.2 1.2.5-1.2.5-.5 1.2-.5-1.2-1.2-.5 1.2-.5z", fill(tint)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** Medal list row. */
+    @Composable
+    fun Medal(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M8 3h8l-2.2 6.2H10.2z", stroke(tint, 1.6f)),
+            VShape.Circle(12f, 15.2f, 5.2f, fill(tint.copy(alpha = 0.16f))),
+            VShape.Circle(12f, 15.2f, 5.2f, stroke(tint, 1.6f)),
+            VShape.D("M12 12.6l1 2 2.2.3-1.6 1.5.4 2.2L12 17.5l-2 1.1.4-2.2-1.6-1.5 2.2-.3z", fill(tint)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     @Composable
     fun Share(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         shapes = listOf(
@@ -119,6 +174,24 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /**
+     * Wallet tile: a wallet with a coin in its card pocket — money kept, not a
+     * card reader. Same geometry the shelf's Wallet box draws, so the two read
+     * as one thing.
+     */
+    @Composable
+    fun Wallet(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(3f, 6f, 18f, 13f, 3.2f, fill(tint, 0.16f)),
+            VShape.Box(3f, 6f, 18f, 13f, 3.2f, stroke(tint, 1.8f)),
+            VShape.D("M3 9.6h12.5", stroke(tint, 1.5f)),
+            VShape.Box(13.5f, 10.6f, 7.5f, 4.6f, 1.8f, stroke(tint, 1.6f)),
+            VShape.Circle(17.2f, 12.9f, 1.2f, fill(tint)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     /** Store / My Bag: shopping bag with simple geometry (no nested arcs). */
     @Composable
     fun Store(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
@@ -162,6 +235,36 @@ internal object ProfileIco {
         shapes = listOf(
             VShape.D("M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z", stroke(tint, 1.8f)),
             VShape.Circle(12f, 13f, 4f, stroke(tint, 1.8f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** My Live tile: video camera body + lens wedge. */
+    @Composable
+    fun Live(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(2.8f, 6.4f, 12.4f, 11.2f, 2.6f, fill(tint, 0.16f)),
+            VShape.Box(2.8f, 6.4f, 12.4f, 11.2f, 2.6f, stroke(tint, 1.8f)),
+            VShape.D("M15.2 10.2l5.4-2.9v9.4l-5.4-2.9z", fill(tint, 0.16f)),
+            VShape.D("M15.2 10.2l5.4-2.9v9.4l-5.4-2.9z", stroke(tint, 1.8f)),
+            VShape.Circle(6.4f, 12f, 1.5f, fill(tint)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** Rewards tile: cup, handles, stem. */
+    @Composable
+    fun Trophy(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M7 5h10v4.2c0 3.2-2.2 5.3-5 5.3S7 12.4 7 9.2z", fill(tint, 0.16f)),
+            VShape.D("M7 5h10v4.2c0 3.2-2.2 5.3-5 5.3S7 12.4 7 9.2z", stroke(tint, 1.7f)),
+            VShape.D("M7 6.2H5.2A2.2 2.2 0 003 8.4c0 1.6 1.1 2.6 2.8 2.6H7", stroke(tint, 1.6f)),
+            VShape.D("M17 6.2h1.8A2.2 2.2 0 0121 8.4c0 1.6-1.1 2.6-2.8 2.6H17", stroke(tint, 1.6f)),
+            VShape.D("M12 14.5v3", stroke(tint, 1.7f)),
+            VShape.D("M8.5 20h7", stroke(tint, 2f)),
+            VShape.D("M9.6 17.5h4.8", stroke(tint, 1.5f)),
         ),
         viewport = 24f,
         modifier = Modifier.size(size),

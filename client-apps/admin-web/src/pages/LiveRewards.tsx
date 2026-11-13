@@ -38,13 +38,18 @@ export type LedgerView = {
   campaign: string
   version_no: number
   user_id: string
+  /** Business day the threshold was reached. */
   day: string
+  /** Business day the reward was actually paid/decided (earned_at) — what every day cap and the admin day filter count. Equals `day` unless this was a backlog hour paid after its own day closed. */
+  pay_day: string
   period_kind: string
   period_key: string
   role: string
   mode_rule: string
   required_ms: number
   verified_ms: number
+  /** Repeating rewards: the time ONE reward takes (required_ms is then the cumulative mark, e.g. the 8th hour of the period). */
+  repeat_interval_ms?: number
   asset: string
   amount: number
   status: string
@@ -174,6 +179,12 @@ type LevelBrief = {
   computed_at: string
   revision: number
   stale?: boolean
+  /** Counted live time in this campaign's period, as of the snapshot. */
+  verified_ms?: number
+  /** Live roles the campaign pays (host / cohost). */
+  roles?: string[]
+  /** The policy's condition checks with each one's pass state for this user. */
+  conditions?: LeafState[]
 }
 
 type Explain = {
@@ -238,14 +249,10 @@ const REASON_TEXT: Record<string, string> = {
   QUALIFIED_DAYS_NOT_MET: 'Not enough qualifying days yet',
   ACCOUNT_AGE: 'Account is too new',
   USER_ROLE: 'User does not hold a required platform role',
-  ROLE_DAYS_NOT_MET: 'Days holding the required platform role are outside the allowed window',
   FACE_NOT_VERIFIED: 'Face not verified — the reward is not added until the account’s face verification is approved',
-  PURCHASE_NOT_MET: 'Not enough coins purchased yet (system recharge or coin seller, lifetime)',
   CONDITION_FAILED: 'A condition is not met',
   MAX_TOTAL: 'Reached the maximum rewards for this period',
   MAX_PER_DAY: 'Reached the daily maximum',
-  MAX_PER_DAY_AUDIO: 'Reached today’s audio reward maximum',
-  MAX_PER_DAY_VIDEO: 'Reached today’s video reward maximum',
   MAX_PER_WEEK: 'Reached the weekly maximum',
   MAX_PER_MONTH: 'Reached the monthly maximum',
   MIN_INTERVAL: 'Too soon after the previous reward',
@@ -288,10 +295,8 @@ const COND_NAME: Record<string, string> = {
   LIVE_ROLE: 'Live role',
   LIVE_MODE: 'Live type',
   USER_ROLE: 'Platform role',
-  USER_ROLE_DAYS: 'Days holding a role',
   ACCOUNT_AGE: 'Account age (days)',
   FACE_VERIFIED: 'Face verification',
-  PURCHASED_COINS: 'Coins purchased (lifetime)',
   RECEIVED_GIFT_VALUE: 'Gift value received',
   RECEIVED_GIFT_COUNT: 'Gifts received',
   UNIQUE_GIFTERS: 'Different gifters',
@@ -411,14 +416,48 @@ function CalendarLine({ cal }: { cal?: CalendarInfo }) {
   )
 }
 
+/**
+ * The window a campaign's required time accumulates over, so "5h 00m" reads
+ * as "5h total this week" (the 5th hourly reward of the week), never as
+ * "5 hours needed today".
+ */
+function periodNoun(kind?: string): string {
+  switch (kind) {
+    case 'week':
+      return 'this week'
+    case 'cycle':
+      return 'this cycle'
+    case 'day':
+      return 'this day'
+    case 'month':
+      return 'this month'
+    case 'rolling_days':
+      return 'rolling window'
+    case 'session':
+      return 'this session'
+    case 'lifetime':
+      return 'lifetime'
+    default:
+      return 'this period'
+  }
+}
+
+/** 1st / 2nd / 3rd / 4th … 11th / 21st. */
+function ordinal(n: number): string {
+  const rem100 = n % 100
+  const suffix = rem100 >= 11 && rem100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] || 'th'
+  return `${n}${suffix}`
+}
+
 /** One payout row: the same words the host sees, plus the audit numbers. */
 export function RewardRow({ r, person, showUser, to }: { r: LedgerView; person?: Hit; showUser?: boolean; to: string }) {
   return (
     <tr>
       <td style={{ whiteSpace: 'nowrap' }}>
-        <div style={{ fontWeight: 600 }}>{r.day}</div>
+        <div style={{ fontWeight: 600 }}>{r.pay_day || r.day}</div>
         <div className="muted" style={{ fontSize: 11 }}>
           {r.message.reached_at || fmtClock(r.earned_at)}
+          {r.pay_day && r.pay_day !== r.day ? <span> · earned {r.day}</span> : null}
         </div>
       </td>
       {showUser ? (
@@ -445,10 +484,21 @@ export function RewardRow({ r, person, showUser, to }: { r: LedgerView; person?:
         </div>
       </td>
       <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-        {fmtMs(r.required_ms, { seconds: false })}
-        <div className="muted" style={{ fontSize: 11 }}>
-          verified {fmtMs(r.verified_ms, { seconds: false })}
-        </div>
+        {r.repeat_interval_ms ? (
+          <>
+            {fmtMs(r.repeat_interval_ms, { seconds: false })} / reward
+            <div className="muted" style={{ fontSize: 11 }}>
+              {ordinal(Math.round(r.required_ms / r.repeat_interval_ms))} reward {periodNoun(r.period_kind)} · verified {fmtMs(r.verified_ms, { seconds: false })}
+            </div>
+          </>
+        ) : (
+          <>
+            {fmtMs(r.required_ms, { seconds: false })}
+            <div className="muted" style={{ fontSize: 11 }}>
+              total {periodNoun(r.period_kind)} · verified {fmtMs(r.verified_ms, { seconds: false })}
+            </div>
+          </>
+        )}
       </td>
       <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
         {r.message.added_at || '—'}
@@ -567,8 +617,30 @@ export function EngineBanner() {
 }
 
 /**
+ * One campaign's condition checks (platform role, face verification, gifts, …)
+ * as compact ✓/✗ ticks, each with the full rule and current value on hover.
+ */
+function CondTicks({ conditions }: { conditions?: LeafState[] }) {
+  if (!conditions || conditions.length === 0) return null
+  return (
+    <div style={{ fontSize: 11, lineHeight: 1.7 }}>
+      {conditions.map((c, i) => (
+        <span
+          key={i}
+          title={`${COND_NAME[c.type] || c.type} must be ${OP_TEXT[c.op] || c.op} ${condValue(c.type, c.required)} — now: ${condValue(c.type, c.actual)}`}
+          style={{ color: c.pass ? undefined : '#991b1b', marginRight: 6, whiteSpace: 'nowrap' }}
+        >
+          {c.pass ? '✓' : '✗'} {COND_NAME[c.type] || c.type}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/**
  * Roster / search column: current level and rate, diamonds to the next level,
- * paid hours today — from the stored snapshot, one line per active campaign.
+ * paid hours today, the period's counted live time, and the policy's
+ * condition checks — from the stored snapshot, one block per active campaign.
  */
 function LevelCell({ levels }: { levels?: LevelBrief[] }) {
   if (!levels || levels.length === 0) return <span className="muted">—</span>
@@ -577,21 +649,28 @@ function LevelCell({ levels }: { levels?: LevelBrief[] }) {
       {levels.map((b) => {
         const l = b.ladder
         return (
-          <div key={b.campaign_id} style={{ marginBottom: 2 }}>
+          <div key={b.campaign_id} style={{ marginBottom: 4 }}>
             {levels.length > 1 ? <span className="muted">{b.campaign} · </span> : null}
+            {b.roles?.length ? <span className="muted" style={{ fontSize: 11 }}>pays {b.roles.join(' + ')} · </span> : null}
             {l ? (
               <>
                 <strong>{l.unlocked ? l.tier_name : 'no level'}</strong>
                 {l.unlocked ? ` ${l.rate.toLocaleString()}${l.milestone ? ' once' : '/h'}` : ''}
                 {l.milestone ? null : l.cap_hours_today ? <span className="muted"> · {l.hours_paid_today}/{l.cap_hours_today} h today</span> : l.hours_paid_today ? <span className="muted"> · {l.hours_paid_today} h today</span> : null}
+                {b.verified_ms ? <span className="muted"> · {fmtMs(b.verified_ms, { seconds: false })} this period</span> : null}
                 {l.next_tier_name ? <div className="muted">{l.remaining_diamonds.toLocaleString()} diamonds → {l.next_tier_name}</div> : <div className="muted">{l.new_host ? 'new-signup window' : 'top level'}</div>}
+                {!b.eligible && b.reason && b.reason !== 'TIME_NOT_REACHED' ? (
+                  <div style={{ color: '#991b1b', fontSize: 11 }}>{reasonText(b.reason)}</div>
+                ) : null}
               </>
             ) : (
               <>
                 {b.eligible ? <span>next {b.next_amount.toLocaleString()} {b.next_asset || ''} in {fmtMs(b.remaining_ms || 0, { seconds: false })}</span> : <span style={{ color: '#991b1b' }}>{reasonText(b.reason) || 'not eligible'}</span>}
                 {b.rewards_in_period ? <span className="muted"> · {b.rewards_in_period} paid</span> : null}
+                {b.verified_ms ? <span className="muted"> · {fmtMs(b.verified_ms, { seconds: false })} this period</span> : null}
               </>
             )}
+            <CondTicks conditions={b.conditions} />
             {b.stale ? <span className="muted"> · refreshing</span> : null}
           </div>
         )
@@ -763,6 +842,7 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
             <span className="muted">
               total <strong>{fmtMs(resp.total_ms, { seconds: false })}</strong>
             </span>
+            <CalendarLine cal={resp.calendar} />
           </div>
           {resp.entries.length === 0 ? (
             <p className="muted">Nobody went live {isToday ? 'today' : `on ${day}`}.</p>
@@ -971,12 +1051,28 @@ function RosterDayDetail({ uid, day }: { uid: string; day: string }) {
             <tbody>
               {payouts.map((r) => (
                 <tr key={r.id}>
-                  <td style={{ whiteSpace: 'nowrap' }}>{fmtClock(r.issued_at || r.earned_at)}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {fmtClock(r.issued_at || r.earned_at)}
+                    {r.pay_day && r.pay_day !== r.day ? (
+                      <div className="muted" style={{ fontSize: 11 }}>
+                        earned {r.day}
+                      </div>
+                    ) : null}
+                  </td>
                   <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
                     {r.kind === 'reversal' ? '' : '+'}
                     {r.amount.toLocaleString()} {r.asset}
                   </td>
-                  <td style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMs(r.required_ms)}</td>
+                  <td
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                    title={
+                      r.repeat_interval_ms
+                        ? `${r.campaign} pays per ${fmtMs(r.repeat_interval_ms, { seconds: false })} of live time — this was the ${ordinal(Math.round(r.required_ms / r.repeat_interval_ms))} reward ${periodNoun(r.period_kind)}`
+                        : `${r.campaign} requires ${fmtMs(r.required_ms, { seconds: false })} total ${periodNoun(r.period_kind)}`
+                    }
+                  >
+                    {r.repeat_interval_ms ? `${fmtMs(r.repeat_interval_ms, { seconds: false })} ×${Math.round(r.required_ms / r.repeat_interval_ms)}` : fmtMs(r.required_ms)}
+                  </td>
                   <td>
                     <Link to={`/live-rewards/payouts/${r.id}`}>v{r.version_no}</Link>
                   </td>
@@ -1200,7 +1296,7 @@ function HostTimeAndPayouts() {
                   <tr>
                     <th>Day · completed</th>
                     <th>Reward</th>
-                    <th>Required</th>
+                    <th>Campaign requires</th>
                     <th>Added · balance</th>
                     <th>Status</th>
                     <th />
@@ -1489,7 +1585,7 @@ function RewardsPayouts() {
                 <th>Day · completed</th>
                 <th>Host</th>
                 <th>Reward</th>
-                <th>Required</th>
+                <th>Campaign requires</th>
                 <th>Added · balance</th>
                 <th>Status</th>
                 <th />
@@ -2276,7 +2372,15 @@ function RewardDetailPage() {
       <SectionNav />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
         <Stat label="Reward day" value={d.day} sub={`${d.calendar.tz} · day starts ${d.calendar.day_start}`} />
-        <Stat label="Completed at" value={d.message.reached_at || '—'} sub={`required ${fmtMs(d.required_ms, { seconds: false })} · verified ${fmtMs(d.verified_ms, { seconds: false })}`} />
+        <Stat
+          label="Completed at"
+          value={d.message.reached_at || '—'}
+          sub={
+            d.repeat_interval_ms
+              ? `${d.campaign} pays per ${fmtMs(d.repeat_interval_ms, { seconds: false })} of live time · this was the ${ordinal(Math.round(d.required_ms / d.repeat_interval_ms))} reward ${periodNoun(d.period_kind)} · verified ${fmtMs(d.verified_ms, { seconds: false })}`
+              : `${d.campaign} requires ${fmtMs(d.required_ms, { seconds: false })} total ${periodNoun(d.period_kind)} · verified ${fmtMs(d.verified_ms, { seconds: false })}`
+          }
+        />
         <Stat label="Added at" value={d.message.added_at || '—'} sub={d.delay_ms ? `${fmtMs(d.delay_ms)} after completion` : undefined} tone={d.delay_ms > 60_000 ? 'warn' : undefined} />
         <Stat
           label="Balance"

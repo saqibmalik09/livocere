@@ -103,7 +103,13 @@ object LiveDirectory {
         }
     }
 
-    private val order = compareByDescending<LiveRoomData> { it.viewers }.thenByDescending { it.startedAtMs }
+    // Pinned rooms (a moderator with live.pin) hold the top, newest pin first;
+    // the rest stay busiest-first. The server sorts the same way — this keeps
+    // a patched-in directory frame in the right place without a re-read.
+    private val order = compareByDescending<LiveRoomData> { it.pinned }
+        .thenByDescending { it.pinnedAtMs }
+        .thenByDescending { it.viewers }
+        .thenByDescending { it.startedAtMs }
 
     private const val PAGE = 60
     private const val RENEW_MS = 45_000L
@@ -141,8 +147,11 @@ internal fun LiveRoomData.toTile(): LiveTile {
         locked = locked,
         friendsOnly = audience == "friends",
         coverUrl = coverUrl,
+        frameUrl = host.frameUrl,
+        frameMime = host.frameMime,
         hostLevel = host.receiverLevel,
         pk = this.pk != null,
+        pinned = pinned,
     )
 }
 

@@ -10,6 +10,8 @@ data class BannerData(
     val title: String,
     val description: String,
     val imageKey: String,
+    /** Optional MP4 clip, currently used only for the pre-sign-in promo. '' = none. */
+    val videoKey: String,
     val placement: String,
     val sortOrder: Int,
 ) {
@@ -19,6 +21,7 @@ data class BannerData(
             title = json.str("title"),
             description = json.str("description"),
             imageKey = json.str("image_key"),
+            videoKey = json.str("video_key"),
             placement = json.str("placement"),
             sortOrder = json.optInt("sort_order", 0),
         )

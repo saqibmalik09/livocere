@@ -154,7 +154,9 @@ fun MyAvatar(
             val selfId = if (Xani.isReady) Xani.session.lastKnownUser?.id ?: 0L else 0L
             if (selfId != 0L) {
                 val frames by FrameStore.frames.collectAsState()
-                frames[selfId]?.takeIf { it.url.isNotEmpty() }?.let { AvatarFrame(it.url, it.mime, size) }
+                val entrances by FrameStore.entranceAssets.collectAsState()
+                frames[selfId]?.takeIf { it.url.isNotEmpty() && it.url !in entrances }
+                    ?.let { AvatarFrame(it.url, it.mime, size) }
             }
         }
         if (onPick != null) {

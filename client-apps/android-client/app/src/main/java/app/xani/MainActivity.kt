@@ -11,6 +11,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import app.xani.i18n.AppLang
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -96,7 +99,11 @@ class MainActivity : ComponentActivity() {
             // Xani.init) so the first frame already carries it; a refresh that
             // renames or re-logos the app recomposes every branded surface.
             val brand by BrandStore.brand.collectAsState()
-            CompositionLocalProvider(LocalBrand provides brand) {
+            val lang by AppLang.current.collectAsState()
+            CompositionLocalProvider(
+                LocalBrand provides brand,
+                LocalLayoutDirection provides if (AppLang.rtl(lang)) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            ) {
                 XaniTheme {
                     // Outermost: a retired build is walled off above everything,
                     // including the sign-in sheet, and cannot be navigated past.

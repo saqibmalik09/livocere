@@ -30,12 +30,14 @@ import java.util.concurrent.Executors
 /**
  * One looping feed clip on a hardware surface.
  *
- * Lifecycle: the player prepares as soon as the page is composed — the pager keeps
- * one neighbour composed, so the next clip has buffered before the swipe lands —
- * and starts only when [playing] is true. The poster underneath stays visible
- * until the decoder reports its first rendered frame, so there is never a black
- * flash and never a spinner. Everything blocking (prepare, release) runs on a
- * single background executor; the UI thread only flips flags.
+ * Lifecycle: the player prepares as soon as this composable mounts — the feed
+ * pager mounts it for the settled card and the next one only (≤2 players), so
+ * the upcoming clip buffers before the swipe lands — and starts only when
+ * [playing] is true. Further composed neighbours rely on the poster. The poster
+ * underneath stays visible until the decoder reports its first rendered frame,
+ * so there is never a black flash and never a spinner. Everything blocking
+ * (prepare, release) runs on a single background executor; the UI thread only
+ * flips flags.
  */
 @Composable
 fun FeedVideo(

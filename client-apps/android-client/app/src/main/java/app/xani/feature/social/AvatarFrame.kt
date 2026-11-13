@@ -51,6 +51,25 @@ object FrameStore {
     private val _badges = MutableStateFlow<Map<Long, Frame>>(emptyMap())
     val badges: StateFlow<Map<Long, Frame>> = _badges.asStateFlow()
 
+    /**
+     * The entry this account plays on go-live and on room entry. Not a frame:
+     * profile avatars never draw it.
+     */
+    data class EntranceWear(
+        val url: String,
+        val mime: String,
+        val durationMs: Int,
+        val soundKey: String,
+        /** The room already announces kind "entrance"; this device must not play it twice. */
+        val serverAnnounced: Boolean,
+    )
+
+    private val _entranceAssets = MutableStateFlow<Set<String>>(emptySet())
+    val entranceAssets: StateFlow<Set<String>> = _entranceAssets.asStateFlow()
+
+    private val _entranceWear = MutableStateFlow<EntranceWear?>(null)
+    val entranceWearFlow: StateFlow<EntranceWear?> = _entranceWear.asStateFlow()
+
     private var prefs: SharedPreferences? = null
 
     /** One cheap SharedPreferences read at process start; safe to call twice. */
@@ -58,9 +77,67 @@ object FrameStore {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences("xani.worn", Context.MODE_PRIVATE)
         prefs = p
+        val keys = loadEntranceKeys(p)
+        _entranceAssets.value = keys
+        _entranceWear.value = loadWear(p)
         // What the network taught this session already wins over the disk copy.
-        _frames.update { fresh -> load(p, "frames") + fresh }
+        // An entry asset saved into the frame slot is not a frame.
+        _frames.update { fresh ->
+            val loaded = load(p, "frames").mapValues { (_, f) ->
+                if (f.url.isNotEmpty() && f.url in keys) Frame("", "") else f
+            }
+            loaded + fresh
+        }
         _badges.update { fresh -> load(p, "badges") + fresh }
+    }
+
+    /** True when [url] is an entrance effect, so a profile ring must not draw it. */
+    fun isEntranceAsset(url: String): Boolean = url.isNotEmpty() && url in _entranceAssets.value
+
+    fun entranceWear(): EntranceWear? = _entranceWear.value
+
+    /** Remember entrance assets so a later profile read cannot wear them as a frame. */
+    fun noteEntrances(urls: Iterable<String>) {
+        val add = ArrayList<String>(4)
+        for (u in urls) if (u.isNotEmpty()) add.add(u)
+        if (add.isEmpty()) return
+        val before = _entranceAssets.value
+        if (add.all { it in before }) return
+        val next = LinkedHashSet(before)
+        next.addAll(add)
+        while (next.size > 128) {
+            val it = next.iterator()
+            if (!it.hasNext()) break
+            it.next()
+            it.remove()
+        }
+        if (next == before) return
+        _entranceAssets.value = next
+        saveEntranceKeys(next)
+    }
+
+    /**
+     * A frame or badge that was once remembered as an entry is a frame or badge.
+     * Drop those keys so the profile ring and the name badge can draw them.
+     */
+    fun releaseEntrances(urls: Iterable<String>) {
+        val drop = HashSet<String>(4)
+        for (u in urls) if (u.isNotEmpty()) drop.add(u)
+        if (drop.isEmpty()) return
+        val before = _entranceAssets.value
+        if (drop.none { it in before }) return
+        val next = LinkedHashSet(before)
+        next.removeAll(drop)
+        if (next == before) return
+        _entranceAssets.value = next
+        saveEntranceKeys(next)
+    }
+
+    fun setEntranceWear(wear: EntranceWear?) {
+        val next = wear?.takeIf { it.url.isNotEmpty() }
+        if (_entranceWear.value == next) return
+        _entranceWear.value = next
+        saveWear(next)
     }
 
     /**
@@ -69,6 +146,16 @@ object FrameStore {
      */
     fun learn(id: Long, url: String, mime: String) {
         if (id == 0L) return
+        // An entry is not an avatar frame. Keep the real ring if one is already
+        // stored; never write the entry asset into the frame slot.
+        if (url.isNotEmpty() && isEntranceAsset(url)) {
+            val cur = _frames.value[id]
+            if (cur != null && cur.url.isNotEmpty() && !isEntranceAsset(cur.url)) return
+            if (cur == null || cur.url.isEmpty()) return
+            _frames.update { it + (id to Frame("", "")) }
+            save("frames", _frames.value)
+            return
+        }
         val cur = _frames.value[id]
         if (cur != null && cur.url == url && cur.mime == mime) return
         _frames.update { it + (id to Frame(url, mime)) }
@@ -87,6 +174,8 @@ object FrameStore {
     fun signedOut() {
         _frames.value = emptyMap()
         _badges.value = emptyMap()
+        _entranceAssets.value = emptySet()
+        _entranceWear.value = null
         prefs?.edit()?.clear()?.apply()
     }
 
@@ -101,6 +190,43 @@ object FrameStore {
         }
         p.edit().putString(key, arr.toString()).apply()
     }
+
+    private fun saveEntranceKeys(keys: Set<String>) {
+        val p = prefs ?: return
+        val arr = JSONArray()
+        for (k in keys) arr.put(k)
+        p.edit().putString("entrance_assets", arr.toString()).apply()
+    }
+
+    private fun loadEntranceKeys(p: SharedPreferences): Set<String> = runCatching {
+        val arr = JSONArray(p.getString("entrance_assets", "") ?: "")
+        val out = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i)
+            if (s.isNotEmpty()) out.add(s)
+        }
+        out
+    }.getOrDefault(emptySet())
+
+    private fun saveWear(wear: EntranceWear?) {
+        val p = prefs ?: return
+        if (wear == null) {
+            p.edit().remove("entrance_wear").apply()
+            return
+        }
+        val arr = JSONArray().put(wear.url).put(wear.mime).put(wear.durationMs).put(wear.soundKey)
+            .put(if (wear.serverAnnounced) 1 else 0)
+        p.edit().putString("entrance_wear", arr.toString()).apply()
+    }
+
+    private fun loadWear(p: SharedPreferences): EntranceWear? = runCatching {
+        val raw = p.getString("entrance_wear", "") ?: return@runCatching null
+        if (raw.isEmpty()) return@runCatching null
+        val arr = JSONArray(raw)
+        val url = arr.optString(0)
+        if (url.isEmpty()) null
+        else EntranceWear(url, arr.optString(1), arr.optInt(2), arr.optString(3), arr.optInt(4) == 1)
+    }.getOrNull()
 
     private fun load(p: SharedPreferences, key: String): Map<Long, Frame> = runCatching {
         val arr = JSONArray(p.getString(key, "") ?: "")

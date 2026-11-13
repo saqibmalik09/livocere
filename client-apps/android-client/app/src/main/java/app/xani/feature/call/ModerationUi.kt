@@ -451,6 +451,8 @@ internal fun LiveChatReactOverlay(
                 likeLabel = copy.t(Copy.LiveSentLike),
                 enterLabel = copy.t(Copy.LiveEnteredRoom),
                 leaveLabel = copy.t(Copy.LiveLeftRoom),
+                giftLabel = { gift, to -> copy.t(Copy.LiveGiftSentLine, "gift" to gift, "to" to to) },
+                stickerLabel = { to -> copy.t(Copy.LiveStickerSentLine, "to" to to) },
             )
             Pill(copy.t(Copy.LiveViewProfile), Modifier.fillMaxWidth().padding(top = rdp(10)), fill = Color.White.copy(alpha = 0.08f), outline = Color.White.copy(alpha = 0.16f)) {
                 onClose(); onUser()

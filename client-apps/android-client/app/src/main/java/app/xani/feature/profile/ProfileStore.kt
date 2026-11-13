@@ -78,10 +78,12 @@ enum class ProfileRoute {
     Home,
     Edit,
     Settings,
+    Language,
     Password,
     Stats,
     Visits,
     Frames,
+    Nobel,
     GiftRecord,
     Transactions,
     Withdraw,
@@ -89,6 +91,9 @@ enum class ProfileRoute {
     Recharge,
     SellerHub,
     CoinSellers,
+    Transfer,
+    Exchange,
+    PaidContact,
     Share,
     Notifications,
     Blocked,
@@ -98,8 +103,10 @@ enum class ProfileRoute {
     Roles,
     Moderation,
     FindFriends,
+    DeleteAccount,
     MyLive,
     MyRewards,
+    Liked,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */
@@ -165,6 +172,8 @@ data class ProfileSnapshot(
     val avatarUrl: String,
     val following: String,
     val followers: String,
+    /** Mutual follows, as the header shows it. Missing on an old payload is "0". */
+    val friends: String = "0",
     /** People who opened this profile, as the header shows it ("1.2K"). */
     val profileViews: String,
     /** Lifetime gifting: what this account has sent, and what it has taken in. */
@@ -571,6 +580,7 @@ object ProfileStore {
                 usernameCooldownDays = data.usernameCooldownDays,
                 followers = compact(data.followers.toLong()),
                 following = compact(data.following.toLong()),
+                friends = compact(data.friends.toLong()),
                 profileViews = compact(data.profileViews),
                 // What gifting has moved over the account's life — the same two
                 // numbers the sender and receiver levels are cut from.
@@ -716,6 +726,7 @@ private val Seed = ProfileSnapshot(
     avatarUrl = "",
     following = "0",
     followers = "0",
+    friends = "0",
     profileViews = "0",
     sending = "0",
     receiving = "0",

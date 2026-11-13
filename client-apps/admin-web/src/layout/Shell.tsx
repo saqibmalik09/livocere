@@ -182,7 +182,9 @@ const NAV: NavEntry[] = [
     label: 'Organization',
     children: [
       { to: '/approvals', label: 'Approvals', anyOf: ['requests.approve', 'requests.view'], badge: 'approvals' },
-      { to: '/faces', label: 'Face verification', perm: 'faces.review' },
+      // Same people as Approvals: faces.review (preferred) or requests.approve
+      // (older grants / before migration 00101 backfill).
+      { to: '/faces', label: 'Face verification', anyOf: ['faces.review', 'requests.approve'] },
       { to: '/legacy-roles', label: 'Legacy roles', anyOf: LEGACY_ROLES_PERMS, badge: 'legacy' },
       { to: '/members', label: 'Members', perm: 'memberships.view' },
       { to: '/roles', label: 'Roles', perm: 'roles.view' },

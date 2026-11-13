@@ -110,6 +110,24 @@ object ImageLoader {
         if (inflight.putIfAbsent(t.k, t) == null) prefetchLane.trySend(t)
     }
 
+    /**
+     * Warms a URL on the visible lane — same priority as on-screen cells.
+     * Used for the next few feed posters on cold start so cards 2–3 are not
+     * starved behind the first clip's MediaPlayer download. Callers must keep
+     * the burst bounded (feed warms a fixed ahead window); never a free-for-all.
+     */
+    fun preload(url: String, maxEdge: Int) {
+        if (url.isEmpty() || cached(url, maxEdge) != null) return
+        val k = key(url, maxEdge)
+        val mine = Task(url, maxEdge, k)
+        val prior = inflight.putIfAbsent(k, mine)
+        if (prior != null) {
+            if (!prior.started.get()) visibleLane.trySend(prior)
+            return
+        }
+        visibleLane.trySend(mine)
+    }
+
     /** Resolves a URL the user is looking at right now. */
     suspend fun load(url: String, maxEdge: Int): Bitmap? {
         if (url.isEmpty()) return null

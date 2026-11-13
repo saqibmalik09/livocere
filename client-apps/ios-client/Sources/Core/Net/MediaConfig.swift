@@ -40,6 +40,8 @@ final class MediaConfig {
     private(set) var maxVideoBytes: Int64 = 500 << 20
     private(set) var maxImageBytes: Int64 = 500 << 20
     private(set) var maxCaption = 2200
+    /// Dashboard role ids that may leave a live without closing it. Empty = nobody.
+    private(set) var keepOpenRoleIds: [Int] = []
 
     private let defaults = UserDefaults.standard
     private let keyBase = "xani.media.base"
@@ -99,6 +101,7 @@ final class MediaConfig {
         maxVideoBytes = Int64(cfg.maxVideoMb) << 20
         maxImageBytes = Int64(cfg.maxImageMb) << 20
         maxCaption = cfg.maxCaption
+        keepOpenRoleIds = cfg.keepOpenRoleIds
         defaults.set(baseURL, forKey: keyBase)
         defaults.set(cfg.maxVideoSeconds, forKey: keyVideoSec)
         defaults.set(cfg.maxVideoMb, forKey: keyVideoMb)

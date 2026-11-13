@@ -25,20 +25,19 @@ import java.util.Locale
 
 /**
  * Keeps a host's (or on-stage co-host's) capture alive while they leave the
- * app, and names the end when the task is swiped away. Android 14+ kills
- * background camera/mic without a typed foreground service; this is it. It
- * carries no live logic: it mirrors [LiveSession.state] into one ongoing
- * notification and stops itself when the person is no longer on stage.
+ * app. Android 14+ kills background camera/mic without a typed foreground
+ * service; this is it. It carries no live logic: it mirrors [LiveSession.state]
+ * into one ongoing notification and stops itself when the person is no longer
+ * on stage.
  *
  * Verified time is the server's, so the notification refreshes on each ack
  * (every heartbeat), never on a one-second timer — a background clock would
  * only drain the battery to show the same number.
  *
- * Why the room id is persisted: `onTaskRemoved` fires when the user swipes
- * the task, and the end request goes out from there — but a process the OS
- * kills outright gets no callback at all. The next launch finds the id and
- * ends the room as `app_closed`; the server stopped the clock at the last
- * heartbeat + allowance regardless, this only labels the record truthfully.
+ * Sticky host session: room id + client_id are persisted so a process the OS
+ * kills (or a task swipe) does **not** end the live. The next launch resumes
+ * as host with the same client_id; only an explicit End / X clears the sticky
+ * row and calls liveEnd.
  */
 class LiveHostService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -77,16 +76,16 @@ class LiveHostService : Service() {
     }
 
     /**
-     * The user swiped the app away while on air. The host's room ends as
-     * `app_closed`; a co-host stands. The process may die within seconds, so
-     * the request goes out immediately and nothing waits on it.
+     * The user swiped the app away while on air. Co-hosts stand (they are not
+     * the room owner). The host's room stays open — sticky prefs keep the
+     * client_id so the next launch resumes as host. Ending is only End Live.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         runFeature(Unit) {
             val ui = LiveSession.state.value
             when {
                 ui == null || ui.over -> Unit
-                ui.role == LiveRole.Host -> LiveSession.endLive("app_closed")
+                ui.role == LiveRole.Host -> Unit // sticky host: do not endLive
                 ui.onStage -> LiveSession.leave()
             }
         }
@@ -146,6 +145,27 @@ class LiveHostService : Service() {
             .build()
     }
 
+    /**
+     * Sticky host row left from a kill / swipe; empty [roomId] when none.
+     * Nested on the service (not the companion) so [LiveSession] can resolve
+     * `LiveHostService.StickyHost`.
+     */
+    data class StickyHost(
+        val roomId: Long = 0L,
+        val clientId: String = "",
+        val kind: String = "video",
+        val title: String = "",
+        val video: Boolean = true,
+        val seats: Int = 0,
+        val audience: String = "public",
+        val coverUrl: String = "",
+        val tint: String = "",
+        val requests: Boolean = true,
+        val password: String = "",
+    ) {
+        val present: Boolean get() = roomId != 0L && clientId.isNotEmpty()
+    }
+
     companion object {
         /** Minimum-importance channel: no sound, no peek, collapsed in the shade. */
         private const val CHANNEL = "live_quiet"
@@ -153,15 +173,28 @@ class LiveHostService : Service() {
         private const val NOTIFICATION_ID = 4202
         private const val PREFS = "xani.live"
         private const val KEY_HOSTING = "hosting_room"
+        private const val KEY_CLIENT = "hosting_client"
+        private const val KEY_KIND = "hosting_kind"
+        private const val KEY_TITLE = "hosting_title"
+        private const val KEY_VIDEO = "hosting_video"
+        private const val KEY_SEATS = "hosting_seats"
+        private const val KEY_AUDIENCE = "hosting_audience"
+        private const val KEY_COVER = "hosting_cover"
+        private const val KEY_TINT = "hosting_tint"
+        private const val KEY_REQUESTS = "hosting_requests"
+        private const val KEY_PASSWORD = "hosting_password"
 
         /**
-         * Start (or keep) the service for the person now on stage. [roomId]
-         * is persisted for the host only (non-zero): it is the room to end
-         * as `app_closed` if the process dies without a callback.
+         * Start (or keep) the service for the person now on stage. [sticky]
+         * is persisted for the host only: room + client_id so a kill resumes
+         * the same go-live instead of ending it.
          */
-        fun ensureRunning(context: Context, roomId: Long) = runFeature(Unit) {
+        fun ensureRunning(context: Context, roomId: Long, sticky: StickyHost? = null) = runFeature(Unit) {
             val app = context.applicationContext
-            if (roomId != 0L) {
+            if (sticky != null && sticky.roomId != 0L && sticky.clientId.isNotEmpty()) {
+                saveSticky(app, sticky)
+            } else if (roomId != 0L) {
+                // Legacy path: keep the room id; client_id may already be on disk.
                 app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_HOSTING, roomId).apply()
             }
             ensureChannel(app)
@@ -172,15 +205,56 @@ class LiveHostService : Service() {
         /** The room ended on purpose (or the server ended it): forget it. */
         fun clearHostingRoom(context: Context) = runFeature(Unit) {
             val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            if (p.contains(KEY_HOSTING)) p.edit().remove(KEY_HOSTING).apply()
+            p.edit()
+                .remove(KEY_HOSTING)
+                .remove(KEY_CLIENT)
+                .remove(KEY_KIND)
+                .remove(KEY_TITLE)
+                .remove(KEY_VIDEO)
+                .remove(KEY_SEATS)
+                .remove(KEY_AUDIENCE)
+                .remove(KEY_COVER)
+                .remove(KEY_TINT)
+                .remove(KEY_REQUESTS)
+                .remove(KEY_PASSWORD)
+                .apply()
         }
 
-        /** A room left over from a dead process, cleared on read; 0 when none. */
-        fun takeHostingRoom(context: Context): Long = runFeature(0L) {
+        /** Peek without clearing — My / Recent and attach use this. */
+        fun peekSticky(context: Context): StickyHost = runFeature(StickyHost()) {
             val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val id = p.getLong(KEY_HOSTING, 0L)
-            if (id != 0L) p.edit().remove(KEY_HOSTING).apply()
-            id
+            StickyHost(
+                roomId = p.getLong(KEY_HOSTING, 0L),
+                clientId = p.getString(KEY_CLIENT, "").orEmpty(),
+                kind = p.getString(KEY_KIND, "video").orEmpty().ifBlank { "video" },
+                title = p.getString(KEY_TITLE, "").orEmpty(),
+                video = p.getBoolean(KEY_VIDEO, true),
+                seats = p.getInt(KEY_SEATS, 0),
+                audience = p.getString(KEY_AUDIENCE, "public").orEmpty().ifBlank { "public" },
+                coverUrl = p.getString(KEY_COVER, "").orEmpty(),
+                tint = p.getString(KEY_TINT, "").orEmpty(),
+                requests = p.getBoolean(KEY_REQUESTS, true),
+                password = p.getString(KEY_PASSWORD, "").orEmpty(),
+            )
+        }
+
+        /** @deprecated Use [peekSticky]; kept so older call sites compile during edit. */
+        fun takeHostingRoom(context: Context): Long = peekSticky(context).roomId
+
+        private fun saveSticky(app: Context, sticky: StickyHost) {
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putLong(KEY_HOSTING, sticky.roomId)
+                .putString(KEY_CLIENT, sticky.clientId)
+                .putString(KEY_KIND, sticky.kind)
+                .putString(KEY_TITLE, sticky.title)
+                .putBoolean(KEY_VIDEO, sticky.video)
+                .putInt(KEY_SEATS, sticky.seats)
+                .putString(KEY_AUDIENCE, sticky.audience)
+                .putString(KEY_COVER, sticky.coverUrl)
+                .putString(KEY_TINT, sticky.tint)
+                .putBoolean(KEY_REQUESTS, sticky.requests)
+                .putString(KEY_PASSWORD, sticky.password)
+                .apply()
         }
 
         private fun ensureChannel(context: Context) {

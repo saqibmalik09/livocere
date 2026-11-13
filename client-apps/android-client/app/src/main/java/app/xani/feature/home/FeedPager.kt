@@ -103,6 +103,10 @@ internal fun FeedPager(
     onFollow: (String) -> Unit,
     onPage: (Int) -> Unit,
     onComments: (FeedPost) -> Unit,
+    /** The gift button: open the quiet gift sheet for this post's creator. */
+    onGift: (FeedPost) -> Unit,
+    /** The share arrow: system share sheet + the server's share counter. */
+    onShare: (FeedPost) -> Unit,
     onSound: (FeedPost) -> Unit,
     /** The picture or the handle was tapped: open that account's profile. */
     onOpenProfile: (FeedPost) -> Unit = {},
@@ -125,18 +129,26 @@ internal fun FeedPager(
     VerticalPager(
         state = pagerState,
         modifier = Modifier.fillMaxSize(),
+        // Mid/High keep two neighbours composed so the 2nd and 3rd covers are
+        // already decoding on first open; Low keeps one. Players stay capped
+        // below (current + next only) — composition ≠ MediaPlayer count.
         beyondViewportPageCount = if (active) device.pagerNeighbours else 0,
         userScrollEnabled = active && !holding,
         key = { posts[it].id },
     ) { page ->
         val post = posts[page]
         val isLiked = post.id in liked
+        val settled = pagerState.settledPage
+        // At most two players: the card on screen and the one about to land.
+        // Further composed neighbours show the poster only (already warmed).
+        val prepareVideo = page == settled || page == settled + 1
         FeedPage(
             post = post,
             liked = isLiked,
             saved = post.id in saved,
             followed = post.creator.handle in followed,
-            playing = active && !paused && page == pagerState.settledPage,
+            playing = active && !paused && page == settled,
+            prepareVideo = prepareVideo,
             paused = paused,
             holding = holding,
             muted = muted,
@@ -170,6 +182,8 @@ internal fun FeedPager(
             onSave = { onSave(post.id) },
             onFollow = { onFollow(post.creator.handle) },
             onComments = { onComments(post) },
+            onGift = { onGift(post) },
+            onShare = { onShare(post) },
             onSound = { onSound(post) },
             onOpenProfile = { onOpenProfile(post) },
         )
@@ -183,6 +197,8 @@ private fun FeedPage(
     saved: Boolean,
     followed: Boolean,
     playing: Boolean,
+    /** Current or next card — mount a player; further neighbours use the poster. */
+    prepareVideo: Boolean,
     paused: Boolean,
     holding: Boolean,
     muted: Boolean,
@@ -199,6 +215,8 @@ private fun FeedPage(
     onSave: () -> Unit,
     onFollow: () -> Unit,
     onComments: () -> Unit,
+    onGift: () -> Unit,
+    onShare: () -> Unit,
     onSound: () -> Unit,
     onOpenProfile: () -> Unit,
 ) {
@@ -234,7 +252,7 @@ private fun FeedPage(
                 )
             },
     ) {
-        Poster(post, playing = playing, muted = muted)
+        Poster(post, playing = playing, prepareVideo = prepareVideo, muted = muted)
         if (dimAlpha > 0f) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = dimAlpha }.background(Color.Black))
         }
@@ -301,7 +319,8 @@ private fun FeedPage(
                 .padding(end = rdp(10), bottom = bottomReserve + rdp(24))
                 .graphicsLayer { alpha = chromeAlpha },
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(rdp(20)),
+            // Six actions share the rail now; tighter rhythm keeps them all on screen.
+            verticalArrangement = Arrangement.spacedBy(rdp(4)),
         ) {
             Box(Modifier.padding(bottom = rdp(4))) {
                 Box(
@@ -363,13 +382,15 @@ private fun FeedPage(
                 }
             }
             Action(label = post.comments, onClick = onComments) { CommentIcon() }
+            // Gift the creator: a quiet sheet, no on-screen animation.
+            Action(label = "", onClick = onGift) { GiftIcon() }
             Action(
                 label = post.saves,
                 active = saved,
                 activeColor = Color(0xFFFBBF24),
                 onClick = onSave,
             ) { BookmarkIcon(saved) }
-            Action(label = post.shares, onClick = { }) { ShareIcon() }
+            Action(label = post.shares, onClick = onShare) { ShareIcon() }
             if (post.sound.isNotEmpty()) {
                 SoundDisc(
                     spinning = playing && !muted && !reduceMotion && !holding,
@@ -572,7 +593,7 @@ private fun SpeakerGlyph(muted: Boolean) {
  * landscape clip or a square photo is never cropped or stretched.
  */
 @Composable
-private fun Poster(post: FeedPost, playing: Boolean, muted: Boolean) {
+private fun Poster(post: FeedPost, playing: Boolean, prepareVideo: Boolean, muted: Boolean) {
     val color = Color(post.creator.color)
     Box(
         Modifier
@@ -619,7 +640,9 @@ private fun Poster(post: FeedPost, playing: Boolean, muted: Boolean) {
                             fontSizeOverride = 96f,
                         )
                     }
-                    if (post.kind == FeedKind.Video && post.videoUrl.isNotEmpty()) {
+                    // Player only for current + next (≤2). Extra composed pages
+                    // keep the poster so a cold-start swipe is never a blank card.
+                    if (prepareVideo && post.kind == FeedKind.Video && post.videoUrl.isNotEmpty()) {
                         FeedVideo(
                             url = post.videoUrl,
                             playing = playing,
@@ -662,12 +685,15 @@ private fun Action(
         verticalArrangement = Arrangement.spacedBy(rdp(4)),
     ) {
         icon()
-        XaniText(
-            text = label,
-            style = Type.LabelBold,
-            color = if (active) activeColor else Color.White,
-            fontSizeOverride = 12f,
-        )
+        // No label (the gift button) → no empty text line stretching the rail.
+        if (label.isNotEmpty()) {
+            XaniText(
+                text = label,
+                style = Type.LabelBold,
+                color = if (active) activeColor else Color.White,
+                fontSizeOverride = 12f,
+            )
+        }
     }
 }
 
@@ -707,6 +733,25 @@ private fun BookmarkIcon(saved: Boolean) {
         ),
         viewport = 26f,
         modifier = Modifier.size(rdp(26), rdp(30)),
+    )
+}
+
+@Composable
+private fun GiftIcon() {
+    VectorCanvas(
+        shapes = listOf(
+            // Box body
+            VShape.D("M4 11h22v14H4V11z", stroke(Color.White, 1.8f)),
+            // Lid
+            VShape.D("M3 7h24v4H3V7z", stroke(Color.White, 1.8f)),
+            // Ribbon down the middle
+            VShape.D("M15 7v18", stroke(Color.White, 1.8f)),
+            // Bow
+            VShape.D("M15 7C13 7 10.5 6 10.5 4.2 10.5 3 11.6 2.5 12.5 3 14 3.8 15 7 15 7z", stroke(Color.White, 1.8f)),
+            VShape.D("M15 7C17 7 19.5 6 19.5 4.2 19.5 3 18.4 2.5 17.5 3 16 3.8 15 7 15 7z", stroke(Color.White, 1.8f)),
+        ),
+        viewport = 30f,
+        modifier = Modifier.size(rdp(30)),
     )
 }
 

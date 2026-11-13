@@ -61,17 +61,23 @@ fun MatchWindowTo(color: Color) {
 /**
  * Dark glyphs on light surfaces, light glyphs on dark ones. Omit [lightBackground]
  * to follow the device; cinematic screens pass false so they stay dark.
+ * [lightNavigationBars] defaults to the status-bar value; the main tab bar is
+ * always dark, so callers pass false while that bar is showing.
  */
 @Composable
-fun SystemBarIcons(lightBackground: Boolean? = null) {
+fun SystemBarIcons(
+    lightBackground: Boolean? = null,
+    lightNavigationBars: Boolean? = null,
+) {
     val view = LocalView.current
     if (view.isInEditMode) return
     val window = (view.context as? Activity)?.window ?: return
     val light = lightBackground ?: !Colors.isDark
+    val navLight = lightNavigationBars ?: light
     SideEffect {
         WindowCompat.getInsetsController(window, view).apply {
             isAppearanceLightStatusBars = light
-            isAppearanceLightNavigationBars = light
+            isAppearanceLightNavigationBars = navLight
         }
     }
 }

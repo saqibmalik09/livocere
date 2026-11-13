@@ -153,8 +153,8 @@ class AuthApi internal constructor(private val api: ApiClient) {
     )
 
     /**
-     * Post-Google onboarding: name, username, birthday + password so the account
-     * can also sign in with credentials.
+     * Post-Google onboarding: name, username, birthday, password and optional
+     * country so the account can also sign in with credentials.
      */
     suspend fun completeSocialProfile(
         fullName: String,
@@ -162,6 +162,7 @@ class AuthApi internal constructor(private val api: ApiClient) {
         birthday: String,
         newPassword: String,
         confirmPassword: String,
+        country: String = "",
     ): ApiResponse<AccountUser> = api.post(
         "/v1/auth/profile/complete",
         jsonOf(
@@ -170,6 +171,7 @@ class AuthApi internal constructor(private val api: ApiClient) {
             "birthday" to birthday,
             "new_password" to newPassword,
             "confirm_password" to confirmPassword,
+            "country" to country.trim().ifBlank { null },
         ),
         authenticated = true,
     ) { data ->
@@ -182,5 +184,17 @@ class AuthApi internal constructor(private val api: ApiClient) {
     suspend fun resendEmailCode(): ApiResponse<CodeIssued> =
         api.post("/v1/auth/email/resend", JSONObject(), authenticated = true) {
             CodeIssued.from(it)
+        }
+
+    // ─── account deletion ────────────────────────────────────────────────────
+
+    /**
+     * Starts the soft delete. The server revokes every session, so the caller
+     * must sign out afterwards. Signing in again before [AccountDeletion.purgeAt]
+     * cancels the deletion and keeps the account.
+     */
+    suspend fun requestAccountDeletion(): ApiResponse<AccountDeletion> =
+        api.post("/v1/auth/account/deletion", JSONObject(), authenticated = true) {
+            AccountDeletion.from(it)
         }
 }

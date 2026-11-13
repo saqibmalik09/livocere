@@ -601,7 +601,7 @@ function AppRoutes() {
           <Route
             path="faces"
             element={
-              <RequirePerm perm="faces.review">
+              <RequirePerm anyOf={['faces.review', 'requests.approve']}>
                 <FacesPage />
               </RequirePerm>
             }

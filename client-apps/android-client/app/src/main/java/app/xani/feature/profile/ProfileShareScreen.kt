@@ -318,7 +318,9 @@ private fun ShareCard(
         // frame is never cut by a clip.
         val selfId = if (Xani.isReady) Xani.session.lastKnownUser?.id ?: 0L else 0L
         val frames by FrameStore.frames.collectAsState()
-        val framed = selfId != 0L && frames[selfId]?.url?.isNotEmpty() == true
+        val entrances by FrameStore.entranceAssets.collectAsState()
+        val wornUrl = frames[selfId]?.url.orEmpty()
+        val framed = selfId != 0L && wornUrl.isNotEmpty() && wornUrl !in entrances
         Box(
             Modifier
                 .size(rdp(if (framed) 156 else 124))

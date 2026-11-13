@@ -17,11 +17,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import app.xani.core.net.Perm
+import app.xani.core.net.SellerMeData
+import app.xani.core.net.Xani
 import app.xani.feature.main.LocalFeedBottomReserve
+import app.xani.feature.paid.PaidContactGate
+import app.xani.i18n.AppLang
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -41,6 +52,26 @@ internal fun ProfileSettingsScreen(
     } else {
         copy.t(Copy.ProfileActivatePassword)
     }
+    // The gear opens this screen, so the wallet / seller rows the right-hand
+    // drawer offers live here too — behind the same console gates, one cheap
+    // read each. A row the account is not entitled to is never built. The
+    // server enforces all of these regardless of what the app draws.
+    var sellerMe by remember { mutableStateOf<SellerMeData?>(null) }
+    var transferOn by remember { mutableStateOf(false) }
+    var exchangeOn by remember { mutableStateOf(false) }
+    var paidOn by remember { mutableStateOf(PaidContactGate.overview.value?.enabled == true) }
+    LaunchedEffect(Unit) { sellerMe = Xani.sellers.me().value }
+    LaunchedEffect(Unit) {
+        Xani.transfers.me().value?.let { transferOn = it.enabled && it.canSend }
+        Xani.exchange.me().value?.let { exchangeOn = it.enabled && it.canUse }
+    }
+    LaunchedEffect(Unit) { paidOn = PaidContactGate.enabled() == true }
+    // Accounts (capture, mic, warnings, block) and Live (pin, end any) are the
+    // two lanes of the one moderation screen; any of those powers opens it.
+    val canModerate = Xani.session.can(Perm.ModerateUsers) ||
+        Xani.session.can(Perm.ManageCapture) ||
+        Xani.session.can(Perm.PinLive) ||
+        Xani.session.can(Perm.EndAnyLive)
     Column(
         Modifier
             .fillMaxSize()
@@ -70,22 +101,48 @@ internal fun ProfileSettingsScreen(
                 .padding(bottom = rdp(40) + LocalFeedBottomReserve.current),
         ) {
             SettingsGroup(
+                title = copy.t(Copy.ProfileWallet),
+                items = buildList {
+                    add(copy.t(Copy.ProfileBalance) to "balance")
+                    add(copy.t(Copy.BalanceRecharge) to "recharge")
+                    add(copy.t(Copy.TxnTitle) to "txn")
+                    add(copy.t(Copy.WithdrawTitle) to "withdraw")
+                    if (sellerMe?.sellersEnabled == true) add(copy.t(Copy.SellerDrawerList) to "coin_sellers")
+                    if (sellerMe?.isSeller == true) add(copy.t(Copy.SellerDrawerHub) to "seller_hub")
+                    if (transferOn) add(copy.t(Copy.TransferDrawer) to "transfer")
+                    if (exchangeOn) add(copy.t(Copy.ExchangeDrawer) to "exchange")
+                    if (paidOn) add(copy.t(Copy.PaidTitle) to "paid_contact")
+                },
+                onAction = onAction,
+            )
+            if (canModerate) {
+                SettingsGroup(
+                    title = copy.t(Copy.ModTitle),
+                    items = listOf(copy.t(Copy.ModTitle) to "moderation"),
+                    onAction = onAction,
+                )
+            }
+            SettingsGroup(
                 title = copy.t(Copy.ProfileDrawerAccount),
                 items = listOf(
                     copy.t(Copy.ProfileSwitchAccounts) to "switch",
+                    copy.t(Copy.ProfileShare) to "share",
                     passwordLabel to "password",
-                    copy.t(Copy.FindFriendsTitle) to "find_friends",
                 ),
                 onAction = onAction,
             )
             SettingsGroup(
-                title = copy.t(Copy.ProfileWallet),
+                title = copy.t(Copy.ProfileDrawerCreator),
                 items = listOf(
-                    copy.t(Copy.TxnTitle) to "txn",
-                    copy.t(Copy.WithdrawTitle) to "withdraw",
+                    copy.t(Copy.GiftRecordTitle) to "gifting",
+                    copy.t(Copy.MyLiveTitle) to "live",
+                    copy.t(Copy.ProfileIncome) to "rewards",
+                    copy.t(Copy.RolesTitle) to "roles",
                 ),
                 onAction = onAction,
             )
+            // Transaction history and Withdraw moved up into the wallet group at
+            // the top of this screen; they are not repeated here.
             SettingsGroup(
                 title = copy.t(Copy.ProfilePrivacySafety),
                 items = listOf(
@@ -114,9 +171,15 @@ internal fun ProfileSettingsScreen(
                 title = copy.t(Copy.ProfileSupportLegal),
                 items = listOf(
                     copy.t(Copy.ProfileHelpCentre) to "help",
+                    copy.t(Copy.ProfileReportProblem) to "report",
                     copy.t(Copy.ProfileTerms) to "terms",
                     copy.t(Copy.ProfileLocationContacts) to "location",
                 ),
+                onAction = onAction,
+            )
+            SettingsGroup(
+                title = copy.t(Copy.DeleteAccountTitle),
+                items = listOf(copy.t(Copy.DeleteAccountTitle) to "delete_account"),
                 onAction = onAction,
             )
 
@@ -166,6 +229,7 @@ private fun SettingsGroup(
             .clip(RoundedCornerShape(rdp(16)))
             .background(Color.White),
     ) {
+        val lang by AppLang.current.collectAsState()
         items.forEachIndexed { i, (label, key) ->
             Row(
                 Modifier
@@ -175,6 +239,15 @@ private fun SettingsGroup(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 XaniText(label, Type.Label, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.weight(1f))
+                if (key == "language") {
+                    XaniText(
+                        AppLang.label(lang),
+                        Type.Caption,
+                        color = Color(0xFFAAAAAA),
+                        fontSizeOverride = 13f,
+                        modifier = Modifier.padding(end = rdp(8)),
+                    )
+                }
                 ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(16))
             }
             if (i < items.lastIndex) {

@@ -35,11 +35,12 @@ import java.util.Locale
  * Open: the last head page paints from disk before any request, then the network
  * page replaces it. Scroll: the next page is requested while the user is still
  * four cards away, so the pager never waits; posters for the next three cards are
- * warmed into the image cache as each page lands. Interact: like/save flip the
- * card and the count immediately, the server's true count snaps in with the ack,
- * and a failure rolls the card back. A post the user publishes arrives over the
- * live stream and is inserted at the head, so their own upload is in For You the
- * moment the ladder is ready.
+ * preloaded on the visible image lane as each page lands so a cold-start swipe
+ * to card 2–3 already has a cover (MediaPlayer only arms current + next).
+ * Interact: like/save flip the card and the count immediately, the server's true
+ * count snaps in with the ack, and a failure rolls the card back. A post the
+ * user publishes arrives over the live stream and is inserted at the head, so
+ * their own upload is in For You the moment the ladder is ready.
  */
 object FeedRepo {
     private const val PREFS = "xani.feed"
@@ -327,7 +328,10 @@ object FeedRepo {
     private fun warm(items: List<FeedPost>, from: Int) {
         for (i in from until minOf(items.size, from + WARM_AHEAD)) {
             val p = items[i]
-            if (p.posterUrl.isNotEmpty()) ImageLoader.prefetch(p.posterUrl, 1080)
+            // Visible-lane preload: on a first open the first clip's prepare
+            // would otherwise starve prefetch and leave cards 2–3 blank until
+            // the user lands on them. Cap is WARM_AHEAD — never unbounded.
+            if (p.posterUrl.isNotEmpty()) ImageLoader.preload(p.posterUrl, 1080)
         }
     }
 
@@ -375,6 +379,16 @@ object FeedRepo {
     fun likeOn(id: Long) {
         if (_state.value.items.firstOrNull { it.id == id }?.liked == true) return
         react(id, like = true)
+    }
+
+    /**
+     * One share: the card's number moves now. The server counts each person
+     * once per post, so a repeat share is a no-op there and the realtime
+     * counter event squares the figure for everyone.
+     */
+    fun share(id: Long) {
+        patch(id) { p -> p.copy(shareCount = p.shareCount + 1) }
+        scope.launch { Xani.media.share(id) }
     }
 
     private fun react(id: Long, like: Boolean) {
@@ -660,6 +674,9 @@ object FeedRepo {
         val page = runFeature<PostPage?>(null) { PostPage.from(JSONObject(raw)) } ?: return
         val items = page.items.map(::toCard)
         _state.value = State(items = items, cursor = page.next, fromCache = true, loaded = items.isNotEmpty())
+        // Disk→mem for the first covers before the pager paints; no-ops when
+        // the files are already gone (new install / cleared cache).
+        warm(items, 0)
     }
 
     internal fun toCard(p: PostData): FeedPost {

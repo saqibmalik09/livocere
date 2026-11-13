@@ -3,6 +3,7 @@ package app.xani.core.net
 import android.content.Context
 import android.content.SharedPreferences
 import app.xani.BuildConfig
+import app.xani.core.lens.te.TeBeauty
 import app.xani.core.media.AssetCache
 import app.xani.feature.call.PushRegistrar
 import app.xani.ui.brand.BrandStore
@@ -39,6 +40,8 @@ object MediaConfig {
     private const val KEY_TAGLINE = "tagline"
     private const val KEY_USERNAME_DAYS = "username_change_days"
     private const val KEY_GOOGLE_CLIENT = "google_web_client_id"
+    private const val KEY_BEAUTY_URL = "beauty_license_url"
+    private const val KEY_BEAUTY_KEY = "beauty_license_key"
     private const val KEY_AT = "at"
     // Short enough that a dashboard rebrand reaches devices on their next cold
     // start within the half hour; the read is one small public, cached GET.
@@ -128,13 +131,39 @@ object MediaConfig {
     @Volatile
     private var dashboardGoogleClientId: String = ""
 
+    /**
+     * Licence for the third-party beauty SDK, dashboard first and the build's
+     * value as a fallback — same shape as [googleWebClientId]. Cached in prefs
+     * because the camera activates beauty while `/v1/config` is still in
+     * flight; a licence that only arrived after the first frame would leave the
+     * first camera open of every cold start on the in-house path.
+     */
+    val beautyLicenseUrl: String
+        get() = dashboardBeautyUrl.ifEmpty { BuildConfig.TE_LICENSE_URL.trim() }
+
+    /** Pairs with [beautyLicenseUrl]; both must be set for beauty to license. */
+    val beautyLicenseKey: String
+        get() = dashboardBeautyKey.ifEmpty { BuildConfig.TE_LICENSE_KEY.trim() }
+
+    @Volatile
+    private var dashboardBeautyUrl: String = ""
+
+    @Volatile
+    private var dashboardBeautyKey: String = ""
+
     @Volatile
     var firebaseWeb: FirebaseWebConfig? = null
         private set
 
+    /** Application context, for the few consumers notified when a value changes. */
+    @Volatile
+    private var appContext: Context? = null
+
     fun attach(context: Context) {
         if (prefs != null) return
-        val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val app = context.applicationContext
+        appContext = app
+        val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
         baseUrl = p.getString(KEY_BASE, "").orEmpty()
         webBaseUrl = p.getString(KEY_WEB, "").orEmpty()
@@ -149,6 +178,8 @@ object MediaConfig {
         appName = p.getString(KEY_APP_NAME, "").orEmpty()
         tagline = p.getString(KEY_TAGLINE, "").orEmpty()
         dashboardGoogleClientId = p.getString(KEY_GOOGLE_CLIENT, "").orEmpty()
+        dashboardBeautyUrl = p.getString(KEY_BEAUTY_URL, "").orEmpty()
+        dashboardBeautyKey = p.getString(KEY_BEAUTY_KEY, "").orEmpty()
         firebaseWeb = p.getString(KEY_FIREBASE, null)
             ?.takeIf { it.isNotBlank() }
             ?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -253,6 +284,17 @@ object MediaConfig {
         withTimeoutOrNull(FRESHEN_DEADLINE_MS) { refresh() }
     }
 
+    /**
+     * [freshen] off the caller's path, for a tap that already has a usable
+     * value: Google sign-in starts it beside the account picker instead of in
+     * front of it, so the sheet opens now and a client id rotated a minute ago
+     * still lands in time for that tap's retries. The request is blocking IO,
+     * so it must not be a child of the tap — cancelling would not stop it.
+     */
+    fun freshenAsync() {
+        scope.launch { freshen() }
+    }
+
     @Volatile
     private var lastFreshen = 0L
 
@@ -272,6 +314,10 @@ object MediaConfig {
         tagline = cfg.tagline
         if (cfg.appName.isNotBlank()) appName = cfg.appName
         dashboardGoogleClientId = cfg.googleWebClientId.trim()
+        val beautyChanged = cfg.beautyLicenseUrl.trim() != dashboardBeautyUrl ||
+            cfg.beautyLicenseKey.trim() != dashboardBeautyKey
+        dashboardBeautyUrl = cfg.beautyLicenseUrl.trim()
+        dashboardBeautyKey = cfg.beautyLicenseKey.trim()
         if (cfg.firebaseWeb != null) firebaseWeb = cfg.firebaseWeb
         val fbJson = cfg.firebaseWeb?.let {
             JSONObject()
@@ -292,6 +338,8 @@ object MediaConfig {
             ?.putString(KEY_APP_NAME, appName)
             ?.putString(KEY_TAGLINE, tagline)
             ?.putString(KEY_GOOGLE_CLIENT, dashboardGoogleClientId)
+            ?.putString(KEY_BEAUTY_URL, dashboardBeautyUrl)
+            ?.putString(KEY_BEAUTY_KEY, dashboardBeautyKey)
             ?.putInt(KEY_VIDEO_SEC, cfg.maxVideoSeconds)
             ?.putInt(KEY_VIDEO_MB, cfg.maxVideoMb)
             ?.putInt(KEY_IMAGE_MB, cfg.maxImageMb)
@@ -303,6 +351,11 @@ object MediaConfig {
         publishBrand()
         warmBrand()
         if (firebaseWeb != null) PushRegistrar.sync()
+        // A licence pasted (or renewed) on the dashboard starts licensing and
+        // unpacking now, so the next camera open already has beauty rather than
+        // being the open that kicks the work off. Only on a change: this runs on
+        // every config refresh, and the engine's own init is one-shot anyway.
+        if (beautyChanged) appContext?.let(TeBeauty::ensureInit)
     }
 
     private fun warmBrand() {

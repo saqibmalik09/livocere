@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.net.LiveEnterEvent
 import app.xani.feature.call.LiveSession
 import app.xani.feature.social.AssetAnimation
+import app.xani.feature.social.FrameStore
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -34,6 +35,7 @@ import app.xani.ui.theme.rdp
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /** The default hold when the store item sets no duration of its own. */
@@ -63,6 +65,17 @@ private const val ENTRANCE_STALE_MS = 20_000L
 internal fun EntranceOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
     var playing by remember { mutableStateOf<LiveEnterEvent?>(null) }
     LaunchedEffect(roomId) {
+        // An entry the server will not announce (stored under a frame kind)
+        // still plays through this overlay, once. Kind "entrance" arrives on
+        // the stream and is not emitted here as well. Launched after the
+        // previous room's collector is gone, so the replay cannot double.
+        if (roomId != 0L) {
+            launch {
+                FrameStore.entranceWearFlow.collect {
+                    LiveSession.playOwnEntrance(roomId)
+                }
+            }
+        }
         val lane = Channel<LiveEnterEvent>(capacity = 6, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         // The session's replay buffer hands back recent frames on collect;
         // the seen-set makes a frame delivered twice (replay + live, or both

@@ -23,6 +23,7 @@ class Copy(private val lang: String) {
 
     companion object {
         const val TabHome = "tab.home"
+        const val TabFeed = "tab.feed"
         const val TabGames = "tab.games"
         const val TabCreate = "tab.create"
         const val TabInbox = "tab.inbox"
@@ -70,6 +71,9 @@ class Copy(private val lang: String) {
         const val LiveNow = "live.live_now"
         const val LiveCount = "live.count"
         const val LiveFollow = "live.follow"
+        const val LiveRecent = "live.recent"
+        const val LiveNoneRecent = "live.none_recent"
+        const val LiveNoneRecentSub = "live.none_recent_sub"
         const val LiveFollowing = "live.following"
         const val LiveHostMessage = "live.host_message"
         const val LiveHostDiamonds = "live.host_diamonds"
@@ -80,7 +84,6 @@ class Copy(private val lang: String) {
         const val FramesShop = "frames.shop"
         const val FramesBuy = "frames.buy"
         const val FramesActivate = "frames.activate"
-        const val FramesDeactivate = "frames.deactivate"
         const val FramesActive = "frames.active"
         const val FramesExpired = "frames.expired"
         const val FramesPermanent = "frames.permanent"
@@ -101,6 +104,25 @@ class Copy(private val lang: String) {
         const val StoreKindEntrance = "store.kind_entrance"
         const val StoreKindVip = "store.kind_vip"
         const val StoreKindBubbles = "store.kind_bubbles"
+        const val StoreKindCp = "store.kind_cp"
+        const val CpInvite = "cp.invite"
+        const val CpInviteSent = "cp.invite_sent"
+        const val CpAccept = "cp.accept"
+        const val CpDecline = "cp.decline"
+        const val CpCancel = "cp.cancel"
+        const val CpExpired = "cp.expired"
+        const val CpActive = "cp.active"
+        const val CpPendingOut = "cp.pending_out"
+        const val CpPendingIn = "cp.pending_in"
+        const val CpSearchHint = "cp.search_hint"
+        const val CpAlready = "cp.already"
+        const val CpPartnerTaken = "cp.partner_taken"
+        const val CpNeedItem = "cp.need_item"
+        const val CpSelf = "cp.self"
+        const val CpNotFound = "cp.not_found"
+        const val CpNoticeTitle = "cp.notice_title"
+        const val CpIncoming = "cp.incoming"
+        const val CpClosed = "cp.closed"
         const val StoreFree = "store.free"
         const val StoreFreeSub = "store.free_sub"
         const val StoreTabAll = "store.tab_all"
@@ -113,6 +135,37 @@ class Copy(private val lang: String) {
         const val StoreMineEmpty = "store.mine_empty"
         const val StoreShopEmpty = "store.shop_empty"
         const val StoreFreeEmpty = "store.free_empty"
+        const val StoreMall = "store.mall"
+        const val StoreMyProps = "store.my_props"
+        const val StoreSend = "store.send"
+        const val StoreBuy = "store.buy"
+        const val NobelTitle = "nobel.title"
+        const val NobelLevelProps = "nobel.level_props"
+        const val NobelGive = "nobel.give"
+        const val NobelPurchase = "nobel.purchase"
+        const val NobelNotYet = "nobel.not_yet"
+        const val NobelYouAre = "nobel.you_are"
+        const val NobelPerDay = "nobel.per_day"
+        const val NobelPermanent = "nobel.permanent"
+        const val NobelEmpty = "nobel.empty"
+        const val NobelGiveLater = "nobel.give_later"
+        const val NobelFailed = "nobel.failed"
+        const val NobelSlotMedal = "nobel.slot_medal"
+        const val NobelSlotBubble = "nobel.slot_bubble"
+        const val NobelSlotEntry = "nobel.slot_entry"
+        const val NobelSlotAvatar = "nobel.slot_avatar"
+        const val NobelSlotCar = "nobel.slot_car"
+        const val NobelSlotCard = "nobel.slot_card"
+        const val LiveRanking = "live.ranking"
+        const val LiveMall = "live.mall"
+        const val LiveRecommend = "live.recommend"
+        const val LiveMy = "live.my"
+        const val LivePopular = "live.popular"
+        const val LiveParty = "live.party"
+        const val LivePk = "live.pk"
+        const val LiveTopBadge = "live.top_badge"
+        const val LiveNoneMy = "live.none_my"
+        const val LiveNoneMySub = "live.none_my_sub"
         const val LiveEntranceJoined = "live.entrance_joined"
         const val LiveSendGift = "live.send_gift"
         const val LiveGiftsTitle = "live.gifts_title"
@@ -124,7 +177,6 @@ class Copy(private val lang: String) {
         const val LiveGiftNotEnoughTitle = "live.gift_not_enough_title"
         const val LiveGiftNotEnoughBody = "live.gift_not_enough_body"
         const val LiveGiftNotEnoughMultiBody = "live.gift_not_enough_multi_body"
-        const val LiveGiftNotEnoughQtyBody = "live.gift_not_enough_qty_body"
         const val LiveGiftRecipients = "live.gift_recipients"
         const val LiveGiftToOthers = "live.gift_to_others"
         const val LiveGiftFailed = "live.gift_failed"
@@ -132,14 +184,20 @@ class Copy(private val lang: String) {
         const val LiveGiftDismiss = "live.gift_dismiss"
         const val LiveGiftRetry = "live.gift_retry"
         const val LiveGiftTooFast = "live.gift_too_fast"
-        const val LiveGiftTooMany = "live.gift_too_many"
-        const val LiveGiftQtyCustom = "live.gift_qty_custom"
         const val LiveChatSend = "live.chat_send"
         const val LiveGiftEmpty = "live.gift_empty"
         const val LiveGiftLoading = "live.gift_loading"
         const val LiveGiftSentLine = "live.gift_sent_line"
         const val LiveGiftHost = "live.gift_host"
         const val LiveGiftCombo = "live.gift_combo"
+        const val LiveGiftGive = "live.gift_give"
+        const val LiveChatTab = "live.chat_tab"
+        const val LiveGiftTab = "live.gift_tab"
+        const val LiveGiftCatNormal = "live.gift_cat_normal"
+        const val LiveGiftCatLive = "live.gift_cat_live"
+        const val LiveGiftCatEvent = "live.gift_cat_event"
+        const val LiveGiftCatLucky = "live.gift_cat_lucky"
+        const val LiveGiftCatSvip = "live.gift_cat_svip"
         const val LiveGiftLuckyHint = "live.gift_lucky_hint"
         const val LiveGiftLocked = "live.gift_locked"
         const val LiveGiftLockedTitle = "live.gift_locked_title"
@@ -165,7 +223,6 @@ class Copy(private val lang: String) {
         const val GiftingShow = "gifting.show"
         const val GiftingLive = "gifting.live"
         const val GiftingCashback = "gifting.cashback"
-        const val GiftingLuckyWon = "gifting.lucky_won"
         const val LiveStickers = "live.stickers"
         const val LiveStickerTo = "live.sticker_to"
         const val LiveStickerSentLine = "live.sticker_sent_line"
@@ -356,7 +413,7 @@ class Copy(private val lang: String) {
         const val SellerStatusResolved = "seller.status_resolved"
         const val SellerStatusDismissed = "seller.status_dismissed"
 
-        // Transfers (user → user)
+        // Transfers (user → user, rule-gated)
         const val TransferTitle = "transfer.title"
         const val TransferDrawer = "transfer.drawer"
         const val TransferTabSend = "transfer.tab_send"
@@ -385,12 +442,12 @@ class Copy(private val lang: String) {
         const val TransferNoDisputes = "transfer.no_disputes"
         const val TransferDisputeTitle = "transfer.dispute_title"
 
-        // Exchange (user ↔ system)
+        // Exchange (user ↔ system conversion)
         const val ExchangeTitle = "exchange.title"
         const val ExchangeDrawer = "exchange.drawer"
         const val ExchangeTabConvert = "exchange.tab_convert"
         const val ExchangeTabHistory = "exchange.tab_history"
-        const val ExchangePair = "exchange.pair"
+        const val ExchangePairLabel = "exchange.pair"
         const val ExchangeAmount = "exchange.amount"
         const val ExchangeAmountHint = "exchange.amount_hint"
         const val ExchangeRateLine = "exchange.rate_line"
@@ -417,6 +474,7 @@ class Copy(private val lang: String) {
         const val LbMembers = "lb.members"
         const val LbJoin = "lb.join"
         const val LbEmpty = "lb.empty"
+        const val LbCountdown = "lb.countdown"
 
         // Post gift sheet (gift button on a feed post → its creator)
         const val PostGiftTitle = "post.gift_title"
@@ -427,9 +485,11 @@ class Copy(private val lang: String) {
         const val PostGiftEmpty = "post.gift_empty"
         const val PostShareBody = "post.share_body"
 
-        // Leaderboard: top creators tab
+        // Leaderboard: top creators / top gamers tabs
         const val LbCreators = "lb.creators"
         const val LbViews = "lb.views"
+        const val LbGamers = "lb.gamers"
+        const val LbCp = "lb.cp"
 
         // Creator rewards (profile → Rewards → Creator)
         const val CreatorTabLive = "creator.tab_live"
@@ -456,6 +516,20 @@ class Copy(private val lang: String) {
         const val LiveShareLinkPending = "live.share_link_pending"
         const val LiveShareBody = "live.share_body"
         const val LiveShareBodyHost = "live.share_body_host"
+        const val LiveClearChat = "live.clear_chat"
+        const val LiveClearChatSub = "live.clear_chat_sub"
+        const val LiveMusic = "live.music"
+        const val LiveMusicPick = "live.music_pick"
+        const val LiveMusicPlaying = "live.music_playing"
+        const val LiveMusicStop = "live.music_stop"
+        const val LiveMusicPause = "live.music_pause"
+        const val LiveMusicResume = "live.music_resume"
+        const val LiveMusicLoop = "live.music_loop"
+        const val LiveMusicVolume = "live.music_volume"
+        const val LiveMusicFailed = "live.music_failed"
+        const val LiveMusicLocal = "live.music_local"
+        const val LiveMusicLibrary = "live.music_library"
+        const val LiveMusicLibraryEmpty = "live.music_library_empty"
         const val LiveClose = "live.close"
         const val LiveCloseSub = "live.close_sub"
         const val LiveCancelStay = "live.cancel_stay"
@@ -479,12 +553,6 @@ class Copy(private val lang: String) {
         const val LiveSummaryWall = "live.summary_wall"
         const val LiveTimeNotCounting = "live.time_not_counting"
         const val LiveTimeCountingNote = "live.time_counting_note"
-        const val LiveKeepOpenOn = "live.keep_open_on"
-        const val LiveKeepOpenOff = "live.keep_open_off"
-        const val LiveKeepOpenForbidden = "live.keep_open_forbidden"
-        const val LiveLeaveOpen = "live.leave_open"
-        const val LiveLeaveOpenSub = "live.leave_open_sub"
-        const val LiveReturnToSeat = "live.return_to_seat"
         const val LiveChannel = "live.channel"
         const val LiveNotifHosting = "live.notif_hosting"
         const val LiveNotifOnStage = "live.notif_on_stage"
@@ -515,6 +583,7 @@ class Copy(private val lang: String) {
         const val MyLiveReasonAppClosed = "mylive.reason_app_closed"
         const val MyLiveReasonMax = "mylive.reason_max"
         const val MyLiveReasonStand = "mylive.reason_stand"
+        const val MyLiveReasonMod = "mylive.reason_mod"
         const val MyLiveReasonOther = "mylive.reason_other"
         const val MyLiveLoadFailed = "mylive.load_failed"
         const val MyLiveOlder = "mylive.older"
@@ -568,21 +637,11 @@ class Copy(private val lang: String) {
         const val RewardsNotEligibleLimit = "rewards.not_eligible_limit"
         const val RewardsNotEligibleNone = "rewards.not_eligible_none"
         const val RewardsNotEligibleTime = "rewards.not_eligible_time"
-        const val RewardsNotEligibleFace = "rewards.not_eligible_face"
-        const val RewardsNotEligibleUnlock = "rewards.not_eligible_unlock"
-        const val RewardsNotEligibleOff = "rewards.not_eligible_off"
-        const val RewardsHudFaceNeeded = "rewards.hud_face_needed"
-        const val RewardsHudFaceNotAdded = "rewards.hud_face_not_added"
         const val RewardsHudNext = "rewards.hud_next"
         const val RewardsHudEarned = "rewards.hud_earned"
         const val RewardsToastAdded = "rewards.toast_added"
         const val RewardsToastClaimable = "rewards.toast_claimable"
         const val RewardsToastPending = "rewards.toast_pending"
-        const val RewardsCampaigns = "rewards.campaigns"
-        const val RewardsCampaignEligible = "rewards.campaign_eligible"
-        const val RewardsCampaignProgress = "rewards.campaign_progress"
-        const val RewardsQualifyingPolicy = "rewards.qualifying_policy"
-        const val RewardsQualifyingReward = "rewards.qualifying_reward"
         const val RewardsLevels = "rewards.levels"
         const val RewardsConditions = "rewards.conditions"
         const val RewardsPendingWhy = "rewards.pending_why"
@@ -627,6 +686,7 @@ class Copy(private val lang: String) {
         const val LiveStageLeave = "live.stage_leave"
         const val LiveStageDenied = "live.stage_denied"
         const val LiveStageDropped = "live.stage_dropped"
+        const val LiveStageLeft = "live.stage_left"
         const val LiveStageFull = "live.stage_full"
         const val LiveStageCoins = "live.stage_coins"
         const val LiveStageSince = "live.stage_since"
@@ -640,7 +700,10 @@ class Copy(private val lang: String) {
         const val LiveSeatsLockAll = "live.seats_lock_all"
         const val LiveSeatsUnlockAll = "live.seats_unlock_all"
         const val LiveSeatTake = "live.seat_take"
+        const val LiveSeatMove = "live.seat_move"
         const val LiveSeatLocked = "live.seat_locked"
+        /** Chair 01 / seat 1: only a host-appointed moderator may sit. */
+        const val LiveSeatModOnly = "live.seat_mod_only"
         const val LiveEndCall = "live.end_call"
         const val LiveMore = "live.more"
         const val LiveViewProfile = "live.view_profile"
@@ -676,6 +739,31 @@ class Copy(private val lang: String) {
         const val LiveModDone = "live.mod_done"
         const val LiveReactMore = "live.react_more"
         const val LiveLikes = "live.likes"
+        /** The card badge on a live a moderator put at the top of the tab. */
+        const val LivePinnedBadge = "live.pinned_badge"
+        /** Shown to the host and to viewers when moderators end a broadcast. */
+        const val LiveEndedByMod = "live.ended_by_mod"
+        // Platform live control (live.pin / live.end_any), in-app.
+        const val LiveCtrlTitle = "livectrl.title"
+        const val LiveCtrlSearchHint = "livectrl.search_hint"
+        const val LiveCtrlEmpty = "livectrl.empty"
+        const val LiveCtrlFailed = "livectrl.failed"
+        const val LiveCtrlWatching = "livectrl.watching"
+        const val LiveCtrlPin = "livectrl.pin"
+        const val LiveCtrlUnpin = "livectrl.unpin"
+        const val LiveCtrlPinned = "livectrl.pinned"
+        const val LiveCtrlEnd = "livectrl.end"
+        const val LiveCtrlEndTitle = "livectrl.end_title"
+        const val LiveCtrlEndNote = "livectrl.end_note"
+        const val LiveCtrlReasonHint = "livectrl.reason_hint"
+        const val LiveCtrlReasonRequired = "livectrl.reason_required"
+        const val LiveCtrlEnded = "livectrl.ended"
+        const val LiveCtrlPinnedDone = "livectrl.pinned_done"
+        const val LiveCtrlUnpinnedDone = "livectrl.unpinned_done"
+        const val LiveCtrlBack = "livectrl.back"
+        /** The two lanes of the in-app moderation screen. */
+        const val ModTabAccounts = "mod.tab_accounts"
+        const val ModTabLive = "mod.tab_live"
         const val StorySeenBy = "story.seen_by"
         const val StoryNoViews = "story.no_views"
         const val StoryViewedYours = "story.viewed_yours"
@@ -781,6 +869,7 @@ class Copy(private val lang: String) {
         const val CreateBeauty = "create.beauty"
         const val CreateLooks = "create.looks"
         const val CreateBackground = "create.background"
+        const val CreateBackgroundPhoto = "create.background_photo"
         const val CreateMasks = "create.masks"
         const val CreateBeautyAuto = "create.beauty_auto"
         const val CreateBeautyGlam = "create.beauty_glam"
@@ -792,6 +881,9 @@ class Copy(private val lang: String) {
         const val CreateBeautyPinkness = "create.beauty_pinkness"
         const val CreateBeautyContrast = "create.beauty_contrast"
         const val CreateBeautyLipPink = "create.beauty_lip_pink"
+
+        // Nothing here for the third-party beauty engine: it ships its own panel
+        // with its own names, already translated, read from its JSON in assets.
         const val CreateEffects = "create.effects"
         const val CreateLensOff = "create.lens_off"
         const val CreateBgBlur = "create.bg_blur"
@@ -844,7 +936,15 @@ class Copy(private val lang: String) {
         const val ProfileVerified = "profile.verified"
         const val ProfileFollowing = "profile.following"
         const val ProfileFollowers = "profile.followers"
+        const val ProfileVisitors = "profile.visitors"
+        const val ProfileFans = "profile.fans"
+        const val ProfileFriends = "profile.friends"
+        const val ProfileCheckNow = "profile.check_now"
+        const val ProfileIncome = "profile.income"
+        const val ProfileUserLevel = "profile.user_level"
+        const val ProfileMedal = "profile.medal"
         const val ProfileLikes = "profile.likes"
+        const val ProfileLike = "profile.like"
         const val ProfileRestricted = "profile.restricted"
         const val ProfileCoins = "profile.coins"
         const val ProfileDiamonds = "profile.diamonds"
@@ -901,6 +1001,8 @@ class Copy(private val lang: String) {
         const val ProfileDrawerLegal = "profile.drawer_legal"
         const val ProfileBalance = "profile.balance"
         const val ProfileWallet = "profile.wallet"
+        /** Just the word, for the profile tile where "Wallet / Coins" will not fit. */
+        const val ProfileWalletShort = "profile.wallet_short"
         const val ProfileTxnHistory = "profile.txn_history"
         const val ProfileCreatorTools = "profile.creator_tools"
         const val ProfileAnalytics = "profile.analytics"
@@ -1051,9 +1153,6 @@ class Copy(private val lang: String) {
         const val RolesUpline = "roles.upline"
         const val RolesLeaveUpline = "roles.leave_upline"
         const val RolesLeaveUplineHint = "roles.leave_upline_hint"
-        const val RolesLeaveRole = "roles.leave_role"
-        const val RolesLeaveRoleHint = "roles.leave_role_hint"
-        const val RolesLeftRole = "roles.left_role"
         const val RolesShiftUpline = "roles.shift_upline"
         const val RolesShiftUplineHint = "roles.shift_upline_hint"
         const val RolesShiftCodePlaceholder = "roles.shift_code_placeholder"
@@ -1115,57 +1214,6 @@ class Copy(private val lang: String) {
         const val RolesFormMin = "roles.form_min"
         const val RolesFormMax = "roles.form_max"
         const val RolesFormFix = "roles.form_fix"
-        // Face verification capture + outcomes.
-        const val FaceTitle = "face.title"
-        const val FaceIntro = "face.intro"
-        const val FaceHintCenter = "face.hint_center"
-        const val FaceHintCloser = "face.hint_closer"
-        const val FaceHintBack = "face.hint_back"
-        const val FaceHintLight = "face.hint_light"
-        const val FaceHintStill = "face.hint_still"
-        const val FaceHintOne = "face.hint_one"
-        const val FaceHintFront = "face.hint_front"
-        const val FaceTurnLeft = "face.turn_left"
-        const val FaceTurnRight = "face.turn_right"
-        const val FaceCapture = "face.capture"
-        const val FaceChecking = "face.checking"
-        const val FaceOkVerified = "face.ok_verified"
-        const val FacePendingMsg = "face.pending_msg"
-        const val FaceReviewMsg = "face.review_msg"
-        const val FaceDuplicateMsg = "face.duplicate_msg"
-        // Status screen's friendlier wording for the duplicate state: explains
-        // the per-face account limit and that re-verifying re-checks it.
-        const val FaceDuplicateRetryHint = "face.duplicate_retry_hint"
-        const val FaceRecheckCta = "face.recheck_cta"
-        // Dynamic duplicate wording when the server sent the live numbers:
-        // {limit} allowed per face, {used} taken, {remaining} free.
-        const val FaceDuplicateLimitHint = "face.duplicate_limit_hint"
-        const val FaceDuplicateFullHint = "face.duplicate_full_hint"
-        const val FaceStatusCanRetry = "face.status_can_retry"
-        const val FaceMismatchMsg = "face.mismatch_msg"
-        const val FaceSpoofMsg = "face.spoof_msg"
-        const val FaceQualityMsg = "face.quality_msg"
-        const val FaceChallengeFailMsg = "face.challenge_fail_msg"
-        const val FaceErrorMsg = "face.error_msg"
-        const val FaceRequiredMsg = "face.required_msg"
-        const val FaceRetry = "face.retry"
-        const val FaceClose = "face.close"
-        const val FaceVerifyCta = "face.verify_cta"
-        const val FaceGateHint = "face.gate_hint"
-        const val FacePermMsg = "face.perm_msg"
-        const val FacePermGrant = "face.perm_grant"
-        const val FacePermSettings = "face.perm_settings"
-        // Account-level face verification (hamburger menu), independent of roles.
-        const val FaceStatusNone = "face.status_none"
-        const val FaceStatusPending = "face.status_pending"
-        const val FaceStatusReview = "face.status_review"
-        const val FaceStatusDuplicate = "face.status_duplicate"
-        const val FaceStatusRejected = "face.status_rejected"
-        const val FaceStatusOff = "face.status_off"
-        const val FaceStandaloneIntro = "face.standalone_intro"
-        const val FaceVerifiedHint = "face.verified_hint"
-        const val FaceRejectedHint = "face.rejected_hint"
-        const val FaceOffHint = "face.off_hint"
         const val RolesApproveNow = "roles.approve_now"
         const val RolesApproveNowHint = "roles.approve_now_hint"
         const val RolesSendForApproval = "roles.send_for_approval"
@@ -1518,6 +1566,51 @@ class Copy(private val lang: String) {
         const val CallEarnedSoFar = "call.earned_so_far"
         const val TxnCatPaidContactPaid = "txn.cat.paid_contact_paid"
         const val TxnCatPaidContactEarned = "txn.cat.paid_contact_earned"
+        const val AuthGetStarted = "auth.get_started"
+        const val AuthGetStartedSub = "auth.get_started_sub"
+        const val AuthGoogle = "auth.google"
+        const val AuthConnectingGoogle = "auth.connecting_google"
+        const val AuthLogin = "auth.login"
+        const val AuthEmailHint = "auth.email_hint"
+        const val AuthUsernameHint = "auth.username_hint"
+        const val AuthIdentifierHint = "auth.identifier_hint"
+        const val AuthPasswordHint = "auth.password_hint"
+        const val AuthForgotPassword = "auth.forgot_password"
+        const val AuthAgree = "auth.agree"
+        const val AuthUserPolicy = "auth.user_policy"
+        const val AuthPrivacyPolicy = "auth.privacy_policy"
+        const val AuthAnd = "auth.and"
+        const val AuthAgreeContinue = "auth.agree_continue"
+        const val AuthNoAccount = "auth.no_account"
+        const val AuthSignUp = "auth.sign_up"
+        const val AuthHaveAccount = "auth.have_account"
+        const val AuthSignIn = "auth.sign_in"
+        const val AuthCreateAccount = "auth.create_account"
+        const val AuthFullName = "auth.full_name"
+        const val AuthUsername = "auth.username"
+        const val AuthEmail = "auth.email"
+        const val AuthBirthday = "auth.birthday"
+        const val AuthBirthdayPrivate = "auth.birthday_private"
+        const val AuthPickBirthday = "auth.pick_birthday"
+        const val AuthPasswordMin = "auth.password_min"
+        const val AuthTooYoung = "auth.too_young"
+        const val AuthHelp = "auth.help"
+        const val AuthBack = "auth.back"
+        const val AuthUploadPhoto = "auth.upload_photo"
+        const val AuthPhotoUploading = "auth.photo_uploading"
+        const val AuthMenOrWomen = "auth.men_or_women"
+        const val AuthMan = "auth.man"
+        const val AuthWoman = "auth.woman"
+        const val AuthSetPassword = "auth.set_password"
+        const val AuthPasswordRule = "auth.password_rule"
+        const val AuthConfirmPassword = "auth.confirm_password"
+        const val AuthPasswordMismatch = "auth.password_mismatch"
+        const val AuthSelectCountry = "auth.select_country"
+        const val AuthContinue = "auth.continue"
+        const val AuthSignOut = "auth.sign_out"
+        const val AuthMail = "auth.mail"
+        const val AuthId = "auth.id"
+        const val AuthUsernameChangeDays = "auth.username_change_days"
     }
 }
 
@@ -1541,6 +1634,7 @@ private fun table(lang: String): Map<String, String> = when (lang) {
 
 private val En = mapOf(
     Copy.TabHome to "Home",
+    Copy.TabFeed to "Feed",
     Copy.TabGames to "Games",
     Copy.TabCreate to "Create",
     Copy.TabInbox to "Inbox",
@@ -1550,7 +1644,8 @@ private val En = mapOf(
     Copy.HomeLive to "Live",
     Copy.HomeFollowEmpty to "Follow creators to see their videos",
     Copy.LiveBadge to "LIVE",
-    Copy.LivePartyBadge to "PARTY",
+    Copy.LivePartyBadge to "AUDIO",
+    Copy.LivePinnedBadge to "Pinned",
     Copy.Home2x to "2×",
     Copy.HomeCommentsCount to "{n} comments",
     Copy.HomeReply to "Reply",
@@ -1598,7 +1693,6 @@ private val En = mapOf(
     Copy.FramesShop to "Frame shop",
     Copy.FramesBuy to "Buy · {n} coins",
     Copy.FramesActivate to "Activate",
-    Copy.FramesDeactivate to "Deactivate",
     Copy.FramesActive to "Active",
     Copy.FramesExpired to "Expired",
     Copy.FramesPermanent to "Permanent",
@@ -1617,8 +1711,27 @@ private val En = mapOf(
     Copy.StoreKindFrames to "Avatar frames",
     Copy.StoreKindBadges to "Badges",
     Copy.StoreKindEntrance to "Entrance effects",
-    Copy.StoreKindVip to "VIP",
+    Copy.StoreKindVip to "SVIP",
     Copy.StoreKindBubbles to "Chat bubbles",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "Invite",
+    Copy.CpInviteSent to "Invitation sent.",
+    Copy.CpAccept to "Accept",
+    Copy.CpDecline to "Decline",
+    Copy.CpCancel to "Cancel",
+    Copy.CpExpired to "Expired",
+    Copy.CpActive to "CP with {name}",
+    Copy.CpPendingOut to "Invited {name}",
+    Copy.CpPendingIn to "{name} invited you to be a CP",
+    Copy.CpSearchHint to "User ID",
+    Copy.CpAlready to "You already have a CP.",
+    Copy.CpPartnerTaken to "That person already has a CP.",
+    Copy.CpNeedItem to "Buy a CP item first.",
+    Copy.CpSelf to "You can't invite yourself.",
+    Copy.CpNotFound to "No account with that ID.",
+    Copy.CpNoticeTitle to "CP invitation",
+    Copy.CpIncoming to "That person already invited you.",
+    Copy.CpClosed to "This invitation is no longer open.",
     Copy.StoreFree to "Free",
     Copy.StoreFreeSub to "Welcome packs, role packs and gifts from the team",
     Copy.StoreTabAll to "All {name}",
@@ -1631,6 +1744,23 @@ private val En = mapOf(
     Copy.StoreMineEmpty to "You don't have any {name} yet.",
     Copy.StoreShopEmpty to "Nothing in {name} right now.",
     Copy.StoreFreeEmpty to "Nothing free yet. Welcome packs land here.",
+    Copy.StoreMall to "Mall",
+    Copy.StoreMyProps to "My Props",
+    Copy.StoreSend to "Send",
+    Copy.StoreBuy to "Buy",
+    Copy.LiveRanking to "Ranking",
+    Copy.LiveMall to "Mall",
+    Copy.LiveRecommend to "Recommend",
+    Copy.LiveMy to "My",
+    Copy.LiveRecent to "Recent",
+    Copy.LiveNoneRecent to "Nothing",
+    Copy.LiveNoneRecentSub to "Rooms you joined show up here.",
+    Copy.LivePopular to "Popular",
+    Copy.LiveParty to "Party",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "Nobody you follow is live",
+    Copy.LiveNoneMySub to "Follow creators and their lives show up here.",
     Copy.LiveEntranceJoined to "{name} joined",
     Copy.LiveSendGift to "Send Gift",
     Copy.LiveGiftsTitle to "Gifts",
@@ -1642,7 +1772,6 @@ private val En = mapOf(
     Copy.LiveGiftNotEnoughTitle to "Insufficient balance",
     Copy.LiveGiftNotEnoughBody to "{gift} costs {price} coins and you have {coins}. Recharge to keep the party going.",
     Copy.LiveGiftNotEnoughMultiBody to "{gift} for {n} people needs {required} coins and you have {coins}. Recharge or pick fewer people.",
-    Copy.LiveGiftNotEnoughQtyBody to "{gift} ×{count} needs {required} coins and you have {coins}. Recharge or send fewer.",
     Copy.LiveGiftRecipients to "{n} people",
     Copy.LiveGiftToOthers to "{to} +{n}",
     Copy.LiveGiftFailed to "Could not send the gift. Try again.",
@@ -1650,14 +1779,20 @@ private val En = mapOf(
     Copy.LiveGiftDismiss to "Not now",
     Copy.LiveGiftRetry to "Try again",
     Copy.LiveGiftTooFast to "You are sending very fast. Take a breath and try again.",
-    Copy.LiveGiftTooMany to "That is too many to send at once. Pick a smaller amount.",
-    Copy.LiveGiftQtyCustom to "Custom",
     Copy.LiveChatSend to "Send",
     Copy.LiveGiftEmpty to "No gifts yet.",
     Copy.LiveGiftLoading to "Loading gifts…",
     Copy.LiveGiftSentLine to "sent {gift} to {to}",
     Copy.LiveGiftHost to "Host",
     Copy.LiveGiftCombo to "Combo",
+    Copy.LiveGiftGive to "Give",
+    Copy.LiveChatTab to "Chat",
+    Copy.LiveGiftTab to "Gift",
+    Copy.LiveGiftCatNormal to "Normal",
+    Copy.LiveGiftCatLive to "LIVE",
+    Copy.LiveGiftCatEvent to "Event",
+    Copy.LiveGiftCatLucky to "lucky",
+    Copy.LiveGiftCatSvip to "SVIP",
     Copy.LiveGiftLuckyHint to "Tap again to keep sending",
     Copy.LiveGiftLocked to "Locked",
     Copy.LiveGiftLockedTitle to "Not available right now",
@@ -1683,7 +1818,6 @@ private val En = mapOf(
     Copy.GiftingShow to "Show",
     Copy.GiftingLive to "LIVE",
     Copy.GiftingCashback to "+{n} back",
-    Copy.GiftingLuckyWon to "You won {n} coins back!",
     Copy.LiveStickers to "Stickers",
     Copy.LiveStickerTo to "To",
     Copy.LiveStickerSentLine to "sent {to} a sticker",
@@ -1823,41 +1957,41 @@ private val En = mapOf(
     Copy.TransferFindUser to "Send to",
     Copy.TransferFindHint to "User id or username",
     Copy.TransferAmount to "Amount",
-    Copy.TransferAmountHint to "How much to send",
+    Copy.TransferAmountHint to "Amount to send",
     Copy.TransferLimits to "Min {min} · Max {max}",
     Copy.TransferFeeLine to "Fee: {n}",
-    Copy.TransferTheyGet to "{name} gets {n} {cur}",
+    Copy.TransferTheyGet to "@{name} receives {n} {cur}",
     Copy.TransferNote to "Note (optional)",
-    Copy.TransferSendBtn to "Send",
-    Copy.TransferSentOk to "Sent.",
-    Copy.TransferWindowLine to "Used {used} of {max} per {d} day(s)",
-    Copy.TransferRecvRemaining to "They can still receive {n}",
-    Copy.TransferCantReceive to "This account cannot receive transfers from you.",
+    Copy.TransferSendBtn to "Transfer {n}",
+    Copy.TransferSentOk to "Transfer sent.",
+    Copy.TransferWindowLine to "Used {used} of {max} in the last {d} day(s)",
+    Copy.TransferRecvRemaining to "Receiver can still accept {n} {cur}",
+    Copy.TransferCantReceive to "This user cannot receive transfers.",
     Copy.TransferDisabled to "Transfers are not available for your account.",
     Copy.TransferNoHistory to "No transfers yet.",
     Copy.TransferDirSent to "Sent",
     Copy.TransferDirReceived to "Received",
     Copy.TransferDisputeBtn to "Report a problem",
     Copy.TransferDisputeReason to "What went wrong? e.g. wrong deduction",
-    Copy.TransferDisputeOpened to "Dispute opened.",
+    Copy.TransferDisputeOpened to "Dispute opened. We'll get back to you.",
     Copy.TransferNoDisputes to "No disputes.",
-    Copy.TransferDisputeTitle to "Dispute",
+    Copy.TransferDisputeTitle to "Transfer dispute",
     Copy.ExchangeTitle to "Exchange",
     Copy.ExchangeDrawer to "Exchange",
     Copy.ExchangeTabConvert to "Convert",
     Copy.ExchangeTabHistory to "History",
-    Copy.ExchangePair to "Convert",
+    Copy.ExchangePairLabel to "What to exchange",
     Copy.ExchangeAmount to "Amount",
-    Copy.ExchangeAmountHint to "How much to convert",
-    Copy.ExchangeRateLine to "Rate: {r}×",
+    Copy.ExchangeAmountHint to "Amount to convert",
+    Copy.ExchangeRateLine to "Rate {r}",
     Copy.ExchangeFeeLine to "Fee: {n} ({p}%)",
-    Copy.ExchangeYouGet to "You get {n} {cur}",
+    Copy.ExchangeYouGet to "You receive {n} {cur}",
     Copy.ExchangeBtn to "Exchange",
-    Copy.ExchangeDone to "Exchanged.",
+    Copy.ExchangeDone to "Done. {n} {cur} added to your balance.",
     Copy.ExchangeDisabled to "Exchange is not available for your account.",
     Copy.ExchangeNoHistory to "No exchanges yet.",
     Copy.ExchangeLimits to "Min {min} · Max {max}",
-    Copy.ExchangeWindowLine to "Used {used} of {max} per {d} day(s)",
+    Copy.ExchangeWindowLine to "Used {used} of {max} in the last {d} day(s)",
     Copy.ExchangeTotal to "Total exchanged",
     Copy.ExchangeFeesPaid to "Fees paid",
     Copy.LbTitle to "Leaderboard",
@@ -1871,6 +2005,7 @@ private val En = mapOf(
     Copy.LbMembers to "{n} members",
     Copy.LbJoin to "Join",
     Copy.LbEmpty to "No rankings yet.",
+    Copy.LbCountdown to "Count down: {t}",
     Copy.PostGiftTitle to "Send a gift to {name}",
     Copy.PostGiftSend to "Send",
     Copy.PostGiftSent to "Sent {gift} ✓",
@@ -1880,6 +2015,8 @@ private val En = mapOf(
     Copy.PostShareBody to "Watch {name} on {app}",
     Copy.LbCreators to "Top creators",
     Copy.LbViews to "{n} views",
+    Copy.LbGamers to "Top gamers",
+    Copy.LbCp to "CP",
     Copy.CreatorTabLive to "Live",
     Copy.CreatorTabCreator to "Creator",
     Copy.CreatorEarned to "Creator earnings",
@@ -1962,6 +2099,20 @@ private val En = mapOf(
     Copy.LiveShareLinkPending to "Link isn’t ready yet. Try again in a moment.",
     Copy.LiveShareBody to "Watch me live on {app}",
     Copy.LiveShareBodyHost to "Watch {name} live on {app}",
+    Copy.LiveClearChat to "Clear chat",
+    Copy.LiveClearChatSub to "Hide comments on this device",
+    Copy.LiveMusic to "Music",
+    Copy.LiveMusicPick to "Choose a song from this phone",
+    Copy.LiveMusicPlaying to "Playing",
+    Copy.LiveMusicStop to "Stop",
+    Copy.LiveMusicPause to "Pause",
+    Copy.LiveMusicResume to "Resume",
+    Copy.LiveMusicLoop to "Loop",
+    Copy.LiveMusicVolume to "Volume",
+    Copy.LiveMusicFailed to "Couldn’t play this file",
+    Copy.LiveMusicLocal to "This phone",
+    Copy.LiveMusicLibrary to "Library",
+    Copy.LiveMusicLibraryEmpty to "No songs in the library yet",
     Copy.LiveClose to "Close",
     Copy.LiveCloseSub to "Leave this stream",
     Copy.LiveCancelStay to "Cancel, stay in stream",
@@ -1985,12 +2136,6 @@ private val En = mapOf(
     Copy.LiveSummaryWall to "On air {t}",
     Copy.LiveTimeNotCounting to "Not counting — reconnecting",
     Copy.LiveTimeCountingNote to "counted",
-    Copy.LiveKeepOpenOn to "Leave room open · on",
-    Copy.LiveKeepOpenOff to "Leave room open · off",
-    Copy.LiveKeepOpenForbidden to "Your role cannot leave a room open.",
-    Copy.LiveLeaveOpen to "Leave · keep room open",
-    Copy.LiveLeaveOpenSub to "Viewers stay. Your live time pauses until you return to the seat.",
-    Copy.LiveReturnToSeat to "Your room is still open — time is not counting. Return to your seat to continue.",
     Copy.LiveChannel to "Live",
     Copy.LiveNotifHosting to "You're live",
     Copy.LiveNotifOnStage to "You're on stage",
@@ -2021,6 +2166,7 @@ private val En = mapOf(
     Copy.MyLiveReasonAppClosed to "app closed",
     Copy.MyLiveReasonMax to "maximum length",
     Copy.MyLiveReasonStand to "left the stage",
+    Copy.MyLiveReasonMod to "ended by moderators",
     Copy.MyLiveReasonOther to "{r}",
     Copy.MyLiveLoadFailed to "Couldn't load your live time.",
     Copy.MyLiveOlder to "Earlier days",
@@ -2074,21 +2220,11 @@ private val En = mapOf(
     Copy.RewardsNotEligibleLimit to "Reward limit reached for this period",
     Copy.RewardsNotEligibleNone to "No reward campaign is running",
     Copy.RewardsNotEligibleTime to "{t} more live time",
-    Copy.RewardsNotEligibleFace to "Face not verified — verify your face to receive rewards",
-    Copy.RewardsNotEligibleUnlock to "No level unlocked yet — receive more diamonds in gifts to unlock an hourly rate",
-    Copy.RewardsNotEligibleOff to "This reward is switched off right now",
-    Copy.RewardsHudFaceNeeded to "Face not verified · rewards won't be added",
-    Copy.RewardsHudFaceNotAdded to "Face not verified · {amt} not added",
     Copy.RewardsHudNext to "{amt} in {t}",
     Copy.RewardsHudEarned to "{amt} earned",
     Copy.RewardsToastAdded to "+{amt} added · {b} → {a}",
     Copy.RewardsToastClaimable to "+{amt} ready to claim",
     Copy.RewardsToastPending to "{amt} reached · checking",
-    Copy.RewardsCampaigns to "Live reward campaigns",
-    Copy.RewardsCampaignEligible to "Eligible",
-    Copy.RewardsCampaignProgress to "In progress",
-    Copy.RewardsQualifyingPolicy to "Go live {target} a day · {need} valid days this cycle",
-    Copy.RewardsQualifyingReward to "{amt} once all valid days are met",
     Copy.RewardsLevels to "Levels",
     Copy.RewardsConditions to "Conditions",
     Copy.RewardsPendingWhy to "Reached {t}, waiting: {r}",
@@ -2133,6 +2269,7 @@ private val En = mapOf(
     Copy.LiveStageLeave to "Leave stage",
     Copy.LiveStageDenied to "The host declined your request.",
     Copy.LiveStageDropped to "The host removed you from the stage.",
+    Copy.LiveStageLeft to "You have left the seat.",
     Copy.LiveStageFull to "The stage is full.",
     Copy.LiveStageCoins to "Received on stage",
     Copy.LiveStageSince to "On stage {t}",
@@ -2146,7 +2283,9 @@ private val En = mapOf(
     Copy.LiveSeatsLockAll to "Lock all seats",
     Copy.LiveSeatsUnlockAll to "Unlock all seats",
     Copy.LiveSeatTake to "Take this seat",
+    Copy.LiveSeatMove to "Move to this seat",
     Copy.LiveSeatLocked to "That seat is locked.",
+    Copy.LiveSeatModOnly to "Only a moderator can take seat 1.",
     Copy.LiveEndCall to "End",
     Copy.LiveMore to "More",
     Copy.LiveViewProfile to "View profile",
@@ -2182,6 +2321,26 @@ private val En = mapOf(
     Copy.LiveModDone to "Done",
     Copy.LiveReactMore to "More",
     Copy.LiveLikes to "{n} likes",
+    Copy.LiveEndedByMod to "Moderators ended this live",
+    Copy.LiveCtrlTitle to "Live control",
+    Copy.LiveCtrlSearchHint to "Search a live by host, title or id",
+    Copy.LiveCtrlEmpty to "No live broadcast matches that.",
+    Copy.LiveCtrlFailed to "Could not load live broadcasts. Check your connection and try again.",
+    Copy.LiveCtrlWatching to "{n} watching",
+    Copy.LiveCtrlPin to "Pin to top",
+    Copy.LiveCtrlUnpin to "Unpin",
+    Copy.LiveCtrlPinned to "Pinned",
+    Copy.LiveCtrlEnd to "End live",
+    Copy.LiveCtrlEndTitle to "End {name}'s live?",
+    Copy.LiveCtrlEndNote to "Everyone inside is disconnected. The host is told the reason.",
+    Copy.LiveCtrlReasonHint to "Reason the host will see",
+    Copy.LiveCtrlReasonRequired to "Add a reason first.",
+    Copy.LiveCtrlEnded to "Live ended.",
+    Copy.LiveCtrlPinnedDone to "Pinned to the top.",
+    Copy.LiveCtrlUnpinnedDone to "Unpinned.",
+    Copy.LiveCtrlBack to "Back",
+    Copy.ModTabAccounts to "Accounts",
+    Copy.ModTabLive to "Live",
     Copy.StorySeenBy to "Seen by {n}",
     Copy.StoryNoViews to "No views yet",
     Copy.StoryViewedYours to "viewed your status",
@@ -2287,6 +2446,7 @@ private val En = mapOf(
     Copy.CreateBeauty to "Beauty",
     Copy.CreateLooks to "Looks",
     Copy.CreateBackground to "Background",
+    Copy.CreateBackgroundPhoto to "From gallery",
     Copy.CreateMasks to "Masks",
     Copy.CreateBeautyAuto to "Auto",
     Copy.CreateBeautyGlam to "Glam",
@@ -2350,7 +2510,15 @@ private val En = mapOf(
     Copy.ProfileVerified to "Verified",
     Copy.ProfileFollowing to "Following",
     Copy.ProfileFollowers to "Followers",
+    Copy.ProfileVisitors to "Visitors",
+    Copy.ProfileFans to "Fans",
+    Copy.ProfileFriends to "Friends",
+    Copy.ProfileCheckNow to "Check now",
+    Copy.ProfileIncome to "Income",
+    Copy.ProfileUserLevel to "User Level",
+    Copy.ProfileMedal to "Medal",
     Copy.ProfileLikes to "Likes",
+    Copy.ProfileLike to "Like",
     Copy.ProfileRestricted to "Restricted",
     Copy.ProfileCoins to "Coins",
     Copy.ProfileDiamonds to "Diamonds",
@@ -2407,6 +2575,7 @@ private val En = mapOf(
     Copy.ProfileDrawerLegal to "Legal",
     Copy.ProfileBalance to "Balance",
     Copy.ProfileWallet to "Wallet / Coins",
+    Copy.ProfileWalletShort to "Wallet",
     Copy.ProfileTxnHistory to "Transaction History",
     Copy.ProfileCreatorTools to "Creator Tools",
     Copy.ProfileAnalytics to "Analytics",
@@ -2519,7 +2688,7 @@ private val En = mapOf(
     Copy.ModBlocked to "Account blocked",
     Copy.ModUnblock to "Unblock",
     Copy.ModSaved to "Saved.",
-    Copy.RolesTitle to "My roles",
+    Copy.RolesTitle to "My Family",
     Copy.RolesTabMine to "Roles",
     Copy.RolesTabRequests to "Requests",
     Copy.RolesTabApprovals to "Approvals",
@@ -2575,9 +2744,6 @@ private val En = mapOf(
     Copy.RolesReasonRequired to "Add a short reason.",
     Copy.RolesLeaveUpline to "Leave upline",
     Copy.RolesLeaveUplineHint to "You keep your role and your team — only the link to your upline is removed. Your upline will be informed with your reason.",
-    Copy.RolesLeaveRole to "Leave role",
-    Copy.RolesLeaveRoleHint to "This ends your membership in this role immediately — its permissions, team link and role rewards stop. Your upline will be informed with your reason.",
-    Copy.RolesLeftRole to "You left the role.",
     Copy.RolesShiftUpline to "Change upline",
     Copy.RolesShiftUplineHint to "Enter your new upline's referral code. The move happens only after they approve your request.",
     Copy.RolesShiftCodePlaceholder to "New upline's referral code",
@@ -2626,51 +2792,6 @@ private val En = mapOf(
     Copy.RolesFormMin to "Minimum {n}",
     Copy.RolesFormMax to "Maximum {n}",
     Copy.RolesFormFix to "Check the highlighted answers.",
-    Copy.FaceTitle to "Face verification",
-    Copy.FaceIntro to "Position your face in the oval. It captures automatically when everything looks right.",
-    Copy.FaceHintCenter to "Center your face in the oval",
-    Copy.FaceHintCloser to "Move closer",
-    Copy.FaceHintBack to "Move back a little",
-    Copy.FaceHintLight to "Find more light",
-    Copy.FaceHintStill to "Hold still…",
-    Copy.FaceHintOne to "Only you in the frame",
-    Copy.FaceHintFront to "Look straight at the camera",
-    Copy.FaceTurnLeft to "Slowly turn your head to the left",
-    Copy.FaceTurnRight to "Slowly turn your head to the right",
-    Copy.FaceCapture to "Capture",
-    Copy.FaceChecking to "Verifying…",
-    Copy.FaceOkVerified to "Face verified",
-    Copy.FacePendingMsg to "Submitted. We'll confirm shortly.",
-    Copy.FaceReviewMsg to "Your verification is being reviewed.",
-    Copy.FaceDuplicateMsg to "This face is already registered to another account.",
-    Copy.FaceDuplicateRetryHint to "A face can verify a limited number of accounts, and that limit was reached when you last tried. If the limit now allows your account, verify again and it will be re-checked.",
-    Copy.FaceRecheckCta to "Verify again",
-    Copy.FaceDuplicateLimitHint to "Accounts allowed per face: {limit}. This face is already used by {used} account(s), so {remaining} more can be verified. You can verify this account now.",
-    Copy.FaceDuplicateFullHint to "Accounts allowed per face: {limit}, and this face already verifies {used} account(s). No more accounts can be verified with this face.",
-    Copy.FaceMismatchMsg to "This doesn't match the face verified on this account.",
-    Copy.FaceSpoofMsg to "Liveness check failed. Use your real face in good light.",
-    Copy.FaceQualityMsg to "Image quality too low. Try again with better light.",
-    Copy.FaceChallengeFailMsg to "We couldn't confirm the movement. Try again.",
-    Copy.FaceErrorMsg to "Verification is busy. Try again in a moment.",
-    Copy.FaceRequiredMsg to "This role requires face verification.",
-    Copy.FaceRetry to "Try again",
-    Copy.FaceClose to "Close",
-    Copy.FaceVerifyCta to "Verify face",
-    Copy.FaceGateHint to "This role requires a quick face check before you apply.",
-    Copy.FaceStatusNone to "Not verified",
-    Copy.FaceStatusPending to "Pending confirmation",
-    Copy.FaceStatusReview to "Under review",
-    Copy.FaceStatusDuplicate to "Account limit reached",
-    Copy.FaceStatusRejected to "Not approved",
-    Copy.FaceStatusCanRetry to "Verification available",
-    Copy.FaceStatusOff to "Not available right now",
-    Copy.FaceStandaloneIntro to "Verify your face once to get the verified badge on your profile. The same check covers any role or reward that needs a verified face.",
-    Copy.FaceVerifiedHint to "Your face is verified. The badge shows on your profile and every role or reward that needs it is covered.",
-    Copy.FaceRejectedHint to "Your last check wasn't approved. You can try again in good light with your face centred.",
-    Copy.FaceOffHint to "Face verification is switched off at the moment. Please check back later.",
-    Copy.FacePermMsg to "Camera access is needed to verify your face. Nothing is recorded — one photo is checked and that's it.",
-    Copy.FacePermGrant to "Allow camera",
-    Copy.FacePermSettings to "Open settings",
     Copy.RolesApproveNow to "Approve now",
     Copy.RolesApproveNowHint to "Activate immediately instead of sending for approval.",
     Copy.RolesSendForApproval to "Send for approval",
@@ -3023,6 +3144,68 @@ private val En = mapOf(
     Copy.CallEarnedSoFar to "You've earned {n} on this call",
     Copy.TxnCatPaidContactPaid to "Paid chat & calls",
     Copy.TxnCatPaidContactEarned to "Chat & call earnings",
+    Copy.AuthGetStarted to "Get Started",
+    Copy.AuthGetStartedSub to "Sign up to access your account",
+    Copy.AuthGoogle to "Google",
+    Copy.AuthConnectingGoogle to "Connecting to Google",
+    Copy.AuthLogin to "Login",
+    Copy.AuthEmailHint to "Please input Email",
+    Copy.AuthUsernameHint to "Please input username",
+    Copy.AuthIdentifierHint to "Email or username",
+    Copy.AuthPasswordHint to "Password",
+    Copy.AuthForgotPassword to "Forgot password?",
+    Copy.AuthAgree to "Agree",
+    Copy.AuthUserPolicy to "User Policy",
+    Copy.AuthPrivacyPolicy to "Privacy Policy",
+    Copy.AuthAnd to "and",
+    Copy.AuthAgreeContinue to "Agree to the User Policy and Privacy Policy to continue.",
+    Copy.AuthNoAccount to "Don't have an account?",
+    Copy.AuthSignUp to "Sign Up",
+    Copy.AuthHaveAccount to "Already have an account?",
+    Copy.AuthSignIn to "Sign In",
+    Copy.AuthCreateAccount to "Create your account",
+    Copy.AuthFullName to "Full name",
+    Copy.AuthUsername to "Username",
+    Copy.AuthEmail to "Email",
+    Copy.AuthBirthday to "Birthday",
+    Copy.AuthBirthdayPrivate to "Your birthday won't be shown publicly.",
+    Copy.AuthPickBirthday to "Please select a birthday",
+    Copy.AuthPasswordMin to "Password (at least {n} characters)",
+    Copy.AuthTooYoung to "Sorry. Looks like you're not eligible for {name}.",
+    Copy.AuthHelp to "Help",
+    Copy.AuthBack to "Back",
+    Copy.AuthUploadPhoto to "Upload Profile Photo",
+    Copy.AuthPhotoUploading to "Uploading your picture…",
+    Copy.AuthMenOrWomen to "Men or women",
+    Copy.AuthMan to "Man",
+    Copy.AuthWoman to "Woman",
+    Copy.AuthSetPassword to "Set login password",
+    Copy.AuthPasswordRule to "The password must be at least 8 characters.",
+    Copy.AuthConfirmPassword to "Confirm password",
+    Copy.AuthPasswordMismatch to "Passwords do not match.",
+    Copy.AuthSelectCountry to "Select a country",
+    Copy.AuthContinue to "Continue",
+    Copy.AuthSignOut to "Sign out",
+    Copy.AuthMail to "Mail",
+    Copy.AuthId to "ID",
+    Copy.AuthUsernameChangeDays to "You can change your username after {n} days.",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "Level Props",
+    Copy.NobelGive to "Give",
+    Copy.NobelPurchase to "Purchase",
+    Copy.NobelNotYet to "You are not yet {code}",
+    Copy.NobelYouAre to "You are {code}",
+    Copy.NobelPerDay to "/{n} day",
+    Copy.NobelPermanent to "Permanent",
+    Copy.NobelEmpty to "No Nobel packages yet.",
+    Copy.NobelGiveLater to "Giving a Nobel is not available yet.",
+    Copy.NobelFailed to "Could not purchase. Try again.",
+    Copy.NobelSlotMedal to "VIP Medal",
+    Copy.NobelSlotBubble to "Chat Bubble",
+    Copy.NobelSlotEntry to "Entry Strip",
+    Copy.NobelSlotAvatar to "Vip Avatar",
+    Copy.NobelSlotCar to "Vip Car",
+    Copy.NobelSlotCard to "BusinessCard",
 )
 
 private val Zh = mapOf(
@@ -3033,6 +3216,7 @@ private val Zh = mapOf(
     Copy.CreateSavedToGallery to "已保存到相册",
     Copy.CreateSaveFailed to "无法保存到相册",
     Copy.TabHome to "首页",
+    Copy.TabFeed to "动态",
     Copy.TabGames to "游戏",
     Copy.TabCreate to "创作",
     Copy.TabInbox to "消息",
@@ -3040,9 +3224,21 @@ private val Zh = mapOf(
     Copy.HomeForYou to "推荐",
     Copy.HomeFollowing to "关注",
     Copy.HomeLive to "直播",
+    Copy.LiveMy to "我的",
+    Copy.LiveRecent to "最近",
+    Copy.LiveNoneRecent to "暂无",
+    Copy.LiveNoneRecentSub to "你加入过的房间会显示在这里。",
+    Copy.LivePopular to "热门",
+    Copy.LiveParty to "派对",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "你关注的人暂未开播",
+    Copy.LiveNoneMySub to "关注创作者后，他们的直播会出现在这里。",
     Copy.HomeFollowEmpty to "关注创作者后即可看到他们的视频",
     Copy.LiveBadge to "直播",
-    Copy.LivePartyBadge to "派对",
+    Copy.LivePartyBadge to "语音",
+    Copy.LivePinnedBadge to "置顶",
+    Copy.LiveStageLeft to "你已离开座位。",
     Copy.GamesTitle to "游戏",
     Copy.GamesBody to "第三方游戏即将接入。",
     Copy.ComingSoon to "即将推出",
@@ -3054,9 +3250,13 @@ private val Zh = mapOf(
     Copy.ProfileVerified to "已认证",
     Copy.ProfileFollowing to "关注",
     Copy.ProfileFollowers to "粉丝",
+    Copy.ProfileVisitors to "访客",
+    Copy.ProfileFans to "粉丝",
+    Copy.ProfileFriends to "好友",
     Copy.ProfileLikes to "获赞",
     Copy.ProfileCoins to "金币",
     Copy.ProfileDiamonds to "钻石",
+    Copy.ProfileWalletShort to "钱包",
     Copy.ProfileEdit to "编辑资料",
     Copy.ProfileShare to "分享",
     Copy.ProfileLatest to "最新",
@@ -3069,6 +3269,65 @@ private val Zh = mapOf(
     Copy.FeatureUnavailable to "该功能暂时不可用。",
     Copy.LiveStickerSentLine to "给 {to} 发了一个贴纸",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveGiftGive to "赠送",
+    Copy.LiveChatTab to "聊天",
+    Copy.LiveGiftTab to "礼物",
+    Copy.LiveGiftCatNormal to "普通",
+    Copy.LiveGiftCatLive to "LIVE",
+    Copy.LiveGiftCatEvent to "活动",
+    Copy.LiveGiftCatLucky to "幸运",
+    Copy.LiveGiftCatSvip to "SVIP",
+    Copy.LbCp to "CP",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "邀请",
+    Copy.CpInviteSent to "邀请已发送。",
+    Copy.CpAccept to "接受",
+    Copy.CpDecline to "拒绝",
+    Copy.CpCancel to "取消",
+    Copy.CpExpired to "已过期",
+    Copy.CpActive to "与 {name} 结为 CP",
+    Copy.CpPendingOut to "已邀请 {name}",
+    Copy.CpPendingIn to "{name} 邀请你结为 CP",
+    Copy.CpSearchHint to "用户 ID",
+    Copy.CpAlready to "你已经有 CP 了。",
+    Copy.CpPartnerTaken to "对方已经有 CP。",
+    Copy.CpNeedItem to "请先购买 CP 道具。",
+    Copy.CpSelf to "不能邀请自己。",
+    Copy.CpNotFound to "没有这个用户 ID。",
+    Copy.CpNoticeTitle to "CP 邀请",
+    Copy.CpIncoming to "对方已经邀请了你。",
+    Copy.CpClosed to "这个邀请已结束。",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "等级道具",
+    Copy.NobelGive to "赠送",
+    Copy.NobelPurchase to "购买",
+    Copy.NobelNotYet to "你还不是 {code}",
+    Copy.NobelYouAre to "你已是 {code}",
+    Copy.NobelPerDay to "/{n} 天",
+    Copy.NobelPermanent to "永久",
+    Copy.NobelEmpty to "还没有 Nobel 套餐。",
+    Copy.NobelGiveLater to "暂不能赠送 Nobel。",
+    Copy.NobelFailed to "购买失败，请重试。",
+    Copy.NobelSlotMedal to "VIP 勋章",
+    Copy.NobelSlotBubble to "聊天气泡",
+    Copy.NobelSlotEntry to "进场条",
+    Copy.NobelSlotAvatar to "VIP 头像框",
+    Copy.NobelSlotCar to "VIP 座驾",
+    Copy.NobelSlotCard to "名片",
+    Copy.LiveClearChat to "清空聊天",
+    Copy.LiveClearChatSub to "仅在此设备隐藏评论",
+    Copy.LiveMusic to "音乐",
+    Copy.LiveMusicPick to "从手机选择歌曲",
+    Copy.LiveMusicPlaying to "播放中",
+    Copy.LiveMusicStop to "停止",
+    Copy.LiveMusicPause to "暂停",
+    Copy.LiveMusicResume to "继续",
+    Copy.LiveMusicLoop to "循环",
+    Copy.LiveMusicVolume to "音量",
+    Copy.LiveMusicFailed to "无法播放此文件",
+    Copy.LiveMusicLocal to "本机",
+    Copy.LiveMusicLibrary to "音乐库",
+    Copy.LiveMusicLibraryEmpty to "音乐库暂无歌曲",
 )
 
 private val Ar = mapOf(
@@ -3079,6 +3338,7 @@ private val Ar = mapOf(
     Copy.CreateSavedToGallery to "تم الحفظ في المعرض",
     Copy.CreateSaveFailed to "تعذّر الحفظ في المعرض",
     Copy.TabHome to "الرئيسية",
+    Copy.TabFeed to "الخلاصة",
     Copy.TabGames to "ألعاب",
     Copy.TabCreate to "إنشاء",
     Copy.TabInbox to "الوارد",
@@ -3088,7 +3348,9 @@ private val Ar = mapOf(
     Copy.HomeLive to "مباشر",
     Copy.HomeFollowEmpty to "تابع صنّاع المحتوى لمشاهدة فيديوهاتهم",
     Copy.LiveBadge to "مباشر",
-    Copy.LivePartyBadge to "حفلة",
+    Copy.LivePartyBadge to "صوتي",
+    Copy.LivePinnedBadge to "مثبّت",
+    Copy.LiveStageLeft to "لقد غادرت المقعد.",
     Copy.GamesTitle to "ألعاب",
     Copy.GamesBody to "دمج الألعاب من أطراف ثالثة قريبًا.",
     Copy.ComingSoon to "قريبًا",
@@ -3100,7 +3362,15 @@ private val Ar = mapOf(
     Copy.ProfileVerified to "موثّق",
     Copy.ProfileFollowing to "يتابع",
     Copy.ProfileFollowers to "المتابعون",
+    Copy.ProfileVisitors to "الزوار",
+    Copy.ProfileFans to "المعجبون",
+    Copy.ProfileFriends to "الأصدقاء",
+    Copy.ProfileCheckNow to "اطلع الآن",
+    Copy.ProfileIncome to "الدخل",
+    Copy.ProfileUserLevel to "مستوى المستخدم",
+    Copy.ProfileMedal to "ميدالية",
     Copy.ProfileLikes to "الإعجابات",
+    Copy.ProfileLike to "إعجاب",
     Copy.ProfileCoins to "عملات",
     Copy.ProfileDiamonds to "ألماس",
     Copy.ProfileEdit to "تعديل الملف",
@@ -3122,6 +3392,7 @@ private val Ar = mapOf(
     Copy.ProfileChangePassword to "تغيير كلمة المرور",
     Copy.FindFriendsTitle to "البحث عن أصدقاء",
     Copy.ProfileWallet to "المحفظة / العملات",
+    Copy.ProfileWalletShort to "المحفظة",
     Copy.TxnTitle to "سجل المعاملات",
     Copy.WithdrawTitle to "سحب الألماس",
     Copy.ProfilePrivacySafety to "الخصوصية والأمان",
@@ -3223,7 +3494,7 @@ private val Ar = mapOf(
     Copy.TxnRetry to "إعادة المحاولة",
     Copy.MyLiveCohost to "مشارك",
     Copy.RewardsHost to "مضيف",
-    Copy.RolesTitle to "\u0623\u062F\u0648\u0627\u0631\u064A",
+    Copy.RolesTitle to "عائلتي",
     Copy.RolesTabMine to "الأدوار",
     Copy.RolesTabRequests to "الطلبات",
     Copy.RolesTabApprovals to "الموافقات",
@@ -3239,8 +3510,27 @@ private val Ar = mapOf(
     Copy.StoreKindFrames to "إطارات",
     Copy.StoreKindBadges to "شارات",
     Copy.StoreKindEntrance to "دخول",
-    Copy.StoreKindVip to "كبار الشخصيات",
+    Copy.StoreKindVip to "SVIP",
     Copy.StoreKindBubbles to "فقاعات الدردشة",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "دعوة",
+    Copy.CpInviteSent to "تم إرسال الدعوة.",
+    Copy.CpAccept to "قبول",
+    Copy.CpDecline to "رفض",
+    Copy.CpCancel to "إلغاء",
+    Copy.CpExpired to "منتهية",
+    Copy.CpActive to "CP مع {name}",
+    Copy.CpPendingOut to "تمت دعوة {name}",
+    Copy.CpPendingIn to "{name} دعاك لتكونا CP",
+    Copy.CpSearchHint to "معرّف المستخدم",
+    Copy.CpAlready to "لديك CP بالفعل.",
+    Copy.CpPartnerTaken to "هذا الشخص لديه CP بالفعل.",
+    Copy.CpNeedItem to "اشترِ عنصر CP أولاً.",
+    Copy.CpSelf to "لا يمكنك دعوة نفسك.",
+    Copy.CpNotFound to "لا يوجد حساب بهذا المعرّف.",
+    Copy.CpNoticeTitle to "دعوة CP",
+    Copy.CpIncoming to "هذا الشخص دعاك بالفعل.",
+    Copy.CpClosed to "هذه الدعوة لم تعد مفتوحة.",
     Copy.StoreTitle to "المتجر",
     Copy.StoreTabAll to "كل {name}",
     Copy.StoreTabMine to "{name} الخاصة بي",
@@ -3254,9 +3544,26 @@ private val Ar = mapOf(
     Copy.StoreShopEmpty to "لا شيء في {name} الآن.",
     Copy.StoreFreeEmpty to "لا عناصر مجانية بعد.",
     Copy.StoreFreeSub to "حزم الترحيب والأدوار وهدايا الفريق",
+    Copy.StoreMall to "المول",
+    Copy.StoreMyProps to "إكسسواراتي",
+    Copy.StoreSend to "إرسال",
+    Copy.StoreBuy to "شراء",
+    Copy.LiveRanking to "الترتيب",
+    Copy.LiveMall to "المول",
+    Copy.LiveRecommend to "مستحسن",
+    Copy.LiveMy to "حسابي",
+    Copy.LiveRecent to "الأخيرة",
+    Copy.LiveNoneRecent to "لا شيء",
+    Copy.LiveNoneRecentSub to "الغرف التي دخلتها تظهر هنا.",
+    Copy.LiveSeatModOnly to "المقعد 1 للمراقبين فقط.",
+    Copy.LivePopular to "الشائع",
+    Copy.LiveParty to "الحفلة",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "لا أحد تتابعه يبث الآن",
+    Copy.LiveNoneMySub to "تابع صنّاع المحتوى لتظهر بثوثهم هنا.",
     Copy.FramesBuy to "شراء · {n} عملة",
     Copy.FramesActivate to "تفعيل",
-    Copy.FramesDeactivate to "إيقاف",
     Copy.FramesActive to "مفعّل",
     Copy.FramesExpired to "منتهٍ",
     Copy.FramesPermanent to "دائم",
@@ -3294,54 +3601,6 @@ private val Ar = mapOf(
     Copy.RolesPickRole to "قدّم بصفة",
     Copy.RolesNotePlaceholder to "ملاحظة للمسؤول (اختياري)",
     Copy.RolesApplied to "أُرسل الطلب. سنبلغك بعد المراجعة.",
-    Copy.FaceTitle to "التحقق من الوجه",
-    Copy.FaceIntro to "ضع وجهك داخل الإطار البيضاوي. يتم الالتقاط تلقائيًا عندما يكون كل شيء مناسبًا.",
-    Copy.FaceHintCenter to "ضع وجهك في منتصف الإطار",
-    Copy.FaceHintCloser to "اقترب أكثر",
-    Copy.FaceHintBack to "ابتعد قليلًا",
-    Copy.FaceHintLight to "ابحث عن إضاءة أفضل",
-    Copy.FaceHintStill to "اثبت مكانك…",
-    Copy.FaceHintOne to "يجب أن تكون وحدك في الصورة",
-    Copy.FaceHintFront to "انظر مباشرة إلى الكاميرا",
-    Copy.FaceTurnLeft to "أدر رأسك ببطء إلى اليسار",
-    Copy.FaceTurnRight to "أدر رأسك ببطء إلى اليمين",
-    Copy.FaceCapture to "التقاط",
-    Copy.FaceChecking to "جارٍ التحقق…",
-    Copy.FaceOkVerified to "تم التحقق من الوجه",
-    Copy.RewardsNotEligibleFace to "الوجه غير موثّق — وثّق وجهك لتحصل على المكافآت",
-    Copy.RewardsHudFaceNeeded to "الوجه غير موثّق · لن تُضاف المكافآت",
-    Copy.RewardsHudFaceNotAdded to "الوجه غير موثّق · لم تُضف {amt}",
-    Copy.FacePendingMsg to "تم الإرسال. سنؤكد قريبًا.",
-    Copy.FaceReviewMsg to "طلب التحقق قيد المراجعة.",
-    Copy.FaceDuplicateMsg to "هذا الوجه مسجل بالفعل في حساب آخر.",
-    Copy.FaceDuplicateRetryHint to "يمكن للوجه الواحد توثيق عدد محدود من الحسابات، وقد اكتمل هذا الحد عند آخر محاولة. إذا أصبح الحد يسمح بحسابك الآن، فوثّق مرة أخرى وسيُعاد الفحص.",
-    Copy.FaceRecheckCta to "التحقق مرة أخرى",
-    Copy.FaceDuplicateLimitHint to "عدد الحسابات المسموح به لكل وجه: {limit}. هذا الوجه مستخدم بالفعل في {used} حساب، ويتبقى {remaining}. يمكنك توثيق هذا الحساب الآن.",
-    Copy.FaceDuplicateFullHint to "عدد الحسابات المسموح به لكل وجه: {limit}، وهذا الوجه موثّق بالفعل في {used} حساب. لا يمكن توثيق حسابات أخرى بهذا الوجه.",
-    Copy.FaceMismatchMsg to "هذا لا يطابق الوجه الموثق في هذا الحساب.",
-    Copy.FaceSpoofMsg to "فشل فحص الحيوية. استخدم وجهك الحقيقي في إضاءة جيدة.",
-    Copy.FaceQualityMsg to "جودة الصورة منخفضة جدًا. حاول مجددًا بإضاءة أفضل.",
-    Copy.FaceChallengeFailMsg to "تعذر تأكيد الحركة. حاول مرة أخرى.",
-    Copy.FaceErrorMsg to "خدمة التحقق مشغولة. حاول بعد قليل.",
-    Copy.FaceRequiredMsg to "يتطلب هذا الدور التحقق من الوجه.",
-    Copy.FaceRetry to "إعادة المحاولة",
-    Copy.FaceClose to "إغلاق",
-    Copy.FaceVerifyCta to "التحقق من الوجه",
-    Copy.FaceGateHint to "يتطلب هذا الدور فحصًا سريعًا للوجه قبل التقديم.",
-    Copy.FaceStatusNone to "غير موثّق",
-    Copy.FaceStatusPending to "بانتظار التأكيد",
-    Copy.FaceStatusReview to "قيد المراجعة",
-    Copy.FaceStatusDuplicate to "تم بلوغ حد الحسابات",
-    Copy.FaceStatusCanRetry to "التوثيق متاح",
-    Copy.FaceStatusRejected to "لم تتم الموافقة",
-    Copy.FaceStatusOff to "غير متاح حاليًا",
-    Copy.FaceStandaloneIntro to "وثّق وجهك مرة واحدة لتحصل على شارة التوثيق في ملفك. الفحص نفسه يغطي أي دور أو مكافأة تتطلب وجهًا موثّقًا.",
-    Copy.FaceVerifiedHint to "تم توثيق وجهك. تظهر الشارة في ملفك وكل دور أو مكافأة تتطلبها مشمولة.",
-    Copy.FaceRejectedHint to "لم تتم الموافقة على آخر فحص. يمكنك المحاولة مجددًا في إضاءة جيدة مع توسيط وجهك.",
-    Copy.FaceOffHint to "التحقق من الوجه متوقف حاليًا. يرجى المحاولة لاحقًا.",
-    Copy.FacePermMsg to "يلزم الوصول إلى الكاميرا للتحقق من وجهك. لا يتم تسجيل أي شيء — تُفحص صورة واحدة فقط.",
-    Copy.FacePermGrant to "السماح بالكاميرا",
-    Copy.FacePermSettings to "فتح الإعدادات",
     Copy.RolesCopyCode to "نسخ الرمز",
     Copy.RolesShareLink to "مشاركة الرابط",
     Copy.RolesLinkCopied to "تم نسخ الرابط",
@@ -3443,39 +3702,39 @@ private val Ar = mapOf(
     Copy.TransferAmountHint to "المبلغ المراد إرساله",
     Copy.TransferLimits to "الحد الأدنى {min} · الأقصى {max}",
     Copy.TransferFeeLine to "الرسوم: {n}",
-    Copy.TransferTheyGet to "يحصل {name} على {n} {cur}",
+    Copy.TransferTheyGet to "‎@{name} يستلم {n} {cur}",
     Copy.TransferNote to "ملاحظة (اختياري)",
-    Copy.TransferSendBtn to "إرسال",
-    Copy.TransferSentOk to "تم الإرسال.",
-    Copy.TransferWindowLine to "استُخدم {used} من {max} لكل {d} يوم",
-    Copy.TransferRecvRemaining to "يمكنه استلام {n} إضافية",
-    Copy.TransferCantReceive to "لا يمكن لهذا الحساب استلام تحويلات منك.",
+    Copy.TransferSendBtn to "تحويل {n}",
+    Copy.TransferSentOk to "تم التحويل.",
+    Copy.TransferWindowLine to "استُخدم {used} من {max} خلال آخر {d} يوم",
+    Copy.TransferRecvRemaining to "يمكن للمستلم قبول {n} {cur} إضافية",
+    Copy.TransferCantReceive to "لا يمكن لهذا المستخدم استلام التحويلات.",
     Copy.TransferDisabled to "التحويلات غير متاحة لحسابك.",
-    Copy.TransferNoHistory to "لا توجد تحويلات بعد.",
-    Copy.TransferDirSent to "المرسلة",
-    Copy.TransferDirReceived to "المستلمة",
+    Copy.TransferNoHistory to "لا تحويلات بعد.",
+    Copy.TransferDirSent to "مرسل",
+    Copy.TransferDirReceived to "مستلم",
     Copy.TransferDisputeBtn to "الإبلاغ عن مشكلة",
-    Copy.TransferDisputeReason to "ما المشكلة؟ مثل خصم خاطئ",
-    Copy.TransferDisputeOpened to "تم فتح النزاع.",
-    Copy.TransferNoDisputes to "لا توجد نزاعات.",
-    Copy.TransferDisputeTitle to "نزاع",
-    Copy.ExchangeTitle to "صرف العملات",
-    Copy.ExchangeDrawer to "صرف العملات",
-    Copy.ExchangeTabConvert to "تحويل",
+    Copy.TransferDisputeReason to "ما المشكلة؟ مثل: خصم خاطئ",
+    Copy.TransferDisputeOpened to "تم فتح النزاع. سنرد عليك قريبًا.",
+    Copy.TransferNoDisputes to "لا نزاعات.",
+    Copy.TransferDisputeTitle to "نزاع تحويل",
+    Copy.ExchangeTitle to "استبدال",
+    Copy.ExchangeDrawer to "استبدال",
+    Copy.ExchangeTabConvert to "استبدال",
     Copy.ExchangeTabHistory to "السجل",
-    Copy.ExchangePair to "تحويل",
+    Copy.ExchangePairLabel to "ماذا تستبدل",
     Copy.ExchangeAmount to "المبلغ",
-    Copy.ExchangeAmountHint to "المبلغ المراد تحويله",
-    Copy.ExchangeRateLine to "السعر: {r}×",
+    Copy.ExchangeAmountHint to "المبلغ المراد استبداله",
+    Copy.ExchangeRateLine to "السعر {r}",
     Copy.ExchangeFeeLine to "الرسوم: {n} ({p}%)",
-    Copy.ExchangeYouGet to "تحصل على {n} {cur}",
-    Copy.ExchangeBtn to "صرف",
-    Copy.ExchangeDone to "تم الصرف.",
-    Copy.ExchangeDisabled to "الصرف غير متاح لحسابك.",
-    Copy.ExchangeNoHistory to "لا توجد عمليات صرف بعد.",
+    Copy.ExchangeYouGet to "تستلم {n} {cur}",
+    Copy.ExchangeBtn to "استبدال",
+    Copy.ExchangeDone to "تم. أُضيف {n} {cur} إلى رصيدك.",
+    Copy.ExchangeDisabled to "الاستبدال غير متاح لحسابك.",
+    Copy.ExchangeNoHistory to "لا عمليات استبدال بعد.",
     Copy.ExchangeLimits to "الحد الأدنى {min} · الأقصى {max}",
-    Copy.ExchangeWindowLine to "استُخدم {used} من {max} لكل {d} يوم",
-    Copy.ExchangeTotal to "إجمالي الصرف",
+    Copy.ExchangeWindowLine to "استُخدم {used} من {max} خلال آخر {d} يوم",
+    Copy.ExchangeTotal to "إجمالي المستبدل",
     Copy.ExchangeFeesPaid to "الرسوم المدفوعة",
     Copy.LbTitle to "لوحة الصدارة",
     Copy.LbSenders to "أكبر المرسلين",
@@ -3488,6 +3747,7 @@ private val Ar = mapOf(
     Copy.LbMembers to "{n} عضو",
     Copy.LbJoin to "انضم",
     Copy.LbEmpty to "لا توجد تصنيفات بعد.",
+    Copy.LbCountdown to "العد التنازلي: {t}",
     Copy.PostGiftTitle to "أرسل هدية إلى {name}",
     Copy.PostGiftSend to "إرسال",
     Copy.PostGiftSent to "تم إرسال {gift} ✓",
@@ -3497,6 +3757,8 @@ private val Ar = mapOf(
     Copy.PostShareBody to "شاهد {name} على {app}",
     Copy.LbCreators to "أفضل المبدعين",
     Copy.LbViews to "{n} مشاهدة",
+    Copy.LbGamers to "أفضل اللاعبين",
+    Copy.LbCp to "CP",
     Copy.CreatorTabLive to "البث",
     Copy.CreatorTabCreator to "المبدع",
     Copy.CreatorEarned to "أرباح المبدع",
@@ -3550,6 +3812,7 @@ private val Ar = mapOf(
     Copy.MyLiveReasonAppClosed to "أُغلق التطبيق",
     Copy.MyLiveReasonMax to "بلغ الحد الأقصى",
     Copy.MyLiveReasonStand to "غادر المنصة",
+    Copy.MyLiveReasonMod to "أنهاه المشرفون",
     Copy.MyLiveReasonOther to "{r}",
     Copy.MyLiveLoadFailed to "تعذر تحميل وقت البث.",
     Copy.MyLiveOlder to "أيام أقدم",
@@ -3562,6 +3825,7 @@ private val Ar = mapOf(
     Copy.CreateLiveAudioTitle to "ابدأ غرفة صوت",
     Copy.CreateGoLiveBtn to "ابدأ البث",
     Copy.CreateStartAudioRoom to "ابدأ غرفة الصوت",
+    Copy.CreateBackgroundPhoto to "من المعرض",
 
     // Paid chat & calls
     Copy.PaidTitle to "الدردشة والمكالمات المدفوعة",
@@ -3646,6 +3910,90 @@ private val Ar = mapOf(
     Copy.CallEarnedSoFar to "كسبت {n} في هذه المكالمة",
     Copy.TxnCatPaidContactPaid to "الدردشة والمكالمات المدفوعة",
     Copy.TxnCatPaidContactEarned to "أرباح الدردشة والمكالمات",
+    Copy.AuthGetStarted to "ابدأ",
+    Copy.AuthGetStartedSub to "سجّل للوصول إلى حسابك",
+    Copy.AuthGoogle to "Google",
+    Copy.AuthConnectingGoogle to "جارٍ الاتصال بـ Google",
+    Copy.AuthLogin to "تسجيل الدخول",
+    Copy.AuthEmailHint to "أدخل البريد الإلكتروني",
+    Copy.AuthUsernameHint to "أدخل اسم المستخدم",
+    Copy.AuthIdentifierHint to "البريد الإلكتروني أو اسم المستخدم",
+    Copy.AuthPasswordHint to "كلمة المرور",
+    Copy.AuthForgotPassword to "نسيت كلمة المرور؟",
+    Copy.AuthAgree to "موافق",
+    Copy.AuthUserPolicy to "سياسة المستخدم",
+    Copy.AuthPrivacyPolicy to "سياسة الخصوصية",
+    Copy.AuthAnd to "و",
+    Copy.AuthAgreeContinue to "وافق على سياسة المستخدم وسياسة الخصوصية للمتابعة.",
+    Copy.AuthNoAccount to "ليس لديك حساب؟",
+    Copy.AuthSignUp to "إنشاء حساب",
+    Copy.AuthHaveAccount to "لديك حساب بالفعل؟",
+    Copy.AuthSignIn to "تسجيل الدخول",
+    Copy.AuthCreateAccount to "أنشئ حسابك",
+    Copy.AuthFullName to "الاسم الكامل",
+    Copy.AuthUsername to "اسم المستخدم",
+    Copy.AuthEmail to "البريد الإلكتروني",
+    Copy.AuthBirthday to "تاريخ الميلاد",
+    Copy.AuthBirthdayPrivate to "لن يظهر تاريخ ميلادك للآخرين.",
+    Copy.AuthPickBirthday to "اختر تاريخ ميلادك",
+    Copy.AuthPasswordMin to "كلمة المرور ({n} أحرف على الأقل)",
+    Copy.AuthTooYoung to "عذراً. يبدو أنك غير مؤهل لاستخدام {name}.",
+    Copy.AuthHelp to "مساعدة",
+    Copy.AuthBack to "رجوع",
+    Copy.AuthUploadPhoto to "رفع صورة الملف",
+    Copy.AuthPhotoUploading to "جارٍ رفع صورتك…",
+    Copy.AuthMenOrWomen to "رجل أو امرأة",
+    Copy.AuthMan to "رجل",
+    Copy.AuthWoman to "امرأة",
+    Copy.AuthSetPassword to "تعيين كلمة مرور الدخول",
+    Copy.AuthPasswordRule to "يجب أن تكون كلمة المرور 8 أحرف على الأقل.",
+    Copy.AuthConfirmPassword to "تأكيد كلمة المرور",
+    Copy.AuthPasswordMismatch to "كلمتا المرور غير متطابقتين.",
+    Copy.AuthSelectCountry to "اختر بلداً",
+    Copy.AuthContinue to "متابعة",
+    Copy.AuthSignOut to "تسجيل الخروج",
+    Copy.AuthMail to "البريد",
+    Copy.AuthId to "المعرف",
+    Copy.AuthUsernameChangeDays to "يمكنك تغيير اسم المستخدم بعد {n} يوماً.",
+    Copy.LiveGiftGive to "إهداء",
+    Copy.LiveChatTab to "دردشة",
+    Copy.LiveGiftTab to "هدية",
+    Copy.LiveGiftCatNormal to "عادي",
+    Copy.LiveGiftCatLive to "مباشر",
+    Copy.LiveGiftCatEvent to "حدث",
+    Copy.LiveGiftCatLucky to "حظ",
+    Copy.LiveGiftCatSvip to "SVIP",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "خصائص المستوى",
+    Copy.NobelGive to "إهداء",
+    Copy.NobelPurchase to "شراء",
+    Copy.NobelNotYet to "لست {code} بعد",
+    Copy.NobelYouAre to "أنت {code}",
+    Copy.NobelPerDay to "/{n} يوم",
+    Copy.NobelPermanent to "دائم",
+    Copy.NobelEmpty to "لا توجد باقات Nobel بعد.",
+    Copy.NobelGiveLater to "إهداء Nobel غير متاح بعد.",
+    Copy.NobelFailed to "تعذّر الشراء. حاول مرة أخرى.",
+    Copy.NobelSlotMedal to "وسام VIP",
+    Copy.NobelSlotBubble to "فقاعة الدردشة",
+    Copy.NobelSlotEntry to "شريط الدخول",
+    Copy.NobelSlotAvatar to "إطار VIP",
+    Copy.NobelSlotCar to "سيارة VIP",
+    Copy.NobelSlotCard to "بطاقة العمل",
+    Copy.LiveClearChat to "مسح الدردشة",
+    Copy.LiveClearChatSub to "إخفاء التعليقات على هذا الجهاز",
+    Copy.LiveMusic to "موسيقى",
+    Copy.LiveMusicPick to "اختر أغنية من هذا الهاتف",
+    Copy.LiveMusicPlaying to "قيد التشغيل",
+    Copy.LiveMusicStop to "إيقاف",
+    Copy.LiveMusicPause to "إيقاف مؤقت",
+    Copy.LiveMusicResume to "متابعة",
+    Copy.LiveMusicLoop to "تكرار",
+    Copy.LiveMusicVolume to "مستوى الصوت",
+    Copy.LiveMusicFailed to "تعذر تشغيل هذا الملف",
+    Copy.LiveMusicLocal to "هذا الهاتف",
+    Copy.LiveMusicLibrary to "المكتبة",
+    Copy.LiveMusicLibraryEmpty to "لا توجد أغانٍ في المكتبة بعد",
 )
 
 private val Bn = mapOf(
@@ -3656,6 +4004,7 @@ private val Bn = mapOf(
     Copy.CreateSavedToGallery to "গ্যালারিতে সংরক্ষিত হয়েছে",
     Copy.CreateSaveFailed to "গ্যালারিতে সংরক্ষণ করা যায়নি",
     Copy.TabHome to "হোম",
+    Copy.TabFeed to "ফিড",
     Copy.TabGames to "গেমস",
     Copy.TabCreate to "তৈরি",
     Copy.TabInbox to "ইনবক্স",
@@ -3665,7 +4014,9 @@ private val Bn = mapOf(
     Copy.HomeLive to "লাইভ",
     Copy.HomeFollowEmpty to "ভিডিও দেখতে ক্রিয়েটরদের ফলো করুন",
     Copy.LiveBadge to "লাইভ",
-    Copy.LivePartyBadge to "পার্টি",
+    Copy.LivePartyBadge to "অডিও",
+    Copy.LivePinnedBadge to "পিন করা",
+    Copy.LiveStageLeft to "আপনি সিট ছেড়েছেন।",
     Copy.GamesTitle to "গেমস",
     Copy.GamesBody to "তৃতীয় পক্ষের গেম শিগগিরই যুক্ত হবে।",
     Copy.ComingSoon to "শিগগিরই",
@@ -3677,7 +4028,15 @@ private val Bn = mapOf(
     Copy.ProfileVerified to "ভেরিফাইড",
     Copy.ProfileFollowing to "ফলো করছেন",
     Copy.ProfileFollowers to "ফলোয়ার",
+    Copy.ProfileVisitors to "ভিজিটর",
+    Copy.ProfileFans to "ফ্যান",
+    Copy.ProfileFriends to "বন্ধু",
+    Copy.ProfileCheckNow to "এখন দেখুন",
+    Copy.ProfileIncome to "ইনকাম",
+    Copy.ProfileUserLevel to "ইউজার লেভেল",
+    Copy.ProfileMedal to "মেডেল",
     Copy.ProfileLikes to "লাইক",
+    Copy.ProfileLike to "লাইক",
     Copy.ProfileCoins to "কয়েন",
     Copy.ProfileDiamonds to "ডায়মন্ড",
     Copy.ProfileEdit to "প্রোফাইল এডিট",
@@ -3699,6 +4058,7 @@ private val Bn = mapOf(
     Copy.ProfileChangePassword to "পাসওয়ার্ড বদলান",
     Copy.FindFriendsTitle to "বন্ধু খুঁজুন",
     Copy.ProfileWallet to "ওয়ালেট / কয়েন",
+    Copy.ProfileWalletShort to "ওয়ালেট",
     Copy.TxnTitle to "লেনদেনের ইতিহাস",
     Copy.WithdrawTitle to "ডায়মন্ড উত্তোলন",
     Copy.ProfilePrivacySafety to "প্রাইভেসি ও নিরাপত্তা",
@@ -3805,7 +4165,7 @@ private val Bn = mapOf(
     Copy.RewardsOff to "লাইভ রিওয়ার্ড এখন বন্ধ।",
     Copy.TxnRetry to "আবার চেষ্টা",
     Copy.MyLiveCohost to "সহ-হোস্ট",
-    Copy.RolesTitle to "আমার রোল",
+    Copy.RolesTitle to "আমার পরিবার",
     Copy.RolesTabMine to "রোল",
     Copy.RolesTabRequests to "অনুরোধ",
     Copy.RolesTabApprovals to "অনুমোদন",
@@ -3817,54 +4177,6 @@ private val Bn = mapOf(
     Copy.RolesNotePlaceholder to "আপলাইনের জন্য নোট (ঐচ্ছিক)",
     Copy.RolesApply to "আবেদন",
     Copy.RolesApplied to "আবেদন পাঠানো হয়েছে। পর্যালোচনার পর জানানো হবে।",
-    Copy.FaceTitle to "মুখ যাচাই",
-    Copy.FaceIntro to "ডিম্বাকৃতির ভেতরে মুখ রাখুন। সব ঠিক থাকলে স্বয়ংক্রিয়ভাবে ছবি উঠবে।",
-    Copy.FaceHintCenter to "মুখটি ফ্রেমের মাঝে রাখুন",
-    Copy.FaceHintCloser to "আরও কাছে আসুন",
-    Copy.FaceHintBack to "একটু দূরে যান",
-    Copy.FaceHintLight to "আরও আলোতে যান",
-    Copy.FaceHintStill to "স্থির থাকুন…",
-    Copy.FaceHintOne to "ফ্রেমে শুধু আপনি থাকুন",
-    Copy.FaceHintFront to "সরাসরি ক্যামেরার দিকে তাকান",
-    Copy.FaceTurnLeft to "ধীরে মাথা বাঁ দিকে ঘোরান",
-    Copy.FaceTurnRight to "ধীরে মাথা ডান দিকে ঘোরান",
-    Copy.FaceCapture to "ছবি তুলুন",
-    Copy.FaceChecking to "যাচাই হচ্ছে…",
-    Copy.FaceOkVerified to "মুখ যাচাই সম্পন্ন",
-    Copy.RewardsNotEligibleFace to "মুখ যাচাই হয়নি — পুরস্কার পেতে মুখ যাচাই করুন",
-    Copy.RewardsHudFaceNeeded to "মুখ যাচাই হয়নি · পুরস্কার যোগ হবে না",
-    Copy.RewardsHudFaceNotAdded to "মুখ যাচাই হয়নি · {amt} যোগ হয়নি",
-    Copy.FacePendingMsg to "জমা হয়েছে। শিগগিরই নিশ্চিত করা হবে।",
-    Copy.FaceReviewMsg to "আপনার যাচাই পর্যালোচনাধীন।",
-    Copy.FaceDuplicateMsg to "এই মুখ ইতিমধ্যে অন্য অ্যাকাউন্টে নিবন্ধিত।",
-    Copy.FaceDuplicateRetryHint to "একটি মুখ দিয়ে সীমিত সংখ্যক অ্যাকাউন্ট যাচাই করা যায়, এবং শেষ চেষ্টায় সেই সীমা পূর্ণ ছিল। সীমা এখন আপনার অ্যাকাউন্টের অনুমতি দিলে আবার যাচাই করুন — পুনরায় পরীক্ষা করা হবে।",
-    Copy.FaceRecheckCta to "আবার যাচাই করুন",
-    Copy.FaceDuplicateLimitHint to "প্রতি মুখে অনুমোদিত অ্যাকাউন্ট: {limit}টি। এই মুখ ইতিমধ্যে {used}টি অ্যাকাউন্টে ব্যবহৃত, আরও {remaining}টি যাচাই করা যাবে। আপনি এখন এই অ্যাকাউন্ট যাচাই করতে পারেন।",
-    Copy.FaceDuplicateFullHint to "প্রতি মুখে অনুমোদিত অ্যাকাউন্ট: {limit}টি, এবং এই মুখ ইতিমধ্যে {used}টি অ্যাকাউন্ট যাচাই করেছে। এই মুখ দিয়ে আর কোনো অ্যাকাউন্ট যাচাই করা যাবে না।",
-    Copy.FaceMismatchMsg to "এটি এই অ্যাকাউন্টের যাচাইকৃত মুখের সাথে মেলে না।",
-    Copy.FaceSpoofMsg to "লাইভনেস পরীক্ষা ব্যর্থ। ভালো আলোতে আসল মুখ ব্যবহার করুন।",
-    Copy.FaceQualityMsg to "ছবির মান খুব কম। ভালো আলোতে আবার চেষ্টা করুন।",
-    Copy.FaceChallengeFailMsg to "নড়াচড়া নিশ্চিত করা যায়নি। আবার চেষ্টা করুন।",
-    Copy.FaceErrorMsg to "যাচাই ব্যস্ত। একটু পরে চেষ্টা করুন।",
-    Copy.FaceRequiredMsg to "এই ভূমিকার জন্য মুখ যাচাই প্রয়োজন।",
-    Copy.FaceRetry to "আবার চেষ্টা করুন",
-    Copy.FaceClose to "বন্ধ করুন",
-    Copy.FaceVerifyCta to "মুখ যাচাই করুন",
-    Copy.FaceGateHint to "আবেদনের আগে এই ভূমিকার জন্য একটি দ্রুত মুখ যাচাই প্রয়োজন।",
-    Copy.FaceStatusNone to "যাচাই হয়নি",
-    Copy.FaceStatusPending to "নিশ্চিতকরণ বাকি",
-    Copy.FaceStatusReview to "পর্যালোচনাধীন",
-    Copy.FaceStatusDuplicate to "অ্যাকাউন্ট সীমা পূর্ণ",
-    Copy.FaceStatusCanRetry to "যাচাই করা সম্ভব",
-    Copy.FaceStatusRejected to "অনুমোদিত হয়নি",
-    Copy.FaceStatusOff to "এখন উপলব্ধ নয়",
-    Copy.FaceStandaloneIntro to "প্রোফাইলে যাচাইকৃত ব্যাজ পেতে একবার মুখ যাচাই করুন। একই যাচাই যেকোনো ভূমিকা বা পুরস্কারের জন্য প্রযোজ্য যেখানে যাচাইকৃত মুখ প্রয়োজন।",
-    Copy.FaceVerifiedHint to "আপনার মুখ যাচাই হয়েছে। ব্যাজটি প্রোফাইলে দেখা যাচ্ছে এবং প্রয়োজনীয় সব ভূমিকা বা পুরস্কার এর আওতায় আছে।",
-    Copy.FaceRejectedHint to "আপনার শেষ যাচাই অনুমোদিত হয়নি। ভালো আলোয় মুখ মাঝখানে রেখে আবার চেষ্টা করুন।",
-    Copy.FaceOffHint to "মুখ যাচাই এই মুহূর্তে বন্ধ আছে। পরে আবার দেখুন।",
-    Copy.FacePermMsg to "মুখ যাচাইয়ের জন্য ক্যামেরার অনুমতি প্রয়োজন। কিছুই রেকর্ড হয় না — শুধু একটি ছবি যাচাই করা হয়।",
-    Copy.FacePermGrant to "ক্যামেরার অনুমতি দিন",
-    Copy.FacePermSettings to "সেটিংস খুলুন",
     Copy.RolesMyCodes to "আমার রেফারেল কোড",
     Copy.RolesCopied to "কোড কপি হয়েছে",
     Copy.RolesCopyCode to "কোড কপি",
@@ -3887,8 +4199,27 @@ private val Bn = mapOf(
     Copy.StoreKindFrames to "ফ্রেম",
     Copy.StoreKindBadges to "ব্যাজ",
     Copy.StoreKindEntrance to "এন্ট্রান্স",
-    Copy.StoreKindVip to "ভিআইপি",
+    Copy.StoreKindVip to "এসভিআইপি",
     Copy.StoreKindBubbles to "চ্যাট বাবল",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "আমন্ত্রণ",
+    Copy.CpInviteSent to "আমন্ত্রণ পাঠানো হয়েছে।",
+    Copy.CpAccept to "গ্রহণ",
+    Copy.CpDecline to "প্রত্যাখ্যান",
+    Copy.CpCancel to "বাতিল",
+    Copy.CpExpired to "মেয়াদ শেষ",
+    Copy.CpActive to "{name}-এর সাথে CP",
+    Copy.CpPendingOut to "{name}-কে আমন্ত্রণ",
+    Copy.CpPendingIn to "{name} আপনাকে CP হতে আমন্ত্রণ করেছেন",
+    Copy.CpSearchHint to "ব্যবহারকারী আইডি",
+    Copy.CpAlready to "আপনার ইতিমধ্যে একটি CP আছে।",
+    Copy.CpPartnerTaken to "ওই ব্যক্তির ইতিমধ্যে একটি CP আছে।",
+    Copy.CpNeedItem to "আগে একটি CP আইটেম কিনুন।",
+    Copy.CpSelf to "নিজেকে আমন্ত্রণ করতে পারবেন না।",
+    Copy.CpNotFound to "এই আইডিতে কোনো অ্যাকাউন্ট নেই।",
+    Copy.CpNoticeTitle to "CP আমন্ত্রণ",
+    Copy.CpIncoming to "ওরা আগেই আপনাকে আমন্ত্রণ করেছে।",
+    Copy.CpClosed to "এই আমন্ত্রণ আর খোলা নেই।",
     Copy.StoreTitle to "স্টোর",
     Copy.StoreTabAll to "সব {name}",
     Copy.StoreTabMine to "আমার {name}",
@@ -3902,9 +4233,26 @@ private val Bn = mapOf(
     Copy.StoreShopEmpty to "{name}-এ এখন কিছু নেই।",
     Copy.StoreFreeEmpty to "এখনো ফ্রি কিছু নেই।",
     Copy.StoreFreeSub to "ওয়েলকাম প্যাক, রোল প্যাক ও টিমের উপহার",
+    Copy.StoreMall to "মল",
+    Copy.StoreMyProps to "আমার প্রপস",
+    Copy.StoreSend to "পাঠান",
+    Copy.StoreBuy to "কিনুন",
+    Copy.LiveRanking to "র‍্যাঙ্কিং",
+    Copy.LiveMall to "মল",
+    Copy.LiveRecommend to "রেকমেন্ড",
+    Copy.LiveMy to "আমার",
+    Copy.LiveRecent to "সাম্প্রতিক",
+    Copy.LiveNoneRecent to "কিছু নেই",
+    Copy.LiveNoneRecentSub to "যে রুমে ঢুকেছেন সেগুলো এখানে দেখা যাবে।",
+    Copy.LiveSeatModOnly to "সিট ১ শুধু মডারেটরদের জন্য।",
+    Copy.LivePopular to "পপুলার",
+    Copy.LiveParty to "পার্টি",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "আপনি কাউকে ফলো করেন তারা কেউ লাইভে নেই",
+    Copy.LiveNoneMySub to "ক্রিয়েটরদের ফলো করলে তাদের লাইভ এখানে আসবে।",
     Copy.FramesBuy to "কিনুন · {n} কয়েন",
     Copy.FramesActivate to "চালু করুন",
-    Copy.FramesDeactivate to "বন্ধ করুন",
     Copy.FramesActive to "চালু",
     Copy.FramesExpired to "মেয়াদ শেষ",
     Copy.FramesPermanent to "স্থায়ী",
@@ -4013,47 +4361,47 @@ private val Bn = mapOf(
     Copy.TransferDrawer to "ট্রান্সফার",
     Copy.TransferTabSend to "পাঠান",
     Copy.TransferTabHistory to "ইতিহাস",
-    Copy.TransferTabDisputes to "অভিযোগ",
-    Copy.TransferFindUser to "যাকে পাঠাবেন",
+    Copy.TransferTabDisputes to "বিরোধ",
+    Copy.TransferFindUser to "কাকে পাঠাবেন",
     Copy.TransferFindHint to "ইউজার আইডি বা ইউজারনেম",
     Copy.TransferAmount to "পরিমাণ",
-    Copy.TransferAmountHint to "কত পাঠাবেন",
+    Copy.TransferAmountHint to "যে পরিমাণ পাঠাবেন",
     Copy.TransferLimits to "সর্বনিম্ন {min} · সর্বোচ্চ {max}",
     Copy.TransferFeeLine to "ফি: {n}",
-    Copy.TransferTheyGet to "{name} পাবেন {n} {cur}",
+    Copy.TransferTheyGet to "@{name} পাবেন {n} {cur}",
     Copy.TransferNote to "নোট (ঐচ্ছিক)",
-    Copy.TransferSendBtn to "পাঠান",
-    Copy.TransferSentOk to "পাঠানো হয়েছে।",
-    Copy.TransferWindowLine to "প্রতি {d} দিনে {max}-এর মধ্যে {used} ব্যবহৃত",
-    Copy.TransferRecvRemaining to "তিনি আরও {n} নিতে পারবেন",
-    Copy.TransferCantReceive to "এই অ্যাকাউন্ট আপনার কাছ থেকে ট্রান্সফার নিতে পারবে না।",
-    Copy.TransferDisabled to "আপনার অ্যাকাউন্টে ট্রান্সফার উপলব্ধ নয়।",
-    Copy.TransferNoHistory to "এখনও কোনো ট্রান্সফার নেই।",
+    Copy.TransferSendBtn to "ট্রান্সফার {n}",
+    Copy.TransferSentOk to "ট্রান্সফার হয়েছে।",
+    Copy.TransferWindowLine to "গত {d} দিনে {max}-এর মধ্যে {used} ব্যবহৃত",
+    Copy.TransferRecvRemaining to "প্রাপক আরও {n} {cur} নিতে পারবেন",
+    Copy.TransferCantReceive to "এই ব্যবহারকারী ট্রান্সফার নিতে পারবেন না।",
+    Copy.TransferDisabled to "আপনার অ্যাকাউন্টে ট্রান্সফার চালু নেই।",
+    Copy.TransferNoHistory to "এখনো কোনো ট্রান্সফার নেই।",
     Copy.TransferDirSent to "পাঠানো",
-    Copy.TransferDirReceived to "প্রাপ্ত",
+    Copy.TransferDirReceived to "পাওয়া",
     Copy.TransferDisputeBtn to "সমস্যা জানান",
-    Copy.TransferDisputeReason to "কী সমস্যা হয়েছে? যেমন ভুল কাটা হয়েছে",
-    Copy.TransferDisputeOpened to "অভিযোগ খোলা হয়েছে।",
-    Copy.TransferNoDisputes to "কোনো অভিযোগ নেই।",
-    Copy.TransferDisputeTitle to "অভিযোগ",
+    Copy.TransferDisputeReason to "কী ভুল হয়েছে? যেমন: ভুল কাটা",
+    Copy.TransferDisputeOpened to "বিরোধ খোলা হয়েছে। আমরা জানাব।",
+    Copy.TransferNoDisputes to "কোনো বিরোধ নেই।",
+    Copy.TransferDisputeTitle to "ট্রান্সফার বিরোধ",
     Copy.ExchangeTitle to "এক্সচেঞ্জ",
     Copy.ExchangeDrawer to "এক্সচেঞ্জ",
     Copy.ExchangeTabConvert to "রূপান্তর",
     Copy.ExchangeTabHistory to "ইতিহাস",
-    Copy.ExchangePair to "রূপান্তর",
+    Copy.ExchangePairLabel to "কী এক্সচেঞ্জ করবেন",
     Copy.ExchangeAmount to "পরিমাণ",
-    Copy.ExchangeAmountHint to "কত রূপান্তর করবেন",
-    Copy.ExchangeRateLine to "রেট: {r}×",
+    Copy.ExchangeAmountHint to "যে পরিমাণ রূপান্তর করবেন",
+    Copy.ExchangeRateLine to "রেট {r}",
     Copy.ExchangeFeeLine to "ফি: {n} ({p}%)",
     Copy.ExchangeYouGet to "আপনি পাবেন {n} {cur}",
     Copy.ExchangeBtn to "এক্সচেঞ্জ",
-    Copy.ExchangeDone to "এক্সচেঞ্জ সম্পন্ন।",
-    Copy.ExchangeDisabled to "আপনার অ্যাকাউন্টে এক্সচেঞ্জ উপলব্ধ নয়।",
-    Copy.ExchangeNoHistory to "এখনও কোনো এক্সচেঞ্জ নেই।",
+    Copy.ExchangeDone to "সম্পন্ন। {n} {cur} ব্যালেন্সে যোগ হয়েছে।",
+    Copy.ExchangeDisabled to "আপনার অ্যাকাউন্টে এক্সচেঞ্জ চালু নেই।",
+    Copy.ExchangeNoHistory to "এখনো কোনো এক্সচেঞ্জ নেই।",
     Copy.ExchangeLimits to "সর্বনিম্ন {min} · সর্বোচ্চ {max}",
-    Copy.ExchangeWindowLine to "প্রতি {d} দিনে {max}-এর মধ্যে {used} ব্যবহৃত",
+    Copy.ExchangeWindowLine to "গত {d} দিনে {max}-এর মধ্যে {used} ব্যবহৃত",
     Copy.ExchangeTotal to "মোট এক্সচেঞ্জ",
-    Copy.ExchangeFeesPaid to "প্রদত্ত ফি",
+    Copy.ExchangeFeesPaid to "মোট ফি",
     Copy.LbTitle to "লিডারবোর্ড",
     Copy.LbSenders to "শীর্ষ প্রেরক",
     Copy.LbHosts to "শীর্ষ হোস্ট",
@@ -4065,6 +4413,7 @@ private val Bn = mapOf(
     Copy.LbMembers to "{n} সদস্য",
     Copy.LbJoin to "যোগ দিন",
     Copy.LbEmpty to "এখনও কোনো র‍্যাঙ্কিং নেই।",
+    Copy.LbCountdown to "কাউন্টডাউন: {t}",
     Copy.PostGiftTitle to "{name}-কে উপহার পাঠান",
     Copy.PostGiftSend to "পাঠান",
     Copy.PostGiftSent to "{gift} পাঠানো হয়েছে ✓",
@@ -4074,6 +4423,8 @@ private val Bn = mapOf(
     Copy.PostShareBody to "{app}-এ {name}-কে দেখুন",
     Copy.LbCreators to "শীর্ষ ক্রিয়েটর",
     Copy.LbViews to "{n} ভিউ",
+    Copy.LbGamers to "শীর্ষ গেমার",
+    Copy.LbCp to "CP",
     Copy.CreatorTabLive to "লাইভ",
     Copy.CreatorTabCreator to "ক্রিয়েটর",
     Copy.CreatorEarned to "ক্রিয়েটর আয়",
@@ -4127,6 +4478,7 @@ private val Bn = mapOf(
     Copy.MyLiveReasonAppClosed to "অ্যাপ বন্ধ",
     Copy.MyLiveReasonMax to "সর্বোচ্চ সময়",
     Copy.MyLiveReasonStand to "মঞ্চ ছেড়েছেন",
+    Copy.MyLiveReasonMod to "মডারেটর শেষ করেছেন",
     Copy.MyLiveReasonOther to "{r}",
     Copy.MyLiveLoadFailed to "লাইভ সময় লোড হয়নি।",
     Copy.MyLiveOlder to "আগের দিন",
@@ -4139,6 +4491,7 @@ private val Bn = mapOf(
     Copy.CreateLiveAudioTitle to "অডিও রুম শুরু",
     Copy.CreateGoLiveBtn to "লাইভ শুরু",
     Copy.CreateStartAudioRoom to "অডিও রুম শুরু",
+    Copy.CreateBackgroundPhoto to "গ্যালারি থেকে",
 
     // Paid chat & calls
     Copy.PaidTitle to "পেইড চ্যাট ও কল",
@@ -4223,6 +4576,90 @@ private val Bn = mapOf(
     Copy.CallEarnedSoFar to "এই কলে আপনি {n} আয় করেছেন",
     Copy.TxnCatPaidContactPaid to "পেইড চ্যাট ও কল",
     Copy.TxnCatPaidContactEarned to "চ্যাট ও কল আয়",
+    Copy.AuthGetStarted to "শুরু করুন",
+    Copy.AuthGetStartedSub to "অ্যাকাউন্টে ঢুকতে সাইন আপ করুন",
+    Copy.AuthGoogle to "Google",
+    Copy.AuthConnectingGoogle to "Google-এ সংযোগ হচ্ছে",
+    Copy.AuthLogin to "লগইন",
+    Copy.AuthEmailHint to "ইমেইল লিখুন",
+    Copy.AuthUsernameHint to "ইউজারনেম লিখুন",
+    Copy.AuthIdentifierHint to "ইমেইল অথবা ইউজারনেম",
+    Copy.AuthPasswordHint to "পাসওয়ার্ড",
+    Copy.AuthForgotPassword to "পাসওয়ার্ড ভুলে গেছেন?",
+    Copy.AuthAgree to "সম্মত",
+    Copy.AuthUserPolicy to "ইউজার পলিসি",
+    Copy.AuthPrivacyPolicy to "প্রাইভেসি পলিসি",
+    Copy.AuthAnd to "এবং",
+    Copy.AuthAgreeContinue to "এগোতে ইউজার পলিসি ও প্রাইভেসি পলিসিতে সম্মত হন।",
+    Copy.AuthNoAccount to "অ্যাকাউন্ট নেই?",
+    Copy.AuthSignUp to "সাইন আপ",
+    Copy.AuthHaveAccount to "ইতিমধ্যে অ্যাকাউন্ট আছে?",
+    Copy.AuthSignIn to "সাইন ইন",
+    Copy.AuthCreateAccount to "আপনার অ্যাকাউন্ট তৈরি করুন",
+    Copy.AuthFullName to "পূর্ণ নাম",
+    Copy.AuthUsername to "ইউজারনেম",
+    Copy.AuthEmail to "ইমেইল",
+    Copy.AuthBirthday to "জন্মদিন",
+    Copy.AuthBirthdayPrivate to "আপনার জন্মদিন পাবলিকলি দেখানো হবে না।",
+    Copy.AuthPickBirthday to "জন্মদিন বেছে নিন",
+    Copy.AuthPasswordMin to "পাসওয়ার্ড (কমপক্ষে {n} অক্ষর)",
+    Copy.AuthTooYoung to "দুঃখিত। মনে হচ্ছে আপনি {name} ব্যবহারের যোগ্য নন।",
+    Copy.AuthHelp to "সাহায্য",
+    Copy.AuthBack to "ফিরে যান",
+    Copy.AuthUploadPhoto to "প্রোফাইল ছবি আপলোড করুন",
+    Copy.AuthPhotoUploading to "আপনার ছবি আপলোড হচ্ছে…",
+    Copy.AuthMenOrWomen to "পুরুষ বা নারী",
+    Copy.AuthMan to "পুরুষ",
+    Copy.AuthWoman to "নারী",
+    Copy.AuthSetPassword to "লগইন পাসওয়ার্ড সেট করুন",
+    Copy.AuthPasswordRule to "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।",
+    Copy.AuthConfirmPassword to "পাসওয়ার্ড নিশ্চিত করুন",
+    Copy.AuthPasswordMismatch to "পাসওয়ার্ড মিলছে না।",
+    Copy.AuthSelectCountry to "দেশ বেছে নিন",
+    Copy.AuthContinue to "চালিয়ে যান",
+    Copy.AuthSignOut to "সাইন আউট",
+    Copy.AuthMail to "মেইল",
+    Copy.AuthId to "আইডি",
+    Copy.AuthUsernameChangeDays to "আপনি {n} দিন পর ইউজারনেম বদলাতে পারবেন।",
+    Copy.LiveGiftGive to "দিন",
+    Copy.LiveChatTab to "চ্যাট",
+    Copy.LiveGiftTab to "গিফট",
+    Copy.LiveGiftCatNormal to "সাধারণ",
+    Copy.LiveGiftCatLive to "লাইভ",
+    Copy.LiveGiftCatEvent to "ইভেন্ট",
+    Copy.LiveGiftCatLucky to "লাকি",
+    Copy.LiveGiftCatSvip to "SVIP",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "লেভেল প্রপস",
+    Copy.NobelGive to "উপহার",
+    Copy.NobelPurchase to "কিনুন",
+    Copy.NobelNotYet to "আপনি এখনও {code} নন",
+    Copy.NobelYouAre to "আপনি {code}",
+    Copy.NobelPerDay to "/{n} দিন",
+    Copy.NobelPermanent to "স্থায়ী",
+    Copy.NobelEmpty to "এখনও কোনো Nobel প্যাকেজ নেই।",
+    Copy.NobelGiveLater to "Nobel উপহার দেওয়া এখনও যায় না।",
+    Copy.NobelFailed to "কেনা যায়নি। আবার চেষ্টা করুন।",
+    Copy.NobelSlotMedal to "VIP মেডেল",
+    Copy.NobelSlotBubble to "চ্যাট বাবল",
+    Copy.NobelSlotEntry to "এন্ট্রি স্ট্রিপ",
+    Copy.NobelSlotAvatar to "VIP অ্যাভাটার",
+    Copy.NobelSlotCar to "VIP কার",
+    Copy.NobelSlotCard to "বিজনেস কার্ড",
+    Copy.LiveClearChat to "চ্যাট মুছুন",
+    Copy.LiveClearChatSub to "শুধু এই ডিভাইসে মন্তব্য লুকান",
+    Copy.LiveMusic to "গান",
+    Copy.LiveMusicPick to "ফোন থেকে একটি গান বেছে নিন",
+    Copy.LiveMusicPlaying to "বাজছে",
+    Copy.LiveMusicStop to "থামান",
+    Copy.LiveMusicPause to "বিরতি",
+    Copy.LiveMusicResume to "চালিয়ে যান",
+    Copy.LiveMusicLoop to "লুপ",
+    Copy.LiveMusicVolume to "ভলিউম",
+    Copy.LiveMusicFailed to "এই ফাইল চালানো যায়নি",
+    Copy.LiveMusicLocal to "এই ফোন",
+    Copy.LiveMusicLibrary to "লাইব্রেরি",
+    Copy.LiveMusicLibraryEmpty to "লাইব্রেরিতে এখনও কোনো গান নেই",
 )
 
 private val Fil = mapOf(
@@ -4233,6 +4670,7 @@ private val Fil = mapOf(
     Copy.CreateSavedToGallery to "Na-save sa gallery mo",
     Copy.CreateSaveFailed to "Hindi ma-save sa gallery",
     Copy.TabHome to "Home",
+    Copy.TabFeed to "Feed",
     Copy.TabGames to "Mga Laro",
     Copy.TabCreate to "Gumawa",
     Copy.TabInbox to "Inbox",
@@ -4242,7 +4680,9 @@ private val Fil = mapOf(
     Copy.HomeLive to "Live",
     Copy.HomeFollowEmpty to "I-follow ang mga creator para makita ang kanilang mga video",
     Copy.LiveBadge to "LIVE",
-    Copy.LivePartyBadge to "PARTY",
+    Copy.LivePartyBadge to "AUDIO",
+    Copy.LivePinnedBadge to "Naka-pin",
+    Copy.LiveStageLeft to "Umalis ka na sa upuan.",
     Copy.GamesTitle to "Mga Laro",
     Copy.GamesBody to "Malapit nang maidagdag ang mga laro mula sa iba.",
     Copy.ComingSoon to "Malapit na",
@@ -4254,7 +4694,15 @@ private val Fil = mapOf(
     Copy.ProfileVerified to "Beripikado",
     Copy.ProfileFollowing to "Sinusundan",
     Copy.ProfileFollowers to "Mga Follower",
+    Copy.ProfileVisitors to "Mga Bisita",
+    Copy.ProfileFans to "Mga Fan",
+    Copy.ProfileFriends to "Mga Kaibigan",
+    Copy.ProfileCheckNow to "Tingnan ngayon",
+    Copy.ProfileIncome to "Kita",
+    Copy.ProfileUserLevel to "Antas ng user",
+    Copy.ProfileMedal to "Medalya",
     Copy.ProfileLikes to "Mga Like",
+    Copy.ProfileLike to "Like",
     Copy.ProfileCoins to "Mga Coin",
     Copy.ProfileDiamonds to "Mga Diamond",
     Copy.ProfileEdit to "I-edit ang profile",
@@ -4276,6 +4724,7 @@ private val Fil = mapOf(
     Copy.ProfileChangePassword to "Palitan ang password",
     Copy.FindFriendsTitle to "Maghanap ng kaibigan",
     Copy.ProfileWallet to "Wallet / Mga Coin",
+    Copy.ProfileWalletShort to "Wallet",
     Copy.TxnTitle to "Kasaysayan ng transaksyon",
     Copy.WithdrawTitle to "I-withdraw ang mga diamond",
     Copy.ProfilePrivacySafety to "Privacy at Kaligtasan",
@@ -4383,7 +4832,7 @@ private val Fil = mapOf(
     Copy.RewardsOff to "Naka-pause ang live reward ngayon.",
     Copy.TxnRetry to "Subukan ulit",
     Copy.MyLiveCohost to "Co-host",
-    Copy.RolesTitle to "Aking mga role",
+    Copy.RolesTitle to "Aking pamilya",
     Copy.RolesTabMine to "Mga role",
     Copy.RolesTabRequests to "Mga request",
     Copy.RolesTabApprovals to "Mga approval",
@@ -4395,54 +4844,6 @@ private val Fil = mapOf(
     Copy.RolesNotePlaceholder to "Tala para sa upline (opsyonal)",
     Copy.RolesApply to "Mag-apply",
     Copy.RolesApplied to "Naipadala ang application. Aabisuhan ka pagkatapos suriin.",
-    Copy.FaceTitle to "Face verification",
-    Copy.FaceIntro to "Ilagay ang mukha mo sa loob ng oval. Awtomatikong kukunan kapag maayos na ang lahat.",
-    Copy.FaceHintCenter to "Igitna ang mukha mo sa oval",
-    Copy.FaceHintCloser to "Lumapit pa",
-    Copy.FaceHintBack to "Lumayo nang kaunti",
-    Copy.FaceHintLight to "Humanap ng mas maliwanag na lugar",
-    Copy.FaceHintStill to "Huwag gumalaw…",
-    Copy.FaceHintOne to "Ikaw lang dapat ang nasa frame",
-    Copy.FaceHintFront to "Tumingin nang diretso sa camera",
-    Copy.FaceTurnLeft to "Dahan-dahang ilingon ang ulo pakaliwa",
-    Copy.FaceTurnRight to "Dahan-dahang ilingon ang ulo pakanan",
-    Copy.FaceCapture to "Kunan",
-    Copy.FaceChecking to "Bine-verify…",
-    Copy.FaceOkVerified to "Na-verify ang mukha",
-    Copy.RewardsNotEligibleFace to "Hindi pa na-verify ang mukha — i-verify ang iyong mukha para makatanggap ng rewards",
-    Copy.RewardsHudFaceNeeded to "Hindi pa na-verify ang mukha · hindi maidadagdag ang rewards",
-    Copy.RewardsHudFaceNotAdded to "Hindi pa na-verify ang mukha · hindi naidagdag ang {amt}",
-    Copy.FacePendingMsg to "Naipasa na. Kukumpirmahin namin kaagad.",
-    Copy.FaceReviewMsg to "Sinusuri pa ang iyong verification.",
-    Copy.FaceDuplicateMsg to "Nakarehistro na ang mukhang ito sa ibang account.",
-    Copy.FaceDuplicateRetryHint to "Limitado ang bilang ng account na puwedeng i-verify ng isang mukha, at naabot ang limit noong huli kang sumubok. Kung papayagan na ng limit ang account mo, mag-verify ulit at ire-recheck ito.",
-    Copy.FaceRecheckCta to "I-verify ulit",
-    Copy.FaceDuplicateLimitHint to "Accounts na pinapayagan bawat mukha: {limit}. Ginagamit na ng {used} account ang mukhang ito, kaya {remaining} pa ang puwedeng i-verify. Puwede mo nang i-verify ang account na ito.",
-    Copy.FaceDuplicateFullHint to "Accounts na pinapayagan bawat mukha: {limit}, at na-verify na ng mukhang ito ang {used} account. Wala nang ibang account na puwedeng i-verify gamit ang mukhang ito.",
-    Copy.FaceMismatchMsg to "Hindi ito tugma sa na-verify na mukha ng account na ito.",
-    Copy.FaceSpoofMsg to "Nabigo ang liveness check. Gamitin ang totoong mukha sa maliwanag na lugar.",
-    Copy.FaceQualityMsg to "Masyadong mababa ang kalidad ng larawan. Subukan ulit sa mas maliwanag.",
-    Copy.FaceChallengeFailMsg to "Hindi nakumpirma ang galaw. Subukan ulit.",
-    Copy.FaceErrorMsg to "Abala ang verification. Subukan ulit mamaya.",
-    Copy.FaceRequiredMsg to "Kailangan ng face verification para sa role na ito.",
-    Copy.FaceRetry to "Subukan ulit",
-    Copy.FaceClose to "Isara",
-    Copy.FaceVerifyCta to "I-verify ang mukha",
-    Copy.FaceGateHint to "Kailangan ng mabilis na face check bago mag-apply sa role na ito.",
-    Copy.FaceStatusNone to "Hindi pa na-verify",
-    Copy.FaceStatusPending to "Naghihintay ng kumpirmasyon",
-    Copy.FaceStatusReview to "Sinusuri",
-    Copy.FaceStatusDuplicate to "Naabot na ang limit ng account",
-    Copy.FaceStatusCanRetry to "Puwede nang mag-verify",
-    Copy.FaceStatusRejected to "Hindi inaprubahan",
-    Copy.FaceStatusOff to "Hindi available ngayon",
-    Copy.FaceStandaloneIntro to "I-verify ang iyong mukha nang isang beses para makuha ang verified badge sa iyong profile. Sakop din nito ang anumang role o reward na nangangailangan ng verified na mukha.",
-    Copy.FaceVerifiedHint to "Na-verify na ang iyong mukha. Makikita ang badge sa iyong profile at sakop na ang bawat role o reward na nangangailangan nito.",
-    Copy.FaceRejectedHint to "Hindi inaprubahan ang huling check. Subukan ulit sa maliwanag na lugar at nakasentro ang mukha.",
-    Copy.FaceOffHint to "Naka-off ang face verification sa ngayon. Bumalik na lang mamaya.",
-    Copy.FacePermMsg to "Kailangan ng access sa camera para i-verify ang mukha mo. Walang nire-record — isang litrato lang ang sinusuri.",
-    Copy.FacePermGrant to "Payagan ang camera",
-    Copy.FacePermSettings to "Buksan ang settings",
     Copy.RolesMyCodes to "Aking mga referral code",
     Copy.RolesCopied to "Nakopya ang code",
     Copy.RolesCopyCode to "Kopyahin ang code",
@@ -4465,8 +4866,27 @@ private val Fil = mapOf(
     Copy.StoreKindFrames to "Mga Frame",
     Copy.StoreKindBadges to "Mga Badge",
     Copy.StoreKindEntrance to "Pasok",
-    Copy.StoreKindVip to "VIP",
+    Copy.StoreKindVip to "SVIP",
     Copy.StoreKindBubbles to "Mga chat bubble",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "Imbitahan",
+    Copy.CpInviteSent to "Naipadala na ang imbitasyon.",
+    Copy.CpAccept to "Tanggapin",
+    Copy.CpDecline to "Tanggihan",
+    Copy.CpCancel to "Kanselahin",
+    Copy.CpExpired to "Nag-expire",
+    Copy.CpActive to "CP kasama si {name}",
+    Copy.CpPendingOut to "Inimbitahan si {name}",
+    Copy.CpPendingIn to "Inimbita ka ni {name} na maging CP",
+    Copy.CpSearchHint to "User ID",
+    Copy.CpAlready to "May CP ka na.",
+    Copy.CpPartnerTaken to "May CP na ang taong iyan.",
+    Copy.CpNeedItem to "Bumili muna ng CP item.",
+    Copy.CpSelf to "Hindi mo maaaring imbitahan ang sarili mo.",
+    Copy.CpNotFound to "Walang account sa ID na iyan.",
+    Copy.CpNoticeTitle to "Imbitasyon sa CP",
+    Copy.CpIncoming to "Inimbitahan ka na niya.",
+    Copy.CpClosed to "Hindi na bukas ang imbitasyong ito.",
     Copy.StoreTitle to "Tindahan",
     Copy.StoreTabAll to "Lahat ng {name}",
     Copy.StoreTabMine to "Aking {name}",
@@ -4480,9 +4900,26 @@ private val Fil = mapOf(
     Copy.StoreShopEmpty to "Walang laman ang {name} ngayon.",
     Copy.StoreFreeEmpty to "Wala pang libre.",
     Copy.StoreFreeSub to "Welcome pack, role pack, at regalo ng team",
+    Copy.StoreMall to "Mall",
+    Copy.StoreMyProps to "Aking Props",
+    Copy.StoreSend to "Ipadala",
+    Copy.StoreBuy to "Bumili",
+    Copy.LiveRanking to "Ranking",
+    Copy.LiveMall to "Mall",
+    Copy.LiveRecommend to "Irekomenda",
+    Copy.LiveMy to "Akin",
+    Copy.LiveRecent to "Kamakailan",
+    Copy.LiveNoneRecent to "Wala",
+    Copy.LiveNoneRecentSub to "Lalabas dito ang mga room na sinalihan mo.",
+    Copy.LiveSeatModOnly to "Ang seat 1 ay para sa moderator lang.",
+    Copy.LivePopular to "Sikat",
+    Copy.LiveParty to "Party",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "Walang live ang sinusundan mo",
+    Copy.LiveNoneMySub to "I-follow ang mga creator para makita ang live nila dito.",
     Copy.FramesBuy to "Bumili · {n} coin",
     Copy.FramesActivate to "I-activate",
-    Copy.FramesDeactivate to "I-deactivate",
     Copy.FramesActive to "Aktibo",
     Copy.FramesExpired to "Nag-expire",
     Copy.FramesPermanent to "Permanente",
@@ -4589,49 +5026,49 @@ private val Fil = mapOf(
     Copy.SellerDrawerList to "Bumili sa seller",
     Copy.TransferTitle to "Transfer",
     Copy.TransferDrawer to "Transfer",
-    Copy.TransferTabSend to "Magpadala",
-    Copy.TransferTabHistory to "History",
-    Copy.TransferTabDisputes to "Mga reklamo",
+    Copy.TransferTabSend to "Ipadala",
+    Copy.TransferTabHistory to "Kasaysayan",
+    Copy.TransferTabDisputes to "Mga dispute",
     Copy.TransferFindUser to "Ipadala kay",
     Copy.TransferFindHint to "User id o username",
     Copy.TransferAmount to "Halaga",
-    Copy.TransferAmountHint to "Magkano ang ipapadala",
+    Copy.TransferAmountHint to "Halagang ipapadala",
     Copy.TransferLimits to "Min {min} · Max {max}",
-    Copy.TransferFeeLine to "Bayad: {n}",
-    Copy.TransferTheyGet to "Makakatanggap si {name} ng {n} {cur}",
+    Copy.TransferFeeLine to "Bayarin: {n}",
+    Copy.TransferTheyGet to "Matatanggap ni @{name} ang {n} {cur}",
     Copy.TransferNote to "Tala (opsyonal)",
-    Copy.TransferSendBtn to "Ipadala",
-    Copy.TransferSentOk to "Naipadala.",
-    Copy.TransferWindowLine to "Nagamit na ang {used} sa {max} kada {d} araw",
-    Copy.TransferRecvRemaining to "Maaari pa siyang tumanggap ng {n}",
-    Copy.TransferCantReceive to "Hindi makakatanggap ng transfer mula sa iyo ang account na ito.",
-    Copy.TransferDisabled to "Hindi available ang transfer para sa iyong account.",
+    Copy.TransferSendBtn to "I-transfer ang {n}",
+    Copy.TransferSentOk to "Naipadala ang transfer.",
+    Copy.TransferWindowLine to "Nagamit na {used} sa {max} sa huling {d} araw",
+    Copy.TransferRecvRemaining to "Maaari pang tumanggap ang receiver ng {n} {cur}",
+    Copy.TransferCantReceive to "Hindi maaaring tumanggap ng transfer ang user na ito.",
+    Copy.TransferDisabled to "Hindi available ang transfer sa account mo.",
     Copy.TransferNoHistory to "Wala pang transfer.",
     Copy.TransferDirSent to "Ipinadala",
     Copy.TransferDirReceived to "Natanggap",
     Copy.TransferDisputeBtn to "Mag-ulat ng problema",
-    Copy.TransferDisputeReason to "Ano ang nangyari? hal. maling bawas",
-    Copy.TransferDisputeOpened to "Nabuksan ang reklamo.",
-    Copy.TransferNoDisputes to "Walang reklamo.",
-    Copy.TransferDisputeTitle to "Reklamo",
+    Copy.TransferDisputeReason to "Ano ang mali? hal. maling bawas",
+    Copy.TransferDisputeOpened to "Nabuksan ang dispute. Babalikan ka namin.",
+    Copy.TransferNoDisputes to "Walang dispute.",
+    Copy.TransferDisputeTitle to "Dispute sa transfer",
     Copy.ExchangeTitle to "Exchange",
     Copy.ExchangeDrawer to "Exchange",
     Copy.ExchangeTabConvert to "I-convert",
-    Copy.ExchangeTabHistory to "History",
-    Copy.ExchangePair to "I-convert",
+    Copy.ExchangeTabHistory to "Kasaysayan",
+    Copy.ExchangePairLabel to "Ano ang ipapalit",
     Copy.ExchangeAmount to "Halaga",
-    Copy.ExchangeAmountHint to "Magkano ang iko-convert",
-    Copy.ExchangeRateLine to "Rate: {r}×",
-    Copy.ExchangeFeeLine to "Bayad: {n} ({p}%)",
+    Copy.ExchangeAmountHint to "Halagang iko-convert",
+    Copy.ExchangeRateLine to "Rate {r}",
+    Copy.ExchangeFeeLine to "Bayarin: {n} ({p}%)",
     Copy.ExchangeYouGet to "Makakatanggap ka ng {n} {cur}",
     Copy.ExchangeBtn to "I-exchange",
-    Copy.ExchangeDone to "Na-exchange.",
-    Copy.ExchangeDisabled to "Hindi available ang exchange para sa iyong account.",
+    Copy.ExchangeDone to "Tapos. Naidagdag ang {n} {cur} sa balanse mo.",
+    Copy.ExchangeDisabled to "Hindi available ang exchange sa account mo.",
     Copy.ExchangeNoHistory to "Wala pang exchange.",
     Copy.ExchangeLimits to "Min {min} · Max {max}",
-    Copy.ExchangeWindowLine to "Nagamit na ang {used} sa {max} kada {d} araw",
+    Copy.ExchangeWindowLine to "Nagamit na {used} sa {max} sa huling {d} araw",
     Copy.ExchangeTotal to "Kabuuang na-exchange",
-    Copy.ExchangeFeesPaid to "Mga bayad",
+    Copy.ExchangeFeesPaid to "Kabuuang bayarin",
     Copy.LbTitle to "Leaderboard",
     Copy.LbSenders to "Top senders",
     Copy.LbHosts to "Top hosts",
@@ -4643,6 +5080,7 @@ private val Fil = mapOf(
     Copy.LbMembers to "{n} miyembro",
     Copy.LbJoin to "Sumali",
     Copy.LbEmpty to "Wala pang ranking.",
+    Copy.LbCountdown to "Countdown: {t}",
     Copy.PostGiftTitle to "Magpadala ng regalo kay {name}",
     Copy.PostGiftSend to "Ipadala",
     Copy.PostGiftSent to "Naipadala ang {gift} ✓",
@@ -4652,6 +5090,8 @@ private val Fil = mapOf(
     Copy.PostShareBody to "Panoorin si {name} sa {app}",
     Copy.LbCreators to "Top creators",
     Copy.LbViews to "{n} views",
+    Copy.LbGamers to "Top gamers",
+    Copy.LbCp to "CP",
     Copy.CreatorTabLive to "Live",
     Copy.CreatorTabCreator to "Creator",
     Copy.CreatorEarned to "Kita ng creator",
@@ -4705,6 +5145,7 @@ private val Fil = mapOf(
     Copy.MyLiveReasonAppClosed to "nagsara ang app",
     Copy.MyLiveReasonMax to "maximum na haba",
     Copy.MyLiveReasonStand to "umalis sa stage",
+    Copy.MyLiveReasonMod to "tinapos ng mga moderator",
     Copy.MyLiveReasonOther to "{r}",
     Copy.MyLiveLoadFailed to "Hindi ma-load ang oras ng live.",
     Copy.MyLiveOlder to "Naunang araw",
@@ -4717,6 +5158,7 @@ private val Fil = mapOf(
     Copy.CreateLiveAudioTitle to "Magsimula ng audio room",
     Copy.CreateGoLiveBtn to "Mag-live",
     Copy.CreateStartAudioRoom to "Simulan ang audio room",
+    Copy.CreateBackgroundPhoto to "Mula sa gallery",
 
     // Paid chat & calls
     Copy.PaidTitle to "Bayad na chat at tawag",
@@ -4801,6 +5243,90 @@ private val Fil = mapOf(
     Copy.CallEarnedSoFar to "Kumita ka ng {n} sa tawag na ito",
     Copy.TxnCatPaidContactPaid to "Bayad na chat at tawag",
     Copy.TxnCatPaidContactEarned to "Kita sa chat at tawag",
+    Copy.AuthGetStarted to "Get Started",
+    Copy.AuthGetStartedSub to "Mag-sign up para ma-access ang account",
+    Copy.AuthGoogle to "Google",
+    Copy.AuthConnectingGoogle to "Kumukonekta sa Google",
+    Copy.AuthLogin to "Login",
+    Copy.AuthEmailHint to "Ilagay ang Email",
+    Copy.AuthUsernameHint to "Ilagay ang username",
+    Copy.AuthIdentifierHint to "Email o username",
+    Copy.AuthPasswordHint to "Password",
+    Copy.AuthForgotPassword to "Nakalimutan ang password?",
+    Copy.AuthAgree to "Sang-ayon",
+    Copy.AuthUserPolicy to "User Policy",
+    Copy.AuthPrivacyPolicy to "Privacy Policy",
+    Copy.AuthAnd to "at",
+    Copy.AuthAgreeContinue to "Sumang-ayon sa User Policy at Privacy Policy para magpatuloy.",
+    Copy.AuthNoAccount to "Wala pang account?",
+    Copy.AuthSignUp to "Sign Up",
+    Copy.AuthHaveAccount to "May account ka na?",
+    Copy.AuthSignIn to "Sign In",
+    Copy.AuthCreateAccount to "Gumawa ng account",
+    Copy.AuthFullName to "Buong pangalan",
+    Copy.AuthUsername to "Username",
+    Copy.AuthEmail to "Email",
+    Copy.AuthBirthday to "Kaarawan",
+    Copy.AuthBirthdayPrivate to "Hindi ipapakita ang iyong kaarawan.",
+    Copy.AuthPickBirthday to "Pumili ng kaarawan",
+    Copy.AuthPasswordMin to "Password (hindi bababa sa {n} character)",
+    Copy.AuthTooYoung to "Pasensya na. Mukhang hindi ka qualified para sa {name}.",
+    Copy.AuthHelp to "Tulong",
+    Copy.AuthBack to "Bumalik",
+    Copy.AuthUploadPhoto to "Mag-upload ng Profile Photo",
+    Copy.AuthPhotoUploading to "Ina-upload ang iyong larawan…",
+    Copy.AuthMenOrWomen to "Lalaki o babae",
+    Copy.AuthMan to "Lalaki",
+    Copy.AuthWoman to "Babae",
+    Copy.AuthSetPassword to "Itakda ang login password",
+    Copy.AuthPasswordRule to "Hindi bababa sa 8 character ang password.",
+    Copy.AuthConfirmPassword to "Kumpirmahin ang password",
+    Copy.AuthPasswordMismatch to "Hindi magkatugma ang password.",
+    Copy.AuthSelectCountry to "Pumili ng bansa",
+    Copy.AuthContinue to "Magpatuloy",
+    Copy.AuthSignOut to "Sign out",
+    Copy.AuthMail to "Mail",
+    Copy.AuthId to "ID",
+    Copy.AuthUsernameChangeDays to "Pwede mong palitan ang username after {n} days.",
+    Copy.LiveGiftGive to "Give",
+    Copy.LiveChatTab to "Chat",
+    Copy.LiveGiftTab to "Gift",
+    Copy.LiveGiftCatNormal to "Normal",
+    Copy.LiveGiftCatLive to "LIVE",
+    Copy.LiveGiftCatEvent to "Event",
+    Copy.LiveGiftCatLucky to "lucky",
+    Copy.LiveGiftCatSvip to "SVIP",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "Mga prop ng level",
+    Copy.NobelGive to "Ibigay",
+    Copy.NobelPurchase to "Bumili",
+    Copy.NobelNotYet to "Hindi ka pa {code}",
+    Copy.NobelYouAre to "Ikaw ay {code}",
+    Copy.NobelPerDay to "/{n} araw",
+    Copy.NobelPermanent to "Permanente",
+    Copy.NobelEmpty to "Wala pang Nobel package.",
+    Copy.NobelGiveLater to "Hindi pa puwedeng ibigay ang Nobel.",
+    Copy.NobelFailed to "Hindi nabili. Subukan ulit.",
+    Copy.NobelSlotMedal to "VIP Medal",
+    Copy.NobelSlotBubble to "Chat bubble",
+    Copy.NobelSlotEntry to "Entry strip",
+    Copy.NobelSlotAvatar to "Vip Avatar",
+    Copy.NobelSlotCar to "Vip Car",
+    Copy.NobelSlotCard to "BusinessCard",
+    Copy.LiveClearChat to "I-clear ang chat",
+    Copy.LiveClearChatSub to "Itago ang mga komento sa device na ito",
+    Copy.LiveMusic to "Musika",
+    Copy.LiveMusicPick to "Pumili ng kanta mula sa phone na ito",
+    Copy.LiveMusicPlaying to "Tumutugtog",
+    Copy.LiveMusicStop to "Itigil",
+    Copy.LiveMusicPause to "I-pause",
+    Copy.LiveMusicResume to "Ipagpatuloy",
+    Copy.LiveMusicLoop to "I-loop",
+    Copy.LiveMusicVolume to "Volume",
+    Copy.LiveMusicFailed to "Hindi ma-play ang file na ito",
+    Copy.LiveMusicLocal to "Telepono na ito",
+    Copy.LiveMusicLibrary to "Library",
+    Copy.LiveMusicLibraryEmpty to "Wala pang kanta sa library",
 )
 
 private val Ru = mapOf(
@@ -4811,6 +5337,7 @@ private val Ru = mapOf(
     Copy.CreateSavedToGallery to "Сохранено в галерею",
     Copy.CreateSaveFailed to "Не удалось сохранить в галерею",
     Copy.TabHome to "Главная",
+    Copy.TabFeed to "Лента",
     Copy.TabGames to "Игры",
     Copy.TabCreate to "Создать",
     Copy.TabInbox to "Входящие",
@@ -4818,9 +5345,21 @@ private val Ru = mapOf(
     Copy.HomeForYou to "Реки",
     Copy.HomeFollowing to "Подписки",
     Copy.HomeLive to "Эфир",
+    Copy.LiveMy to "Мои",
+    Copy.LiveRecent to "Недавние",
+    Copy.LiveNoneRecent to "Пусто",
+    Copy.LiveNoneRecentSub to "Здесь будут комнаты, в которые вы входили.",
+    Copy.LivePopular to "Популярное",
+    Copy.LiveParty to "Вечеринка",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "Никто из ваших подписок не в эфире",
+    Copy.LiveNoneMySub to "Подпишитесь на авторов — их эфиры появятся здесь.",
     Copy.HomeFollowEmpty to "Подпишитесь на авторов, чтобы видеть их видео",
     Copy.LiveBadge to "ЭФИР",
-    Copy.LivePartyBadge to "ВЕЧЕРИНКА",
+    Copy.LivePartyBadge to "АУДИО",
+    Copy.LivePinnedBadge to "Закреплено",
+    Copy.LiveStageLeft to "Вы покинули место.",
     Copy.GamesTitle to "Игры",
     Copy.GamesBody to "Сторонние игры появятся позже.",
     Copy.ComingSoon to "СКОРО",
@@ -4832,9 +5371,13 @@ private val Ru = mapOf(
     Copy.ProfileVerified to "Подтверждён",
     Copy.ProfileFollowing to "Подписки",
     Copy.ProfileFollowers to "Подписчики",
+    Copy.ProfileVisitors to "Посетители",
+    Copy.ProfileFans to "Фанаты",
+    Copy.ProfileFriends to "Друзья",
     Copy.ProfileLikes to "Лайки",
     Copy.ProfileCoins to "Монеты",
     Copy.ProfileDiamonds to "Алмазы",
+    Copy.ProfileWalletShort to "Кошелёк",
     Copy.ProfileEdit to "Изменить профиль",
     Copy.ProfileShare to "Поделиться",
     Copy.ProfileLatest to "Новые",
@@ -4847,6 +5390,65 @@ private val Ru = mapOf(
     Copy.FeatureUnavailable to "Раздел временно недоступен.",
     Copy.LiveStickerSentLine to "отправил(а) стикер {to}",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveGiftGive to "Дарить",
+    Copy.LiveChatTab to "Чат",
+    Copy.LiveGiftTab to "Подарок",
+    Copy.LiveGiftCatNormal to "Обычные",
+    Copy.LiveGiftCatLive to "LIVE",
+    Copy.LiveGiftCatEvent to "Событие",
+    Copy.LiveGiftCatLucky to "удача",
+    Copy.LiveGiftCatSvip to "SVIP",
+    Copy.LbCp to "CP",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "Пригласить",
+    Copy.CpInviteSent to "Приглашение отправлено.",
+    Copy.CpAccept to "Принять",
+    Copy.CpDecline to "Отклонить",
+    Copy.CpCancel to "Отмена",
+    Copy.CpExpired to "Истекло",
+    Copy.CpActive to "CP с {name}",
+    Copy.CpPendingOut to "Приглашён {name}",
+    Copy.CpPendingIn to "{name} приглашает вас стать CP",
+    Copy.CpSearchHint to "ID пользователя",
+    Copy.CpAlready to "У вас уже есть CP.",
+    Copy.CpPartnerTaken to "У этого человека уже есть CP.",
+    Copy.CpNeedItem to "Сначала купите предмет CP.",
+    Copy.CpSelf to "Нельзя пригласить себя.",
+    Copy.CpNotFound to "Нет аккаунта с таким ID.",
+    Copy.CpNoticeTitle to "Приглашение в CP",
+    Copy.CpIncoming to "Этот человек уже пригласил вас.",
+    Copy.CpClosed to "Это приглашение уже закрыто.",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "Реквизит уровня",
+    Copy.NobelGive to "Подарить",
+    Copy.NobelPurchase to "Купить",
+    Copy.NobelNotYet to "Вы ещё не {code}",
+    Copy.NobelYouAre to "Вы {code}",
+    Copy.NobelPerDay to "/{n} дн.",
+    Copy.NobelPermanent to "Навсегда",
+    Copy.NobelEmpty to "Пакетов Nobel пока нет.",
+    Copy.NobelGiveLater to "Подарить Nobel пока нельзя.",
+    Copy.NobelFailed to "Не удалось купить. Попробуйте снова.",
+    Copy.NobelSlotMedal to "Медаль VIP",
+    Copy.NobelSlotBubble to "Пузырь чата",
+    Copy.NobelSlotEntry to "Полоса входа",
+    Copy.NobelSlotAvatar to "Аватар VIP",
+    Copy.NobelSlotCar to "Машина VIP",
+    Copy.NobelSlotCard to "Визитка",
+    Copy.LiveClearChat to "Очистить чат",
+    Copy.LiveClearChatSub to "Скрыть комментарии на этом устройстве",
+    Copy.LiveMusic to "Музыка",
+    Copy.LiveMusicPick to "Выберите песню с этого телефона",
+    Copy.LiveMusicPlaying to "Играет",
+    Copy.LiveMusicStop to "Стоп",
+    Copy.LiveMusicPause to "Пауза",
+    Copy.LiveMusicResume to "Продолжить",
+    Copy.LiveMusicLoop to "Повтор",
+    Copy.LiveMusicVolume to "Громкость",
+    Copy.LiveMusicFailed to "Не удалось воспроизвести файл",
+    Copy.LiveMusicLocal to "Этот телефон",
+    Copy.LiveMusicLibrary to "Библиотека",
+    Copy.LiveMusicLibraryEmpty to "В библиотеке пока нет песен",
 )
 
 private val Ur = mapOf(
@@ -4857,6 +5459,7 @@ private val Ur = mapOf(
     Copy.CreateSavedToGallery to "گیلری میں محفوظ ہو گیا",
     Copy.CreateSaveFailed to "گیلری میں محفوظ نہیں ہو سکا",
     Copy.TabHome to "ہوم",
+    Copy.TabFeed to "فیڈ",
     Copy.TabGames to "گیمز",
     Copy.TabCreate to "بنائیں",
     Copy.TabInbox to "انباکس",
@@ -4864,9 +5467,21 @@ private val Ur = mapOf(
     Copy.HomeForYou to "آپ کے لیے",
     Copy.HomeFollowing to "فالو잉",
     Copy.HomeLive to "لائیو",
+    Copy.LiveMy to "میرا",
+    Copy.LiveRecent to "حالیہ",
+    Copy.LiveNoneRecent to "کچھ نہیں",
+    Copy.LiveNoneRecentSub to "جن کمروں میں آپ گئے وہ یہاں دکھیں گے۔",
+    Copy.LivePopular to "مقبول",
+    Copy.LiveParty to "پارٹی",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "آپ جنہیں فالو کرتے ہیں وہ لائیو نہیں",
+    Copy.LiveNoneMySub to "کریٹرز کو فالو کریں تو ان کی لائیو یہاں نظر آئے گی۔",
     Copy.HomeFollowEmpty to "کریٹرز کو فالو کریں تاکہ ان کی ویڈیوز نظر آئیں",
     Copy.LiveBadge to "لائیو",
-    Copy.LivePartyBadge to "پارٹی",
+    Copy.LivePartyBadge to "آڈیو",
+    Copy.LivePinnedBadge to "پن شدہ",
+    Copy.LiveStageLeft to "آپ سیٹ چھوڑ چکے ہیں۔",
     Copy.GamesTitle to "گیمز",
     Copy.GamesBody to "تھرڈ پارٹی گیمز جلد آ رہی ہیں۔",
     Copy.ComingSoon to "جلد آرہا ہے",
@@ -4878,9 +5493,13 @@ private val Ur = mapOf(
     Copy.ProfileVerified to "تصدیق شدہ",
     Copy.ProfileFollowing to "فالونگ",
     Copy.ProfileFollowers to "فالوورز",
+    Copy.ProfileVisitors to "وزٹرز",
+    Copy.ProfileFans to "فینز",
+    Copy.ProfileFriends to "دوست",
     Copy.ProfileLikes to "لائکس",
     Copy.ProfileCoins to "سکے",
     Copy.ProfileDiamonds to "ہیرے",
+    Copy.ProfileWalletShort to "والیٹ",
     Copy.ProfileEdit to "پروفائل ترمیم",
     Copy.ProfileShare to "شیئر",
     Copy.ProfileLatest to "تازہ ترین",
@@ -4893,6 +5512,65 @@ private val Ur = mapOf(
     Copy.FeatureUnavailable to "یہ حصہ عارضی طور پر دستیاب نہیں۔",
     Copy.LiveStickerSentLine to "نے {to} کو ایک اسٹیکر بھیجا",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveGiftGive to "دیں",
+    Copy.LiveChatTab to "چیٹ",
+    Copy.LiveGiftTab to "گفٹ",
+    Copy.LiveGiftCatNormal to "نارمل",
+    Copy.LiveGiftCatLive to "LIVE",
+    Copy.LiveGiftCatEvent to "ایونٹ",
+    Copy.LiveGiftCatLucky to "لکی",
+    Copy.LiveGiftCatSvip to "SVIP",
+    Copy.LbCp to "CP",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "دعوت",
+    Copy.CpInviteSent to "دعوت بھیج دی گئی۔",
+    Copy.CpAccept to "قبول",
+    Copy.CpDecline to "مسترد",
+    Copy.CpCancel to "منسوخ",
+    Copy.CpExpired to "ختم",
+    Copy.CpActive to "{name} کے ساتھ CP",
+    Copy.CpPendingOut to "{name} کو دعوت",
+    Copy.CpPendingIn to "{name} نے آپ کو CP بننے کی دعوت دی",
+    Copy.CpSearchHint to "یوزر آئی ڈی",
+    Copy.CpAlready to "آپ کا پہلے سے CP ہے۔",
+    Copy.CpPartnerTaken to "اس شخص کا پہلے سے CP ہے۔",
+    Copy.CpNeedItem to "پہلے CP آئٹم خریدیں۔",
+    Copy.CpSelf to "اپنے آپ کو دعوت نہیں دے سکتے۔",
+    Copy.CpNotFound to "اس آئی ڈی کا کوئی اکاؤنٹ نہیں۔",
+    Copy.CpNoticeTitle to "CP دعوت",
+    Copy.CpIncoming to "اس شخص نے آپ کو پہلے ہی دعوت دی ہے۔",
+    Copy.CpClosed to "یہ دعوت اب کھلی نہیں۔",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "لیول پراپس",
+    Copy.NobelGive to "دیں",
+    Copy.NobelPurchase to "خریدیں",
+    Copy.NobelNotYet to "آپ ابھی {code} نہیں ہیں",
+    Copy.NobelYouAre to "آپ {code} ہیں",
+    Copy.NobelPerDay to "/{n} دن",
+    Copy.NobelPermanent to "مستقل",
+    Copy.NobelEmpty to "ابھی کوئی Nobel پیکج نہیں۔",
+    Copy.NobelGiveLater to "Nobel دینا ابھی دستیاب نہیں۔",
+    Copy.NobelFailed to "خرید نہیں ہو سکی۔ دوبارہ کوشش کریں۔",
+    Copy.NobelSlotMedal to "VIP میڈل",
+    Copy.NobelSlotBubble to "چیٹ ببل",
+    Copy.NobelSlotEntry to "انٹری سٹرپ",
+    Copy.NobelSlotAvatar to "VIP اوتار",
+    Copy.NobelSlotCar to "VIP کار",
+    Copy.NobelSlotCard to "بزنس کارڈ",
+    Copy.LiveClearChat to "چیٹ صاف کریں",
+    Copy.LiveClearChatSub to "اس ڈیوائس پر تبصرے چھپائیں",
+    Copy.LiveMusic to "موسیقی",
+    Copy.LiveMusicPick to "اس فون سے گانا منتخب کریں",
+    Copy.LiveMusicPlaying to "چل رہا ہے",
+    Copy.LiveMusicStop to "روکیں",
+    Copy.LiveMusicPause to "وقفہ",
+    Copy.LiveMusicResume to "جاری رکھیں",
+    Copy.LiveMusicLoop to "لوپ",
+    Copy.LiveMusicVolume to "آواز",
+    Copy.LiveMusicFailed to "یہ فائل نہیں چل سکی",
+    Copy.LiveMusicLocal to "یہ فون",
+    Copy.LiveMusicLibrary to "لائبریری",
+    Copy.LiveMusicLibraryEmpty to "لائبریری میں ابھی کوئی گانا نہیں",
 )
 
 private val Hi = mapOf(
@@ -4903,6 +5581,7 @@ private val Hi = mapOf(
     Copy.CreateSavedToGallery to "गैलरी में सेव हो गया",
     Copy.CreateSaveFailed to "गैलरी में सेव नहीं हो सका",
     Copy.TabHome to "होम",
+    Copy.TabFeed to "फ़ीड",
     Copy.TabGames to "गेम्स",
     Copy.TabCreate to "बनाएँ",
     Copy.TabInbox to "इनबॉक्स",
@@ -4910,9 +5589,21 @@ private val Hi = mapOf(
     Copy.HomeForYou to "आपके लिए",
     Copy.HomeFollowing to "फ़ॉलोइंग",
     Copy.HomeLive to "लाइव",
+    Copy.LiveMy to "मेरा",
+    Copy.LiveRecent to "हाल के",
+    Copy.LiveNoneRecent to "कुछ नहीं",
+    Copy.LiveNoneRecentSub to "जिन रूम में आप गए वे यहाँ दिखेंगे।",
+    Copy.LivePopular to "लोकप्रिय",
+    Copy.LiveParty to "पार्टी",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "आप जिन्हें फ़ॉलो करते हैं वे लाइव नहीं हैं",
+    Copy.LiveNoneMySub to "क्रिएटर्स को फ़ॉलो करें, उनकी लाइव यहाँ दिखेगी।",
     Copy.HomeFollowEmpty to "क्रिएटर्स को फ़ॉलो करें ताकि उनके वीडियो दिखें",
     Copy.LiveBadge to "लाइव",
-    Copy.LivePartyBadge to "पार्टी",
+    Copy.LivePartyBadge to "ऑडियो",
+    Copy.LivePinnedBadge to "पिन किया",
+    Copy.LiveStageLeft to "आपने सीट छोड़ दी है।",
     Copy.GamesTitle to "गेम्स",
     Copy.GamesBody to "थर्ड-पार्टी गेम्स जल्द आएँगी।",
     Copy.ComingSoon to "जल्द आ रहा है",
@@ -4924,9 +5615,13 @@ private val Hi = mapOf(
     Copy.ProfileVerified to "वेरिफ़ाइड",
     Copy.ProfileFollowing to "फ़ॉलोइंग",
     Copy.ProfileFollowers to "फ़ॉलोअर्स",
+    Copy.ProfileVisitors to "विज़िटर",
+    Copy.ProfileFans to "फैंस",
+    Copy.ProfileFriends to "दोस्त",
     Copy.ProfileLikes to "लाइक",
     Copy.ProfileCoins to "सिक्के",
     Copy.ProfileDiamonds to "हीरे",
+    Copy.ProfileWalletShort to "वॉलेट",
     Copy.ProfileEdit to "प्रोफ़ाइल बदलें",
     Copy.ProfileShare to "शेयर",
     Copy.ProfileLatest to "नवीनतम",
@@ -4939,6 +5634,65 @@ private val Hi = mapOf(
     Copy.FeatureUnavailable to "यह भाग अभी उपलब्ध नहीं है।",
     Copy.LiveStickerSentLine to "ने {to} को एक स्टिकर भेजा",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveGiftGive to "दें",
+    Copy.LiveChatTab to "चैट",
+    Copy.LiveGiftTab to "गिफ्ट",
+    Copy.LiveGiftCatNormal to "सामान्य",
+    Copy.LiveGiftCatLive to "LIVE",
+    Copy.LiveGiftCatEvent to "इवेंट",
+    Copy.LiveGiftCatLucky to "लकी",
+    Copy.LiveGiftCatSvip to "SVIP",
+    Copy.LbCp to "CP",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "आमंत्रित करें",
+    Copy.CpInviteSent to "निमंत्रण भेज दिया गया।",
+    Copy.CpAccept to "स्वीकार",
+    Copy.CpDecline to "अस्वीकार",
+    Copy.CpCancel to "रद्द",
+    Copy.CpExpired to "समाप्त",
+    Copy.CpActive to "{name} के साथ CP",
+    Copy.CpPendingOut to "{name} को आमंत्रित",
+    Copy.CpPendingIn to "{name} ने आपको CP बनने का निमंत्रण दिया",
+    Copy.CpSearchHint to "यूज़र आईडी",
+    Copy.CpAlready to "आपका पहले से एक CP है।",
+    Copy.CpPartnerTaken to "उस व्यक्ति का पहले से एक CP है।",
+    Copy.CpNeedItem to "पहले CP आइटम खरीदें।",
+    Copy.CpSelf to "खुद को आमंत्रित नहीं कर सकते।",
+    Copy.CpNotFound to "इस आईडी का कोई खाता नहीं।",
+    Copy.CpNoticeTitle to "CP निमंत्रण",
+    Copy.CpIncoming to "उस व्यक्ति ने आपको पहले ही आमंत्रित किया है।",
+    Copy.CpClosed to "यह निमंत्रण अब खुला नहीं है।",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "लेवल प्रॉप्स",
+    Copy.NobelGive to "दें",
+    Copy.NobelPurchase to "खरीदें",
+    Copy.NobelNotYet to "आप अभी {code} नहीं हैं",
+    Copy.NobelYouAre to "आप {code} हैं",
+    Copy.NobelPerDay to "/{n} दिन",
+    Copy.NobelPermanent to "स्थायी",
+    Copy.NobelEmpty to "अभी कोई Nobel पैकेज नहीं है।",
+    Copy.NobelGiveLater to "Nobel देना अभी उपलब्ध नहीं है।",
+    Copy.NobelFailed to "खरीद नहीं हो सकी। फिर कोशिश करें।",
+    Copy.NobelSlotMedal to "VIP मेडल",
+    Copy.NobelSlotBubble to "चैट बबल",
+    Copy.NobelSlotEntry to "एंट्री स्ट्रिप",
+    Copy.NobelSlotAvatar to "VIP अवतार",
+    Copy.NobelSlotCar to "VIP कार",
+    Copy.NobelSlotCard to "बिज़नेस कार्ड",
+    Copy.LiveClearChat to "चैट साफ़ करें",
+    Copy.LiveClearChatSub to "इस डिवाइस पर टिप्पणियाँ छिपाएँ",
+    Copy.LiveMusic to "संगीत",
+    Copy.LiveMusicPick to "इस फ़ोन से गाना चुनें",
+    Copy.LiveMusicPlaying to "चल रहा है",
+    Copy.LiveMusicStop to "रोकें",
+    Copy.LiveMusicPause to "विराम",
+    Copy.LiveMusicResume to "जारी रखें",
+    Copy.LiveMusicLoop to "लूप",
+    Copy.LiveMusicVolume to "आवाज़",
+    Copy.LiveMusicFailed to "यह फ़ाइल नहीं चल सकी",
+    Copy.LiveMusicLocal to "यह फ़ोन",
+    Copy.LiveMusicLibrary to "लाइब्रेरी",
+    Copy.LiveMusicLibraryEmpty to "लाइब्रेरी में अभी कोई गाना नहीं है",
 )
 
 private val Fr = mapOf(
@@ -4949,6 +5703,7 @@ private val Fr = mapOf(
     Copy.CreateSavedToGallery to "Enregistré dans votre galerie",
     Copy.CreateSaveFailed to "Impossible d'enregistrer dans la galerie",
     Copy.TabHome to "Accueil",
+    Copy.TabFeed to "Fil",
     Copy.TabGames to "Jeux",
     Copy.TabCreate to "Créer",
     Copy.TabInbox to "Boîte",
@@ -4956,9 +5711,21 @@ private val Fr = mapOf(
     Copy.HomeForYou to "Pour toi",
     Copy.HomeFollowing to "Abonnements",
     Copy.HomeLive to "Live",
+    Copy.LiveMy to "Moi",
+    Copy.LiveRecent to "Récents",
+    Copy.LiveNoneRecent to "Rien",
+    Copy.LiveNoneRecentSub to "Les salles que vous avez rejointes s’affichent ici.",
+    Copy.LivePopular to "Populaires",
+    Copy.LiveParty to "Party",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "Personne que vous suivez n’est en live",
+    Copy.LiveNoneMySub to "Abonnez-vous aux créateurs pour voir leurs lives ici.",
     Copy.HomeFollowEmpty to "Abonnez-vous pour voir leurs vidéos",
     Copy.LiveBadge to "LIVE",
-    Copy.LivePartyBadge to "FÊTE",
+    Copy.LivePartyBadge to "AUDIO",
+    Copy.LivePinnedBadge to "Épinglé",
+    Copy.LiveStageLeft to "Vous avez quitté le siège.",
     Copy.GamesTitle to "Jeux",
     Copy.GamesBody to "Les jeux tiers arrivent bientôt.",
     Copy.ComingSoon to "BIENTÔT",
@@ -4973,9 +5740,13 @@ private val Fr = mapOf(
     Copy.ProfileVerified to "Vérifié",
     Copy.ProfileFollowing to "Abonnements",
     Copy.ProfileFollowers to "Abonnés",
+    Copy.ProfileVisitors to "Visiteurs",
+    Copy.ProfileFans to "Fans",
+    Copy.ProfileFriends to "Amis",
     Copy.ProfileLikes to "J’aime",
     Copy.ProfileCoins to "Pièces",
     Copy.ProfileDiamonds to "Diamants",
+    Copy.ProfileWalletShort to "Portefeuille",
     Copy.ProfileEdit to "Modifier le profil",
     Copy.ProfileShare to "Partager",
     Copy.ProfileLatest to "Récents",
@@ -4988,6 +5759,65 @@ private val Fr = mapOf(
     Copy.FeatureUnavailable to "Cette section est temporairement indisponible.",
     Copy.LiveStickerSentLine to "a envoyé un sticker à {to}",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveGiftGive to "Offrir",
+    Copy.LiveChatTab to "Chat",
+    Copy.LiveGiftTab to "Cadeau",
+    Copy.LiveGiftCatNormal to "Normal",
+    Copy.LiveGiftCatLive to "LIVE",
+    Copy.LiveGiftCatEvent to "Événement",
+    Copy.LiveGiftCatLucky to "lucky",
+    Copy.LiveGiftCatSvip to "SVIP",
+    Copy.LbCp to "CP",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "Inviter",
+    Copy.CpInviteSent to "Invitation envoyée.",
+    Copy.CpAccept to "Accepter",
+    Copy.CpDecline to "Refuser",
+    Copy.CpCancel to "Annuler",
+    Copy.CpExpired to "Expiré",
+    Copy.CpActive to "CP avec {name}",
+    Copy.CpPendingOut to "{name} invité",
+    Copy.CpPendingIn to "{name} vous invite à être CP",
+    Copy.CpSearchHint to "ID utilisateur",
+    Copy.CpAlready to "Vous avez déjà un CP.",
+    Copy.CpPartnerTaken to "Cette personne a déjà un CP.",
+    Copy.CpNeedItem to "Achetez d'abord un objet CP.",
+    Copy.CpSelf to "Vous ne pouvez pas vous inviter.",
+    Copy.CpNotFound to "Aucun compte avec cet ID.",
+    Copy.CpNoticeTitle to "Invitation CP",
+    Copy.CpIncoming to "Cette personne vous a déjà invité.",
+    Copy.CpClosed to "Cette invitation n'est plus ouverte.",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "Accessoires de niveau",
+    Copy.NobelGive to "Offrir",
+    Copy.NobelPurchase to "Acheter",
+    Copy.NobelNotYet to "Vous n'êtes pas encore {code}",
+    Copy.NobelYouAre to "Vous êtes {code}",
+    Copy.NobelPerDay to "/{n} jour",
+    Copy.NobelPermanent to "Permanent",
+    Copy.NobelEmpty to "Aucun forfait Nobel pour le moment.",
+    Copy.NobelGiveLater to "Offrir un Nobel n'est pas encore possible.",
+    Copy.NobelFailed to "Achat impossible. Réessayez.",
+    Copy.NobelSlotMedal to "Médaille VIP",
+    Copy.NobelSlotBubble to "Bulle de chat",
+    Copy.NobelSlotEntry to "Bande d'entrée",
+    Copy.NobelSlotAvatar to "Avatar VIP",
+    Copy.NobelSlotCar to "Voiture VIP",
+    Copy.NobelSlotCard to "Carte de visite",
+    Copy.LiveClearChat to "Effacer le chat",
+    Copy.LiveClearChatSub to "Masquer les commentaires sur cet appareil",
+    Copy.LiveMusic to "Musique",
+    Copy.LiveMusicPick to "Choisir une chanson sur ce téléphone",
+    Copy.LiveMusicPlaying to "En lecture",
+    Copy.LiveMusicStop to "Arrêter",
+    Copy.LiveMusicPause to "Pause",
+    Copy.LiveMusicResume to "Reprendre",
+    Copy.LiveMusicLoop to "Boucle",
+    Copy.LiveMusicVolume to "Volume",
+    Copy.LiveMusicFailed to "Impossible de lire ce fichier",
+    Copy.LiveMusicLocal to "Ce téléphone",
+    Copy.LiveMusicLibrary to "Bibliothèque",
+    Copy.LiveMusicLibraryEmpty to "Aucune chanson dans la bibliothèque",
 )
 
 private val Nl = mapOf(
@@ -4998,6 +5828,7 @@ private val Nl = mapOf(
     Copy.CreateSavedToGallery to "Opgeslagen in je galerij",
     Copy.CreateSaveFailed to "Opslaan in galerij mislukt",
     Copy.TabHome to "Home",
+    Copy.TabFeed to "Feed",
     Copy.TabGames to "Games",
     Copy.TabCreate to "Maken",
     Copy.TabInbox to "Inbox",
@@ -5005,9 +5836,21 @@ private val Nl = mapOf(
     Copy.HomeForYou to "Voor jou",
     Copy.HomeFollowing to "Volgend",
     Copy.HomeLive to "Live",
+    Copy.LiveMy to "Mijn",
+    Copy.LiveRecent to "Recent",
+    Copy.LiveNoneRecent to "Niets",
+    Copy.LiveNoneRecentSub to "Kamers die je bezocht verschijnen hier.",
+    Copy.LivePopular to "Populair",
+    Copy.LiveParty to "Party",
+    Copy.LivePk to "PK",
+    Copy.LiveTopBadge to "TOP {n}",
+    Copy.LiveNoneMy to "Niemand die je volgt is live",
+    Copy.LiveNoneMySub to "Volg makers en hun lives verschijnen hier.",
     Copy.HomeFollowEmpty to "Volg makers om hun video’s te zien",
     Copy.LiveBadge to "LIVE",
-    Copy.LivePartyBadge to "FEEST",
+    Copy.LivePartyBadge to "AUDIO",
+    Copy.LivePinnedBadge to "Vastgezet",
+    Copy.LiveStageLeft to "Je hebt de stoel verlaten.",
     Copy.GamesTitle to "Games",
     Copy.GamesBody to "Games van derden komen binnenkort.",
     Copy.ComingSoon to "BINNENKORT",
@@ -5019,9 +5862,13 @@ private val Nl = mapOf(
     Copy.ProfileVerified to "Geverifieerd",
     Copy.ProfileFollowing to "Volgend",
     Copy.ProfileFollowers to "Volgers",
+    Copy.ProfileVisitors to "Bezoekers",
+    Copy.ProfileFans to "Fans",
+    Copy.ProfileFriends to "Vrienden",
     Copy.ProfileLikes to "Likes",
     Copy.ProfileCoins to "Munten",
     Copy.ProfileDiamonds to "Diamanten",
+    Copy.ProfileWalletShort to "Portemonnee",
     Copy.ProfileEdit to "Profiel bewerken",
     Copy.ProfileShare to "Delen",
     Copy.ProfileLatest to "Nieuwste",
@@ -5034,4 +5881,63 @@ private val Nl = mapOf(
     Copy.FeatureUnavailable to "Dit onderdeel is tijdelijk niet beschikbaar.",
     Copy.LiveStickerSentLine to "stuurde {to} een sticker",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveGiftGive to "Geef",
+    Copy.LiveChatTab to "Chat",
+    Copy.LiveGiftTab to "Gift",
+    Copy.LiveGiftCatNormal to "Normaal",
+    Copy.LiveGiftCatLive to "LIVE",
+    Copy.LiveGiftCatEvent to "Event",
+    Copy.LiveGiftCatLucky to "lucky",
+    Copy.LiveGiftCatSvip to "SVIP",
+    Copy.LbCp to "CP",
+    Copy.StoreKindCp to "CP",
+    Copy.CpInvite to "Uitnodigen",
+    Copy.CpInviteSent to "Uitnodiging verstuurd.",
+    Copy.CpAccept to "Accepteren",
+    Copy.CpDecline to "Afwijzen",
+    Copy.CpCancel to "Annuleren",
+    Copy.CpExpired to "Verlopen",
+    Copy.CpActive to "CP met {name}",
+    Copy.CpPendingOut to "{name} uitgenodigd",
+    Copy.CpPendingIn to "{name} nodigt je uit om CP te zijn",
+    Copy.CpSearchHint to "Gebruikers-ID",
+    Copy.CpAlready to "Je hebt al een CP.",
+    Copy.CpPartnerTaken to "Die persoon heeft al een CP.",
+    Copy.CpNeedItem to "Koop eerst een CP-item.",
+    Copy.CpSelf to "Je kunt jezelf niet uitnodigen.",
+    Copy.CpNotFound to "Geen account met dit ID.",
+    Copy.CpNoticeTitle to "CP-uitnodiging",
+    Copy.CpIncoming to "Die persoon heeft je al uitgenodigd.",
+    Copy.CpClosed to "Deze uitnodiging is niet meer open.",
+    Copy.NobelTitle to "Nobel",
+    Copy.NobelLevelProps to "Levelprops",
+    Copy.NobelGive to "Geef",
+    Copy.NobelPurchase to "Koop",
+    Copy.NobelNotYet to "Je bent nog geen {code}",
+    Copy.NobelYouAre to "Je bent {code}",
+    Copy.NobelPerDay to "/{n} dag",
+    Copy.NobelPermanent to "Permanent",
+    Copy.NobelEmpty to "Nog geen Nobel-pakketten.",
+    Copy.NobelGiveLater to "Een Nobel geven kan nog niet.",
+    Copy.NobelFailed to "Kopen lukte niet. Probeer opnieuw.",
+    Copy.NobelSlotMedal to "VIP-medaille",
+    Copy.NobelSlotBubble to "Chatbubbel",
+    Copy.NobelSlotEntry to "Entreebalk",
+    Copy.NobelSlotAvatar to "VIP-avatar",
+    Copy.NobelSlotCar to "VIP-auto",
+    Copy.NobelSlotCard to "Visitekaartje",
+    Copy.LiveClearChat to "Chat wissen",
+    Copy.LiveClearChatSub to "Reacties op dit apparaat verbergen",
+    Copy.LiveMusic to "Muziek",
+    Copy.LiveMusicPick to "Kies een nummer van deze telefoon",
+    Copy.LiveMusicPlaying to "Speelt",
+    Copy.LiveMusicStop to "Stop",
+    Copy.LiveMusicPause to "Pauze",
+    Copy.LiveMusicResume to "Hervatten",
+    Copy.LiveMusicLoop to "Herhalen",
+    Copy.LiveMusicVolume to "Volume",
+    Copy.LiveMusicFailed to "Dit bestand kon niet worden afgespeeld",
+    Copy.LiveMusicLocal to "Deze telefoon",
+    Copy.LiveMusicLibrary to "Bibliotheek",
+    Copy.LiveMusicLibraryEmpty to "Nog geen nummers in de bibliotheek",
 )

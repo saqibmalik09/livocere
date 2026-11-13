@@ -32,6 +32,10 @@ data class FrameItemData(
     val assetKey: String,
     val assetMime: String,
     val prices: List<FramePriceData>,
+    /** How long an entrance holds the screen. 0 means the live-entrance default (5 s). */
+    val durationMs: Int = 0,
+    /** Optional entrance sound. Storage key, played by the same player as gift sounds. */
+    val soundKey: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = FrameItemData(
@@ -44,6 +48,8 @@ data class FrameItemData(
             assetKey = json.str("asset_key"),
             assetMime = json.str("asset_mime"),
             prices = json.objects("prices").map(FramePriceData::from),
+            durationMs = json.int("duration_ms"),
+            soundKey = json.str("sound_key"),
         )
     }
 }
@@ -235,12 +241,6 @@ class FramesApi internal constructor(private val api: ApiClient) {
     /** Wear an owned, unexpired frame; the previous active one parks. */
     suspend fun activate(frameId: Long): ApiResponse<OwnedFrameData> =
         api.post("/v1/me/frames/$frameId/activate", JSONObject(), authenticated = true) {
-            OwnedFrameData.from(it)
-        }
-
-    /** Take an owned item off without giving it up (still owned until expiry). */
-    suspend fun deactivate(frameId: Long): ApiResponse<OwnedFrameData> =
-        api.post("/v1/me/frames/$frameId/deactivate", JSONObject(), authenticated = true) {
             OwnedFrameData.from(it)
         }
 }
