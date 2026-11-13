@@ -8,12 +8,14 @@ const LoginPage = lazy(() => import('./pages/Login').then((m) => ({ default: m.L
 const JoinApplyPage = lazy(() => import('./pages/JoinApply').then((m) => ({ default: m.JoinApplyPage })))
 const PublicProfilePage = lazy(() => import('./pages/PublicProfile').then((m) => ({ default: m.PublicProfilePage })))
 const PublicLivePage = lazy(() => import('./pages/PublicLive').then((m) => ({ default: m.PublicLivePage })))
+const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicy').then((m) => ({ default: m.PrivacyPolicyPage })))
 const ForbiddenPage = lazy(() => import('./pages/Forbidden').then((m) => ({ default: m.ForbiddenPage })))
 const DashboardPage = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.DashboardPage })))
 const ProfilePage = lazy(() => import('./pages/Profile').then((m) => ({ default: m.ProfilePage })))
 const RolesPage = lazy(() => import('./pages/Roles').then((m) => ({ default: m.RolesPage })))
 const ApprovalsPage = lazy(() => import('./pages/Approvals').then((m) => ({ default: m.ApprovalsPage })))
 const MembersPage = lazy(() => import('./pages/Members').then((m) => ({ default: m.MembersPage })))
+const FacesPage = lazy(() => import('./pages/Faces').then((m) => ({ default: m.FacesPage })))
 const MemberDetailPage = lazy(() => import('./pages/Members').then((m) => ({ default: m.MemberDetailPage })))
 const AuditPage = lazy(() => import('./pages/Audit').then((m) => ({ default: m.AuditPage })))
 const PermissionsPage = lazy(() => import('./pages/Permissions').then((m) => ({ default: m.PermissionsPage })))
@@ -94,13 +96,52 @@ const SellerTransactionsPage = lazy(() =>
 const SellerDisputesPage = lazy(() =>
   import('./pages/SellerDisputes').then((m) => ({ default: m.SellerDisputesPage })),
 )
+const SellerPayrollPage = lazy(() =>
+  import('./pages/SellerPayroll').then((m) => ({ default: m.SellerPayrollPage })),
+)
 const SettingsSellersPage = lazy(() =>
   import('./pages/SettingsSellers').then((m) => ({ default: m.SettingsSellersPage })),
 )
+const TransferTransactionsPage = lazy(() =>
+  import('./pages/TransferTransactions').then((m) => ({ default: m.TransferTransactionsPage })),
+)
+const TransferDisputesPage = lazy(() =>
+  import('./pages/TransferDisputes').then((m) => ({ default: m.TransferDisputesPage })),
+)
+const SettingsTransferPage = lazy(() =>
+  import('./pages/SettingsTransfer').then((m) => ({ default: m.SettingsTransferPage })),
+)
+const CreatorOverviewPage = lazy(() =>
+  import('./pages/CreatorOverview').then((m) => ({ default: m.CreatorOverviewPage })),
+)
+const CreatorRulesPage = lazy(() => import('./pages/CreatorRules').then((m) => ({ default: m.CreatorRulesPage })))
+const CreatorRewardsPage = lazy(() =>
+  import('./pages/CreatorRewards').then((m) => ({ default: m.CreatorRewardsPage })),
+)
+const SettingsCreatorPage = lazy(() =>
+  import('./pages/SettingsCreator').then((m) => ({ default: m.SettingsCreatorPage })),
+)
+const ExchangeTransactionsPage = lazy(() =>
+  import('./pages/ExchangeTransactions').then((m) => ({ default: m.ExchangeTransactionsPage })),
+)
+const SettingsExchangePage = lazy(() =>
+  import('./pages/SettingsExchange').then((m) => ({ default: m.SettingsExchangePage })),
+)
+const SettingsCommissionPage = lazy(() =>
+  import('./pages/SettingsCommission').then((m) => ({ default: m.SettingsCommissionPage })),
+)
+const SettingsPaidContactPage = lazy(() =>
+  import('./pages/SettingsPaidContact').then((m) => ({ default: m.SettingsPaidContactPage })),
+)
+const GameRankingPage = lazy(() => import('./pages/GameRanking').then((m) => ({ default: m.GameRankingPage })))
 const UserLedgerPage = lazy(() => import('./pages/UserLedger').then((m) => ({ default: m.UserLedgerPage })))
 const UserPermissionsPage = lazy(() =>
   import('./pages/UserPermissions').then((m) => ({ default: m.UserPermissionsPage })),
 )
+const LegacyRolesPage = lazy(() => import('./pages/LegacyRoles').then((m) => ({ default: m.LegacyRolesPage })))
+
+/** Who may run the (temporary) legacy role import. Mirrors the server route. */
+const LEGACY_ROLES_PERMS = ['admin.assign_roles', 'memberships.create', 'admin.manage_settings']
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
@@ -135,6 +176,8 @@ function AppRoutes() {
         <Route path="/u/:username" element={<PublicProfilePage />} />
         <Route path="/@:username" element={<PublicProfilePage />} />
         <Route path="/live/:roomId" element={<PublicLivePage />} />
+        <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+        <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
         <Route path="/forbidden" element={<ForbiddenPage />} />
         <Route
           path="/"
@@ -387,10 +430,114 @@ function AppRoutes() {
             }
           />
           <Route
+            path="sellers/payroll"
+            element={
+              <RequirePerm anyOf={['sellers.manage', 'sellers.view']}>
+                <SellerPayrollPage />
+              </RequirePerm>
+            }
+          />
+          <Route
             path="settings/sellers"
             element={
               <RequirePerm anyOf={['sellers.manage', 'admin.manage_settings']}>
                 <SettingsSellersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="transfers"
+            element={
+              <RequirePerm anyOf={['transfer.manage', 'transfer.view']}>
+                <TransferTransactionsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="transfers/disputes"
+            element={
+              <RequirePerm anyOf={['transfer.manage', 'transfer.view']}>
+                <TransferDisputesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/transfer"
+            element={
+              <RequirePerm anyOf={['transfer.manage', 'admin.manage_settings']}>
+                <SettingsTransferPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="creator"
+            element={
+              <RequirePerm anyOf={['creator.manage', 'creator.view']}>
+                <CreatorOverviewPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="creator/rules"
+            element={
+              <RequirePerm anyOf={['creator.manage', 'creator.view']}>
+                <CreatorRulesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="creator/rewards"
+            element={
+              <RequirePerm anyOf={['creator.manage', 'creator.view']}>
+                <CreatorRewardsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/creator"
+            element={
+              <RequirePerm anyOf={['creator.manage', 'admin.manage_settings']}>
+                <SettingsCreatorPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="exchanges"
+            element={
+              <RequirePerm anyOf={['exchange.manage', 'exchange.view']}>
+                <ExchangeTransactionsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/exchange"
+            element={
+              <RequirePerm anyOf={['exchange.manage', 'admin.manage_settings']}>
+                <SettingsExchangePage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/commission"
+            element={
+              <RequirePerm anyOf={['commission.manage']}>
+                <SettingsCommissionPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/paid-contact"
+            element={
+              <RequirePerm anyOf={['paid_contact.manage', 'finance.manage_withdrawals', 'admin.manage_settings']}>
+                <SettingsPaidContactPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="game-ranking"
+            element={
+              <RequirePerm anyOf={['gamerank.manage', 'gamerank.view', 'admin.manage_settings']}>
+                <GameRankingPage />
               </RequirePerm>
             }
           />
@@ -448,6 +595,22 @@ function AppRoutes() {
             element={
               <RequirePerm anyOf={['requests.approve', 'requests.view', 'memberships.create']}>
                 <ApprovalsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="faces"
+            element={
+              <RequirePerm perm="faces.review">
+                <FacesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="legacy-roles"
+            element={
+              <RequirePerm anyOf={LEGACY_ROLES_PERMS}>
+                <LegacyRolesPage />
               </RequirePerm>
             }
           />
