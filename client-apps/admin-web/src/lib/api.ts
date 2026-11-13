@@ -21,7 +21,7 @@ export function appName(): string {
 }
 
 /** Relative /v1 in dev (Vite proxy); absolute base when set for production builds. */
-function apiRoot(): string {
+export function apiRoot(): string {
   const base = (import.meta.env.VITE_API_BASE_URL as string)?.replace(/\/$/, '') || ''
   if (import.meta.env.DEV) return ''
   return base
