@@ -621,27 +621,6 @@ export function EngineBanner() {
 }
 
 /**
- * One campaign's condition checks (platform role, face verification, gifts, …)
- * as compact ✓/✗ ticks, each with the full rule and current value on hover.
- */
-function CondTicks({ conditions }: { conditions?: LeafState[] }) {
-  if (!conditions || conditions.length === 0) return null
-  return (
-    <div style={{ fontSize: 11, lineHeight: 1.7 }}>
-      {conditions.map((c, i) => (
-        <span
-          key={i}
-          title={`${COND_NAME[c.type] || c.type} must be ${OP_TEXT[c.op] || c.op} ${condValue(c.type, c.required)} — now: ${condValue(c.type, c.actual)}`}
-          style={{ color: c.pass ? undefined : '#991b1b', marginRight: 6, whiteSpace: 'nowrap' }}
-        >
-          {c.pass ? '✓' : '✗'} {COND_NAME[c.type] || c.type}
-        </span>
-      ))}
-    </div>
-  )
-}
-
-/**
  * One compact row per campaign: Paid / Eligible / Not eligible chip, what was
  * added (or why not), without dumping every condition tick.
  */
