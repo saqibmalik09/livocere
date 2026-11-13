@@ -116,6 +116,14 @@ func displayStatusLine(cs *CampaignStatus) string {
 			return "Go live as " + orWords(cs.Roles) + " to earn"
 		}
 		return "This live role does not earn here"
+	case ReasonHostSeatPriority:
+		return "Live as host — co-host reward is not paid while you host"
+	case ReasonPeerHostLimitReached:
+		return "Host reward limit reached — co-host reward is paused"
+	case ReasonMinSessionNotMet:
+		return "Stay live longer in one session to earn"
+	case ReasonReachPriorDay:
+		return "Yesterday’s hour was not paid after the daily limit — keep live for the next hour"
 	case ReasonModeNotAllowed:
 		switch cs.ModeRule {
 		case ModeRuleAudio:
@@ -278,6 +286,15 @@ func criterionView(l LeafState, periodKind string) CriterionView {
 				cv.Yours = "Verified"
 			} else {
 				cv.Yours = "Not verified"
+			}
+		}
+	case CondPeerHostLimitOpen:
+		cv.Label = "Host reward still has capacity"
+		if ok, has := anyBool(l.Actual); has {
+			if ok {
+				cv.Yours = "Host limit open"
+			} else {
+				cv.Yours = "Host limit reached"
 			}
 		}
 	case CondRoleDays:

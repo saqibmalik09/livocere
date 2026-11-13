@@ -297,6 +297,67 @@ func TestModeRulesAndSingleSession(t *testing.T) {
 	if v := s.Verified(q, day); v.Ms != 45*minute {
 		t.Fatalf("min-session verified %d", v.Ms)
 	}
+	// Same floor under plain accumulated — short sessions must not tip the hour.
+	plain := mk(ModeRuleCombined, TimeAccumulated)
+	plain.MinSessionMs = 44 * minute
+	if v := s.Verified(plain, day); v.Ms != 45*minute {
+		t.Fatalf("accumulated+min_session verified %d", v.Ms)
+	}
+	// Repeating with min_session unset: interval itself is the floor (no scrap tip).
+	rep := mk(ModeRuleCombined, TimeAccumulated)
+	rep.RewardMode = RewardRepeating
+	rep.RepeatIntervalMs = 44 * minute
+	if v := s.Verified(rep, day); v.Ms != 45*minute {
+		t.Fatalf("repeating default min-session verified %d", v.Ms)
+	}
+}
+
+func TestPiecesForClipsToPeriod(t *testing.T) {
+	cal := karachi(t)
+	base := at(cal, 2026, time.March, 5, 10, 0)
+	// One piece that starts before the day window — only the overlap must count.
+	s := &TimeSnapshot{UserID: 1, At: base.Add(2 * time.Hour), SessionStart: map[string]time.Time{}, SessionEnd: map[string]time.Time{}}
+	s.Pieces = []piece{{
+		SegmentID: 1, RoomID: 1, SessionKey: "r:1", Role: RoleHost, Mode: ModeVideo,
+		Day: cal.DayOf(base), Start: base.Add(-30 * time.Minute), End: base.Add(30 * time.Minute), Ms: 60 * minute,
+	}}
+	p := fixedPolicy(t, 10*minute)
+	day := dayPeriod(cal, cal.DayOf(base))
+	v := s.Verified(p, day)
+	// Day starts at 04:00 Karachi; base is 10:00 so full 30m after day start counts…
+	// Piece starts 09:30, day period start is cal.Start(day) = 04:00, so clip keeps 09:30–10:30 = 60m if both in day.
+	// Ensure we never count more than the period overlap.
+	ps, _ := s.piecesFor(p, day)
+	if len(ps) != 1 {
+		t.Fatalf("pieces %d", len(ps))
+	}
+	if ps[0].Start.Before(day.Start) || ps[0].End.After(day.End) {
+		t.Fatalf("piece not clipped to period: %+v vs [%v,%v)", ps[0], day.Start, day.End)
+	}
+	want := ps[0].End.Sub(ps[0].Start).Milliseconds()
+	if v.Ms != want || v.Ms != 60*minute {
+		t.Fatalf("verified %d want %d (piece ms)", v.Ms, want)
+	}
+}
+
+func TestHasDayHourCap(t *testing.T) {
+	p := &Policy{RewardVersion: store.RewardVersion{MaxPerDay: 1}}
+	if !hasDayHourCap(p) {
+		t.Fatal("max_per_day")
+	}
+	p2 := &Policy{RewardVersion: store.RewardVersion{}}
+	if hasDayHourCap(p2) {
+		t.Fatal("empty")
+	}
+}
+
+func TestCohostOnly(t *testing.T) {
+	host := &Policy{RewardVersion: store.RewardVersion{EligibleRoles: []int16{RoleHost}}}
+	co := &Policy{RewardVersion: store.RewardVersion{EligibleRoles: []int16{RoleCohost}}}
+	both := &Policy{RewardVersion: store.RewardVersion{EligibleRoles: []int16{RoleHost, RoleCohost}}}
+	if cohostOnly(host) || !cohostOnly(co) || cohostOnly(both) {
+		t.Fatalf("cohostOnly host=%v co=%v both=%v", cohostOnly(host), cohostOnly(co), cohostOnly(both))
+	}
 }
 
 func TestHistoricalExcludedButShown(t *testing.T) {

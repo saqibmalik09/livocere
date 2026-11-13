@@ -364,6 +364,7 @@ const COND_WORDS: Record<string, { what: string; unit?: (n: number) => string }>
   USER_ROLE_DAYS: { what: 'days holding the role', unit: (n) => `${n} days` },
   ACCOUNT_AGE: { what: 'account age', unit: (n) => `${n} days` },
   FACE_VERIFIED: { what: 'face verification' },
+  PEER_HOST_LIMIT_OPEN: { what: 'host reward still has capacity (block co-host pay when host limit is reached)' },
   RECEIVED_GIFT_VALUE: { what: 'gift coins received', unit: (n) => `${n} coins` },
   RECEIVED_GIFT_COUNT: { what: 'gifts received', unit: (n) => `${n} gifts` },
   UNIQUE_GIFTERS: { what: 'different gifters', unit: (n) => `${n} people` },
@@ -403,6 +404,7 @@ function condWords(node: CondNode, userRoles: UserRole[], depth = 0): string {
     return leaf.op === 'lte' ? `the user is within their first ${days} days of holding the role ${roleWords}` : `the user has held the role ${roleWords} for at least ${days} days`
   }
   if (leaf.type === 'FACE_VERIFIED') return 'the account’s face verification is approved (a reached reward is not added until it is)'
+  if (leaf.type === 'PEER_HOST_LIMIT_OPEN') return 'a host-paying campaign still has remaining reward capacity this period (co-host pay pauses when the host limit is reached)'
   const hasNum = leaf.value != null && leaf.value !== '' && !Number.isNaN(Number(leaf.value))
   const n = hasNum ? Number(leaf.value) : 0
   const num = (f?: (n: number) => string) => (hasNum ? (f ? f(n) : String(n)) : '{value}')
@@ -2116,6 +2118,7 @@ const COND_LABEL: Record<string, string> = {
   USER_ROLE_DAYS: 'Days holding a role',
   ACCOUNT_AGE: 'Account age (days)',
   FACE_VERIFIED: 'Face verified (approved face identity)',
+  PEER_HOST_LIMIT_OPEN: 'Host limit still open (block co-host when host reward cap is reached)',
   RECEIVED_GIFT_VALUE: 'Gift coins received',
   RECEIVED_GIFT_COUNT: 'Gifts received',
   UNIQUE_GIFTERS: 'Different gifters',

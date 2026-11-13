@@ -93,7 +93,15 @@ func RenderWith(cal livetime.Calendar, l store.RewardLedgerRow, campaignName str
 	switch l.EntryKind {
 	case EntryReversal:
 		msg.Title = "Reward reversed"
-		msg.Body = fmt.Sprintf("%s was removed from your balance.", fmtAmount(l.Asset, -l.Amount))
+		revAmt := fmtAmount(l.Asset, -l.Amount)
+		if campaignName != "" {
+			msg.Body = fmt.Sprintf("%s (%s) was removed from your balance.", revAmt, campaignName)
+		} else {
+			msg.Body = fmt.Sprintf("%s was removed from your balance.", revAmt)
+		}
+		if note := strings.TrimSpace(l.Note); note != "" {
+			msg.Body += " Reason: " + note
+		}
 		msg.StatusLabel = "Reversed"
 	case EntryManual:
 		msg.Title = "Reward added"
@@ -160,6 +168,11 @@ func RenderWith(cal livetime.Calendar, l store.RewardLedgerRow, campaignName str
 			fmt.Fprintf(&sb, " until %s", local(cal, *l.ClaimableUntil))
 		}
 		sb.WriteString("\n")
+	}
+	if l.EntryKind == EntryReversal {
+		if note := strings.TrimSpace(l.Note); note != "" {
+			fmt.Fprintf(&sb, "Reason: %s\n", note)
+		}
 	}
 	msg.Detail = strings.TrimRight(sb.String(), "\n")
 	return msg

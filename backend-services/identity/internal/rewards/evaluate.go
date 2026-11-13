@@ -237,6 +237,13 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 	}
 	res.Live, res.Counting = snap.Open != nil, snap.Counting
 	cs := newConditionSnapshot(s.st, cal, userID, at, s.diamondsSince())
+	cs.hostLimitOpen = func(ctx context.Context) (bool, error) {
+		hit, err := s.hostRewardLimitReachedForUser(ctx, userID, at)
+		if err != nil {
+			return false, err
+		}
+		return !hit, nil
+	}
 
 	var liveKey string
 	var liveStart time.Time
@@ -324,6 +331,18 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 		return nil, err
 	}
 	view.Floor = floor
+
+	// Host seat wins while live as host; optional PEER_HOST_LIMIT_OPEN blocks
+	// cohost once a host-paying campaign has hit its day/total cap.
+	if gate, err := s.seatGateReason(ctx, v, userID, role, live, at); err != nil {
+		return nil, err
+	} else if gate != "" {
+		view.Reason = gate
+		if dryRun {
+			return view, nil
+		}
+		return view, s.blockPending(ctx, userID, t, gate, at)
+	}
 
 	if dryRun {
 		return s.dryRunView(ctx, snap, cs, v, t.per, ver, role, mode, view, at)
@@ -424,6 +443,20 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			// anything newer than the deadline.
 			asOf = *row.QualificationDeadline
 			condCS = newConditionSnapshot(s.st, cal, userID, asOf, s.diamondsSince())
+			condCS.hostLimitOpen = cs.hostLimitOpen
+		}
+		// While the user is live as host, cohost-only campaigns do not issue
+		// even if earlier cohost pieces would otherwise qualify.
+		if gate, err := s.seatGateReason(ctx, pv, userID, role, live, at); err != nil {
+			return nil, err
+		} else if gate != "" {
+			if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, pendingStates, StBlocked, gate, row.QualificationDeadline, nil, nil, at); err != nil {
+				return nil, err
+			}
+			res.Blocked++
+			s.metrics.thresholds.WithLabelValues(StBlocked).Inc()
+			view.Pending = append(view.Pending, row)
+			continue
 		}
 		pass, trail, reason, err := pv.evaluateFor(evalInput{ctx: ctx, snap: snap, cs: condCS, pol: pv, per: t.per, ver: ver, role: reach.Role, mode: reach.Mode, reachAt: reach.At}, row.ThresholdMs)
 		if err != nil {
@@ -516,7 +549,10 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			view.RemainingMs = 0
 		}
 		view.NextAsset, view.NextAmount, _ = v.Amount(view.NextMs, role)
-		if live && snap.Counting && qualifies(v, piece{Role: role, Mode: mode}) && (v.MaxTotal == 0 || prog.TotalCount < v.MaxTotal) {
+		// Only schedule a wake when there is still live time to go — RemainingMs
+		// 0 with a day-cap block must not wake every sweeper tick (and must not
+		// fire "now" at midnight before fresh live time).
+		if live && snap.Counting && view.RemainingMs > 0 && qualifies(v, piece{Role: role, Mode: mode}) && (v.MaxTotal == 0 || prog.TotalCount < v.MaxTotal) {
 			view.NextDueAt = at.Add(time.Duration(view.RemainingMs) * time.Millisecond)
 		}
 	}
@@ -529,6 +565,9 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 		}
 	}
 	applyVersionLimits(v, view, at, mode, dayByMode)
+	if !view.Eligible {
+		view.NextDueAt = time.Time{}
+	}
 	var due *time.Time
 	if !view.NextDueAt.IsZero() {
 		d := view.NextDueAt
@@ -656,6 +695,11 @@ func (s *Service) eligibleNow(ctx context.Context, snap *TimeSnapshot, cs *Condi
 	if !qualifies(v, piece{Role: role, Mode: mode}) {
 		return false, ReasonModeNotAllowed, nil
 	}
+	if gate, err := s.seatGateReason(ctx, v, snap.UserID, role, live, at); err != nil {
+		return false, "", nil
+	} else if gate != "" {
+		return false, gate, nil
+	}
 	pass, trail, reason, err := v.evaluateFor(evalInput{ctx: ctx, snap: snap, cs: cs, pol: v, per: per, ver: ver, role: role, mode: mode}, nextMs)
 	if err != nil {
 		return false, "", nil
@@ -732,6 +776,28 @@ func (s *Service) dryRunView(ctx context.Context, snap *TimeSnapshot, cs *Condit
 	}
 	applyVersionLimits(v, view, at, mode, dayByMode)
 	return view, nil
+}
+
+// hasDayHourCap is true when a version limits how many rewards (or ladder
+// hours) may pay on one business day — the day-rollover early-pay gate.
+func hasDayHourCap(v *Policy) bool {
+	if v == nil {
+		return false
+	}
+	if v.MaxPerDay > 0 || v.MaxPerDayAudio > 0 || v.MaxPerDayVideo > 0 {
+		return true
+	}
+	if v.HasLadder() {
+		for _, t := range v.weeklyTiers {
+			if t.MaxHoursPerDay > 0 {
+				return true
+			}
+		}
+		if v.newHost != nil && v.newHost.MaxHoursPerDay > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // modeDayCap is the audio- or video-only daily limit for the mode being
@@ -878,6 +944,30 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog, capProg *store.R
 		if nxt := capProg.LastRewardAt.Add(time.Duration(v.MinIntervalMs) * time.Millisecond); nxt.After(at) {
 			return block(ReasonMinInterval, nxt)
 		}
+	}
+	// Defense: never issue when no qualifying session meets the session floor
+	// (piecesFor already drops short sessions; this catches edge races).
+	if minSes := effectiveMinSessionMs(v); minSes > 0 {
+		var best int64
+		for _, ms := range ver.Sessions {
+			if ms > best {
+				best = ms
+			}
+		}
+		if best < minSes {
+			return block(ReasonMinSessionNotMet, time.Time{})
+		}
+	}
+	// Day-cap / ladder hour-cap: do not pay at day rollover for an hour that
+	// was completed on a prior business day (felt as "early reward when the
+	// timezone day changes"). Expire the row so consumed advances and the
+	// host must live another interval for the next paid hour.
+	if hasDayHourCap(v) && !reach.At.IsZero() && cal.DayOf(reach.At) != today {
+		if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, pendingStates, StExpired, ReasonReachPriorDay, nil, condState, nil, at); err != nil {
+			return outcome{}, err
+		}
+		s.metrics.thresholds.WithLabelValues(StExpired).Inc()
+		return outcome{kind: outDuplicate}, nil // advances paidMax in caller without paying
 	}
 
 	// Per-level rules (fixed levels only): chain, day schedule, repeat caps.

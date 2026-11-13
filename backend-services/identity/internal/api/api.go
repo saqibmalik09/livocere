@@ -841,6 +841,8 @@ func New(d Deps) http.Handler {
 	post("/v1/admin/rewards/versions/{id}/ladder-toggles", loginLimit, h.authed(h.requirePerm("reward.manage_policy", h.adminRewardLadderToggles)))
 	post("/v1/admin/rewards/manual", loginLimit, h.authed(h.requirePerm("reward.issue_manual", h.adminRewardManual)))
 	post("/v1/admin/rewards/payouts/{id}/reverse", loginLimit, h.authed(h.requirePerm("reward.issue_manual", h.adminRewardReverse)))
+	post("/v1/admin/rewards/payouts/reverse-preview", loginLimit, h.authed(h.requirePerm("reward.issue_manual", h.adminRewardReversePreview)))
+	post("/v1/admin/rewards/payouts/reverse-bulk", loginLimit, h.authed(h.requirePerm("reward.issue_manual", h.adminRewardReverseBulk)))
 	get("/v1/admin/rewards/findings", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardFindings)))
 	post("/v1/admin/rewards/findings/{id}/resolve", loginLimit, h.authed(h.requirePerm("reward.resolve", h.adminRewardResolve)))
 	post("/v1/admin/rewards/rebuild", loginLimit, h.authed(h.requirePerm("reward.reconcile", h.adminRewardRebuild)))

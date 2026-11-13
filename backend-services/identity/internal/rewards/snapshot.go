@@ -291,8 +291,26 @@ func (v *Policy) scalar(audio, video int64) int64 {
 	return audio + video
 }
 
+// effectiveMinSessionMs is the session floor used when counting time.
+// Explicit min_session_ms always wins. For repeating rewards left at 0,
+// the repeat interval itself is the floor so a 24s reconnect cannot tip
+// the next paid hour.
+func effectiveMinSessionMs(v *Policy) int64 {
+	if v == nil {
+		return 0
+	}
+	if v.MinSessionMs > 0 {
+		return v.MinSessionMs
+	}
+	if v.RewardMode == RewardRepeating && v.RepeatIntervalMs > 0 {
+		return v.RepeatIntervalMs
+	}
+	return 0
+}
+
 // piecesFor returns the qualifying pieces of a period, applying the time
-// requirement's session filter.
+// requirement's session filter. Pieces that straddle the period window are
+// clipped so only the overlap counts (never the full segment ms).
 func (s *TimeSnapshot) piecesFor(v *Policy, per Period) ([]piece, map[string]int64) {
 	totals := map[string]int64{}
 	var raw []piece
@@ -306,18 +324,30 @@ func (s *TimeSnapshot) piecesFor(v *Policy, per Period) ([]piece, map[string]int
 		if !qualifies(v, p) {
 			continue
 		}
-		raw = append(raw, p)
-		totals[p.SessionKey] += p.Ms
+		q := p
+		if q.Start.Before(per.Start) {
+			q.Start = per.Start
+		}
+		if q.End.After(per.End) {
+			q.End = per.End
+		}
+		q.Ms = q.End.Sub(q.Start).Milliseconds()
+		if q.Ms <= 0 {
+			continue
+		}
+		raw = append(raw, q)
+		totals[q.SessionKey] += q.Ms
 	}
-	if v.TimeRequirement == TimeAccumulatedMinSes && v.MinSessionMs > 0 {
+	minSes := effectiveMinSessionMs(v)
+	if minSes > 0 {
 		out := raw[:0]
 		for _, p := range raw {
-			if totals[p.SessionKey] >= v.MinSessionMs {
+			if totals[p.SessionKey] >= minSes {
 				out = append(out, p)
 			}
 		}
 		for k, ms := range totals {
-			if ms < v.MinSessionMs {
+			if ms < minSes {
 				delete(totals, k)
 			}
 		}

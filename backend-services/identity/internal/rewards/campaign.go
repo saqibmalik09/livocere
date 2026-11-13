@@ -43,10 +43,12 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 		return verr("mode_rule", "unknown mode rule %q", v.ModeRule)
 	}
 	switch v.TimeRequirement {
-	case TimeAccumulated, TimeSingleSession:
-	case TimeAccumulatedMinSes:
-		if v.MinSessionMs < 60_000 {
-			return verr("min_session_ms", "minimum session must be at least 1 minute")
+	case TimeAccumulated, TimeSingleSession, TimeAccumulatedMinSes:
+		// min_session_ms is honored for every time mode when set (>0).
+		if v.TimeRequirement == TimeAccumulatedMinSes || v.MinSessionMs > 0 {
+			if v.MinSessionMs < 60_000 {
+				return verr("min_session_ms", "minimum session must be at least 1 minute")
+			}
 		}
 	default:
 		return verr("time_requirement", "unknown time requirement %q", v.TimeRequirement)

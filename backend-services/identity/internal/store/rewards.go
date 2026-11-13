@@ -1068,13 +1068,20 @@ func (s *Store) SetRewardLedgerStatus(ctx context.Context, db DB, id int64, from
 
 // ConsumedMaxThreshold is the highest threshold already paid (or owed) in
 // this period across every version: an earn row that is not cancelled or
-// expired. Manual rows never count.
+// expired, plus thresholds expired as REACH_PRIOR_DAY (day-cap rollover
+// skips — they must not remint and auto-pay at midnight). Manual rows never count.
 func (s *Store) ConsumedMaxThreshold(ctx context.Context, db DB, campaignID, userID int64, periodKey string) (int64, error) {
 	var ms int64
 	err := db.QueryRow(ctx,
-		`SELECT coalesce(max(required_ms), 0) FROM reward_ledger
-		 WHERE campaign_id = $1 AND user_id = $2 AND period_key = $3 AND entry_kind = 'earn'
-		   AND status NOT IN ('cancelled','expired')`, campaignID, userID, periodKey).Scan(&ms)
+		`SELECT coalesce(max(ms), 0) FROM (
+		    SELECT required_ms AS ms FROM reward_ledger
+		     WHERE campaign_id = $1 AND user_id = $2 AND period_key = $3 AND entry_kind = 'earn'
+		       AND status NOT IN ('cancelled','expired')
+		    UNION ALL
+		    SELECT threshold_ms AS ms FROM reward_thresholds
+		     WHERE campaign_id = $1 AND user_id = $2 AND period_key = $3
+		       AND status = 'expired' AND reason_code = 'REACH_PRIOR_DAY'
+		 ) t`, campaignID, userID, periodKey).Scan(&ms)
 	return ms, err
 }
 

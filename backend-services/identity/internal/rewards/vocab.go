@@ -195,6 +195,10 @@ const (
 	ReasonRateNotUnlocked = "RATE_NOT_UNLOCKED" // no tier unlocked for this hour yet
 	ReasonTierMaxHours    = "TIER_MAX_HOURS"    // the tier's paid hours for today are used up
 	ReasonLadderOff       = "LADDER_OFF"        // the group that would pay this hour is switched off (migration 00072)
+	// Seat / peer-campaign gates (zevolive host vs cohost).
+	ReasonHostSeatPriority     = "HOST_SEAT_PRIORITY"      // live as host — cohost-only campaigns do not pay
+	ReasonPeerHostLimitReached = "PEER_HOST_LIMIT_REACHED" // host campaign already at its period/day limit
+	ReasonReachPriorDay        = "REACH_PRIOR_DAY"         // hour completed on a prior business day; not paid after day-cap rollover
 )
 
 // Condition types. Each declares the operators, windows and dirty mask it
@@ -218,6 +222,10 @@ const (
 	CondSentCount        = "SENT_GIFT_COUNT"
 	CondUniqueRecipients = "UNIQUE_RECIPIENTS"
 	CondQualifiedDays    = "QUALIFIED_DAYS"
+	// CondPeerHostLimitOpen: on a cohost-paying campaign — require that the
+	// user's host-paying campaigns still have remaining capacity this period
+	// (day/total caps). Dashboard on/off: add or remove this boolean leaf.
+	CondPeerHostLimitOpen = "PEER_HOST_LIMIT_OPEN"
 )
 
 // Operators.
@@ -279,6 +287,7 @@ var condRegistry = map[string]condSpec{
 	CondSentCount:        {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsSent, numeric: true, reason: ReasonSentNotMet, needsGifts: true},
 	CondUniqueRecipients: {ops: []string{OpGte}, windows: allGiftWindows, dirty: DirtyGiftsSent, numeric: true, reason: ReasonSentNotMet, needsGifts: true},
 	CondQualifiedDays:    {ops: []string{OpGte}, windows: []string{WinPeriod, WinCalendarWeek, WinCalendarMonth}, dirty: DirtyTime, numeric: true, reason: ReasonQualifiedDaysNotMet},
+	CondPeerHostLimitOpen: {ops: []string{OpEq}, windows: []string{WinPeriod}, dirty: DirtyPolicy, flag: true, reason: ReasonPeerHostLimitReached},
 }
 
 var allGiftWindows = []string{WinPeriod, WinCurrentDay, WinCalendarWeek, WinCalendarMonth, WinLifetime, WinRollingHours, WinRollingDays}
@@ -286,7 +295,7 @@ var allGiftWindows = []string{WinPeriod, WinCurrentDay, WinCalendarWeek, WinCale
 // ConditionTypes lists the registry for the dashboard editor.
 func ConditionTypes() []map[string]any {
 	out := make([]map[string]any, 0, len(condRegistry))
-	for _, t := range []string{CondSessionTime, CondLiveRole, CondLiveMode, CondUserRole, CondRoleDays, CondAccountAge, CondFaceVerified, CondPurchasedCoins, CondReceivedValue, CondReceivedCount, CondUniqueGifters, CondSentValue, CondSentCount, CondUniqueRecipients, CondQualifiedDays} {
+	for _, t := range []string{CondSessionTime, CondLiveRole, CondLiveMode, CondUserRole, CondRoleDays, CondAccountAge, CondFaceVerified, CondPurchasedCoins, CondReceivedValue, CondReceivedCount, CondUniqueGifters, CondSentValue, CondSentCount, CondUniqueRecipients, CondQualifiedDays, CondPeerHostLimitOpen} {
 		sp := condRegistry[t]
 		out = append(out, map[string]any{"type": t, "ops": sp.ops, "windows": sp.windows, "numeric": sp.numeric, "boolean": sp.flag, "roles": sp.roleList})
 	}

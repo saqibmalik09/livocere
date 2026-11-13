@@ -269,6 +269,9 @@ const REASON_TEXT: Record<string, string> = {
   RATE_NOT_UNLOCKED: 'No gift level reached yet — this hour waits until the first level’s diamonds are received',
   LADDER_OFF: 'The level group that would pay this hour is switched off — it waits and resumes when the switch is turned back on',
   TIER_MAX_HOURS: 'Today’s paid hours for this level are used up — more hours pay again tomorrow',
+  HOST_SEAT_PRIORITY: 'Live as host — co-host reward is not paid while hosting',
+  PEER_HOST_LIMIT_REACHED: 'Host reward limit reached — co-host reward is paused',
+  REACH_PRIOR_DAY: 'Hour was completed on a prior business day — not paid after the daily limit rolled over; needs another live interval',
 }
 
 /** Finding kinds → what an operator reads (the Checks card and the Findings page). */
@@ -297,6 +300,7 @@ const COND_NAME: Record<string, string> = {
   USER_ROLE: 'Platform role',
   ACCOUNT_AGE: 'Account age (days)',
   FACE_VERIFIED: 'Face verification',
+  PEER_HOST_LIMIT_OPEN: 'Host limit still open',
   RECEIVED_GIFT_VALUE: 'Gift value received',
   RECEIVED_GIFT_COUNT: 'Gifts received',
   UNIQUE_GIFTERS: 'Different gifters',
@@ -638,44 +642,52 @@ function CondTicks({ conditions }: { conditions?: LeafState[] }) {
 }
 
 /**
- * Roster / search column: current level and rate, diamonds to the next level,
- * paid hours today, the period's counted live time, and the policy's
- * condition checks — from the stored snapshot, one block per active campaign.
+ * One compact row per campaign: Paid / Eligible / Not eligible chip, what was
+ * added (or why not), without dumping every condition tick.
  */
 function LevelCell({ levels }: { levels?: LevelBrief[] }) {
   if (!levels || levels.length === 0) return <span className="muted">—</span>
   return (
-    <>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {levels.map((b) => {
         const l = b.ladder
+        const paid = (b.rewards_in_period || 0) > 0 || (l?.hours_paid_today || 0) > 0
+        const chip = paid ? 'Paid' : b.eligible ? 'Eligible' : 'Not eligible'
+        const chipTone = paid ? 'added' : b.eligible ? undefined : 'warn'
+        const failConds = (b.conditions || []).filter((c) => !c.pass)
         return (
-          <div key={b.campaign_id} style={{ marginBottom: 4 }}>
-            {levels.length > 1 ? <span className="muted">{b.campaign} · </span> : null}
-            {b.roles?.length ? <span className="muted" style={{ fontSize: 11 }}>pays {b.roles.join(' + ')} · </span> : null}
-            {l ? (
-              <>
-                <strong>{l.unlocked ? l.tier_name : 'no level'}</strong>
-                {l.unlocked ? ` ${l.rate.toLocaleString()}${l.milestone ? ' once' : '/h'}` : ''}
-                {l.milestone ? null : l.cap_hours_today ? <span className="muted"> · {l.hours_paid_today}/{l.cap_hours_today} h today</span> : l.hours_paid_today ? <span className="muted"> · {l.hours_paid_today} h today</span> : null}
-                {b.verified_ms ? <span className="muted"> · {fmtMs(b.verified_ms, { seconds: false })} this period</span> : null}
-                {l.next_tier_name ? <div className="muted">{l.remaining_diamonds.toLocaleString()} diamonds → {l.next_tier_name}</div> : <div className="muted">{l.new_host ? 'new-signup window' : 'top level'}</div>}
-                {!b.eligible && b.reason && b.reason !== 'TIME_NOT_REACHED' ? (
-                  <div style={{ color: '#991b1b', fontSize: 11 }}>{reasonText(b.reason)}</div>
-                ) : null}
-              </>
+          <div key={b.campaign_id} style={{ fontSize: 12, lineHeight: 1.35 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+              <strong style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={b.campaign}>
+                {b.campaign}
+              </strong>
+              <StatusPill status={chipTone === 'added' ? 'added' : chipTone === 'warn' ? 'expired' : 'claimable'} label={chip} />
+              {b.roles?.length ? <span className="muted">{b.roles.join('/')}</span> : null}
+            </div>
+            {paid ? (
+              <div className="muted">
+                {l?.hours_paid_today ? `${l.hours_paid_today}h paid today` : `${b.rewards_in_period} paid this period`}
+                {l?.unlocked ? ` · ${l.tier_name} ${l.rate.toLocaleString()}${l.milestone ? '' : '/h'}` : ''}
+              </div>
+            ) : b.eligible ? (
+              <div className="muted">
+                {l?.unlocked
+                  ? `${l.tier_name} · ${fmtMs(b.verified_ms || 0, { seconds: false })} counted`
+                  : b.next_amount
+                    ? `next ${b.next_amount.toLocaleString()} ${b.next_asset || ''} · ${fmtMs(b.remaining_ms || 0, { seconds: false })} to go`
+                    : `${fmtMs(b.verified_ms || 0, { seconds: false })} counted`}
+              </div>
             ) : (
-              <>
-                {b.eligible ? <span>next {b.next_amount.toLocaleString()} {b.next_asset || ''} in {fmtMs(b.remaining_ms || 0, { seconds: false })}</span> : <span style={{ color: '#991b1b' }}>{reasonText(b.reason) || 'not eligible'}</span>}
-                {b.rewards_in_period ? <span className="muted"> · {b.rewards_in_period} paid</span> : null}
-                {b.verified_ms ? <span className="muted"> · {fmtMs(b.verified_ms, { seconds: false })} this period</span> : null}
-              </>
+              <div style={{ color: '#991b1b' }} title={failConds.map((c) => COND_NAME[c.type] || c.type).join(', ')}>
+                {reasonText(b.reason) || 'not eligible'}
+                {failConds.length ? ` · missing: ${failConds.map((c) => COND_NAME[c.type] || c.type).join(', ')}` : ''}
+              </div>
             )}
-            <CondTicks conditions={b.conditions} />
-            {b.stale ? <span className="muted"> · refreshing</span> : null}
+            {b.stale ? <span className="muted">refreshing…</span> : null}
           </div>
         )
       })}
-    </>
+    </div>
   )
 }
 
@@ -791,6 +803,10 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
   const [open, setOpen] = useState('')
   const [resp, setResp] = useState<RosterResp | null>(null)
   const [error, setError] = useState('')
+  const [campFilter, setCampFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'eligible' | 'not_eligible'>('all')
+  const [minLiveMin, setMinLiveMin] = useState('')
+  const [hostQ, setHostQ] = useState('')
   const load = useCallback(async () => {
     const q = day ? `?day=${day}` : ''
     const r = await get<RosterResp>(`/v1/admin/rewards/roster${q}`)
@@ -809,6 +825,38 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
 
   const today = resp?.calendar?.today
   const isToday = !day || day === today
+  const campaignNames = useMemo(() => {
+    const set = new Set<string>()
+    for (const e of resp?.entries || []) {
+      for (const b of e.levels || []) if (b.campaign) set.add(b.campaign)
+    }
+    return [...set].sort()
+  }, [resp])
+  const filtered = useMemo(() => {
+    const entries = resp?.entries || []
+    const minMs = minLiveMin ? Math.max(0, Number(minLiveMin) || 0) * 60_000 : 0
+    const q = hostQ.trim().toLowerCase()
+    return entries.filter((e) => {
+      if (minMs && e.live_ms < minMs) return false
+      if (q) {
+        const name = (e.user ? `${e.user.username} ${displayName(e.user)}` : '') + e.user_id
+        if (!name.toLowerCase().includes(q)) return false
+      }
+      const levels = e.levels || []
+      if (campFilter) {
+        if (!levels.some((b) => b.campaign === campFilter)) return false
+      }
+      if (statusFilter !== 'all') {
+        const relevant = campFilter ? levels.filter((b) => b.campaign === campFilter) : levels
+        const paid = relevant.some((b) => (b.rewards_in_period || 0) > 0 || (b.ladder?.hours_paid_today || 0) > 0) || e.rewards.length > 0
+        const eligible = relevant.some((b) => b.eligible)
+        if (statusFilter === 'paid' && !paid) return false
+        if (statusFilter === 'eligible' && (paid || !eligible)) return false
+        if (statusFilter === 'not_eligible' && (paid || eligible)) return false
+      }
+      return true
+    })
+  }, [resp, campFilter, statusFilter, minLiveMin, hostQ])
   return (
     <Card
       title={isToday ? 'Online today' : `Hosts on ${day}`}
@@ -824,17 +872,44 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
       }
     >
       <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-        Every host who went live {isToday ? 'today' : `on ${day}`} — still live or ended — with their verified time, rewards paid (and when), and gifts received. Live time read from the ledger, so it shows
-        even if the daily rollup is behind.
+        Who went live {isToday ? 'today' : `on ${day}`}: live time, what was added from each campaign, and Paid / Eligible / Not eligible — one row per host.
       </p>
       {error ? <div className="form-error">{error}</div> : null}
       {!resp ? (
         <PageLoader />
       ) : (
         <>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="muted" style={{ fontSize: 11 }}>Campaign</span>
+              <select className="admin-context-select" value={campFilter} onChange={(e) => setCampFilter(e.target.value)}>
+                <option value="">All campaigns</option>
+                {campaignNames.map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="muted" style={{ fontSize: 11 }}>Status</span>
+              <select className="admin-context-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}>
+                <option value="all">All</option>
+                <option value="paid">Paid</option>
+                <option value="eligible">Eligible (not paid)</option>
+                <option value="not_eligible">Not eligible</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="muted" style={{ fontSize: 11 }}>Min live (minutes)</span>
+              <input className="admin-context-select" type="number" min={0} placeholder="e.g. 60" value={minLiveMin} onChange={(e) => setMinLiveMin(e.target.value)} style={{ width: 100 }} />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="muted" style={{ fontSize: 11 }}>Host search</span>
+              <input className="admin-context-select" value={hostQ} onChange={(e) => setHostQ(e.target.value)} placeholder="@username" style={{ width: 160 }} />
+            </label>
+          </div>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, marginBottom: 8 }}>
             <span className="muted">
-              <strong>{resp.hosts}</strong> hosts
+              <strong>{filtered.length}</strong> / {resp.hosts} hosts
             </span>
             <span className="muted">
               <strong>{resp.live_now}</strong> live now
@@ -844,8 +919,8 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
             </span>
             <CalendarLine cal={resp.calendar} />
           </div>
-          {resp.entries.length === 0 ? (
-            <p className="muted">Nobody went live {isToday ? 'today' : `on ${day}`}.</p>
+          {filtered.length === 0 ? (
+            <p className="muted">{resp.entries.length === 0 ? `Nobody went live ${isToday ? 'today' : `on ${day}`}.` : 'No hosts match these filters.'}</p>
           ) : (
             <table className="table">
               <thead>
@@ -853,14 +928,14 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
                   <th>Host</th>
                   <th>Live time</th>
                   <th>When</th>
-                  <th>Reward got</th>
+                  <th>Added (amounts)</th>
                   <th>Added at</th>
-                  <th>Level · next</th>
-                  <th>Gifts received</th>
+                  <th>Campaigns</th>
+                  <th>Gifts</th>
                 </tr>
               </thead>
               <tbody>
-                {resp.entries.map((e) => (
+                {filtered.map((e) => (
                   <Fragment key={e.user_id}>
                   <tr
                     className="row-link"
@@ -909,7 +984,7 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
                     </td>
                     <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{e.reward_last_at ? fmtClock(e.reward_last_at) : '—'}</td>
                     <td style={{ fontSize: 12 }}>
-                      <LevelCell levels={e.levels} />
+                      <LevelCell levels={campFilter ? (e.levels || []).filter((b) => b.campaign === campFilter) : e.levels} />
                     </td>
                     <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
                       {e.gift_count ? (
@@ -1345,7 +1420,7 @@ function TimeAndPayouts() {
         <h1>Time &amp; payouts</h1>
         <p>
           Who was live on a day — still live or ended, paid or not — with their verified time, every reward (and the policy version that
-          paid it), and gifts received. Click a host to see their sessions and each payment.
+          paid it), and gifts received. Click a host to see their sessions and each payment. Use filters on the table, or reverse one campaign below.
         </p>
       </div>
       <SectionNav />
@@ -1361,7 +1436,140 @@ function TimeAndPayouts() {
         }}
         detail
       />
+      <div style={{ marginTop: 16 }} />
+      <CampaignRevertPanel defaultDay={day} />
     </div>
+  )
+}
+
+/** Pick one campaign + day range → preview adds → reverse with a reason (notice + push to hosts). */
+function CampaignRevertPanel({ defaultDay }: { defaultDay: string }) {
+  const [campaigns, setCampaigns] = useState<{ id: string; name: string; status: string }[]>([])
+  const [campaignID, setCampaignID] = useState('')
+  const [from, setFrom] = useState(defaultDay)
+  const [to, setTo] = useState(defaultDay)
+  const [note, setNote] = useState('')
+  const [preview, setPreview] = useState<{ items: LedgerView[]; totals: Record<string, number>; count: number } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  useEffect(() => {
+    void (async () => {
+      const r = await get<{ campaigns: { id: string; name: string; status: string }[] }>('/v1/admin/rewards/campaigns')
+      if (r.ok) setCampaigns((r.data.campaigns || []).filter((c) => c.status === 'active'))
+    })()
+  }, [])
+  useEffect(() => {
+    if (defaultDay) {
+      setFrom((f) => f || defaultDay)
+      setTo((t) => t || defaultDay)
+    }
+  }, [defaultDay])
+  const runPreview = async () => {
+    setBusy(true)
+    setMsg('')
+    const r = await post<{ items: LedgerView[]; totals: Record<string, number>; count: number }>('/v1/admin/rewards/payouts/reverse-preview', {
+      campaign_id: campaignID,
+      from,
+      to,
+    })
+    setBusy(false)
+    if (!r.ok) {
+      setMsg(r.message)
+      setPreview(null)
+      return
+    }
+    setPreview(r.data)
+  }
+  const runBulk = async () => {
+    if (!preview?.count || note.trim().length < 3) return
+    if (!window.confirm(`Reverse ${preview.count} reward(s)? Hosts get a notice + push with your reason.`)) return
+    setBusy(true)
+    setMsg('')
+    const r = await post<{ reversed: number; skipped: number; errors?: string[] }>('/v1/admin/rewards/payouts/reverse-bulk', {
+      campaign_id: campaignID,
+      from,
+      to,
+      note: note.trim(),
+    })
+    setBusy(false)
+    if (!r.ok) {
+      setMsg(r.message)
+      return
+    }
+    setMsg(`Reversed ${r.data.reversed}${r.data.skipped ? ` · skipped ${r.data.skipped}` : ''}.`)
+    setPreview(null)
+    setNote('')
+  }
+  return (
+    <Card title="Revert campaign adds">
+      <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+        Select <strong>one</strong> campaign and a day range. Preview shows what was added; confirm with a reason — each host is notified (inbox + push) that the reward was reversed and why.
+      </p>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 220 }}>
+          <span className="muted" style={{ fontSize: 11 }}>Campaign</span>
+          <select className="admin-context-select" value={campaignID} onChange={(e) => { setCampaignID(e.target.value); setPreview(null) }}>
+            <option value="">Pick campaign…</option>
+            {campaigns.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span className="muted" style={{ fontSize: 11 }}>From</span>
+          <input type="date" className="admin-context-select" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span className="muted" style={{ fontSize: 11 }}>To</span>
+          <input type="date" className="admin-context-select" value={to} onChange={(e) => setTo(e.target.value)} />
+        </label>
+        <Button size="sm" disabled={!campaignID || busy} onClick={() => void runPreview()}>
+          Preview
+        </Button>
+      </div>
+      {preview ? (
+        <div style={{ marginTop: 12 }}>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+            {preview.count} reward(s) · totals{' '}
+            {Object.entries(preview.totals || {})
+              .map(([a, n]) => `${n.toLocaleString()} ${a}`)
+              .join(' · ') || '—'}
+          </div>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Host</th>
+                <th>Amount</th>
+                <th>Added</th>
+                <th>Day</th>
+              </tr>
+            </thead>
+            <tbody>
+              {preview.items.slice(0, 50).map((r) => (
+                <tr key={r.id}>
+                  <td>#{r.user_id}</td>
+                  <td>
+                    {r.amount.toLocaleString()} {r.asset}
+                  </td>
+                  <td style={{ fontSize: 12 }}>{fmtClock(r.earned_at)}</td>
+                  <td>{r.pay_day || r.day}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {preview.count > 50 ? <p className="muted" style={{ fontSize: 12 }}>Showing first 50.</p> : null}
+          <Field label="Reason (shown to every affected host)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
+            <Button size="sm" variant="danger" disabled={busy || note.trim().length < 3 || !preview.count} onClick={() => void runBulk()}>
+              Reverse {preview.count} reward(s)
+            </Button>
+            {msg ? <span className="muted">{msg}</span> : null}
+          </div>
+        </div>
+      ) : msg ? (
+        <p className="muted" style={{ marginTop: 8 }}>{msg}</p>
+      ) : null}
+    </Card>
   )
 }
 
@@ -1450,6 +1658,10 @@ function RewardsPayouts() {
   const [more, setMore] = useState<LedgerView[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [userQ, setUserQ] = useState('')
+  const [userHits, setUserHits] = useState<Hit[] | null>(null)
+  const [userSearching, setUserSearching] = useState(false)
+  const userSearchRef = useRef<AbortController | null>(null)
   const from = params.get('from') || ''
   const to = params.get('to') || ''
   const status = params.get('status') || ''
@@ -1457,6 +1669,7 @@ function RewardsPayouts() {
   const kind = params.get('kind') || ''
   const campaign = params.get('campaign_id') || ''
   const userID = params.get('user_id') || ''
+  const bucket = params.get('bucket') || '' // paid | ongoing | reversed — quick filters
 
   const query = useCallback(
     (cursor?: string) => {
@@ -1495,6 +1708,30 @@ function RewardsPayouts() {
     }
   }, [query])
 
+  // Debounced username / name / phone / id search → set user_id filter.
+  useEffect(() => {
+    const term = userQ.trim()
+    if (!term || userID) {
+      setUserHits(null)
+      return
+    }
+    const t = window.setTimeout(() => {
+      void (async () => {
+        userSearchRef.current?.abort()
+        const ac = new AbortController()
+        userSearchRef.current = ac
+        setUserSearching(true)
+        const r = await get<{ items: Hit[] } | Hit[]>(`/v1/admin/rewards/search?q=${encodeURIComponent(term)}`, { signal: ac.signal })
+        setUserSearching(false)
+        if (r.ok) {
+          const raw = r.data as { items?: Hit[] } | Hit[]
+          setUserHits(Array.isArray(raw) ? raw : raw.items || [])
+        }
+      })()
+    }, 280)
+    return () => window.clearTimeout(t)
+  }, [userQ, userID])
+
   const loadMore = async () => {
     if (!resp?.cursor) return
     const last = more.length ? more[more.length - 1] : resp.items[resp.items.length - 1]
@@ -1512,23 +1749,106 @@ function RewardsPayouts() {
     else next.delete(k)
     setParams(next)
   }
+  const setFilters = (patch: Record<string, string>) => {
+    const next = new URLSearchParams(params)
+    for (const [k, v] of Object.entries(patch)) {
+      if (v) next.set(k, v)
+      else next.delete(k)
+    }
+    setParams(next)
+  }
+  const today = resp?.calendar.today || ''
+  const goToday = () => setFilters({ from: today, to: today, bucket: bucket || 'paid' })
+  const setBucket = (b: string) => {
+    if (b === 'paid') setFilters({ bucket: 'paid', status: 'issued', kind: 'earn' })
+    else if (b === 'ongoing') setFilters({ bucket: 'ongoing', status: 'earned', kind: 'earn' })
+    else if (b === 'claimable') setFilters({ bucket: 'claimable', status: 'claimable', kind: 'earn' })
+    else if (b === 'reversed') setFilters({ bucket: 'reversed', status: '', kind: 'reversal' })
+    else setFilters({ bucket: '', status: '', kind: '' })
+  }
+  const pickUser = (h: Hit) => {
+    setFilters({ user_id: h.id })
+    setUserQ(h.username ? `@${h.username}` : `#${h.id}`)
+    setUserHits(null)
+  }
+  const clearUser = () => {
+    setFilters({ user_id: '' })
+    setUserQ('')
+    setUserHits(null)
+  }
+  const selectedPerson = userID && resp?.people?.[userID] ? resp.people[userID] : null
   const items = useMemo(() => [...(resp?.items || []), ...more], [resp, more])
 
   return (
     <div>
       <div className="page-head">
         <h1>Payouts</h1>
-        <p>Every reward in the ledger: when the time was completed, when it was added, and the balance before and after.</p>
+        <p>Every reward in the ledger: when the time was completed, when it was added, and the balance before and after. Search by username — not only id.</p>
       </div>
       <SectionNav />
       <Card>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
+          <Button size="sm" variant={!from || from === today ? 'primary' : 'secondary'} onClick={goToday} disabled={!today}>
+            Today
+          </Button>
+          <Button size="sm" variant={bucket === 'paid' ? 'primary' : 'secondary'} onClick={() => setBucket(bucket === 'paid' ? '' : 'paid')}>
+            Paid
+          </Button>
+          <Button size="sm" variant={bucket === 'ongoing' ? 'primary' : 'secondary'} onClick={() => setBucket(bucket === 'ongoing' ? '' : 'ongoing')}>
+            Ongoing (pending add)
+          </Button>
+          <Button size="sm" variant={bucket === 'claimable' ? 'primary' : 'secondary'} onClick={() => setBucket(bucket === 'claimable' ? '' : 'claimable')}>
+            Claimable
+          </Button>
+          <Button size="sm" variant={bucket === 'reversed' ? 'primary' : 'secondary'} onClick={() => setBucket(bucket === 'reversed' ? '' : 'reversed')}>
+            Reversed
+          </Button>
+        </div>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <RangeBar from={from || resp?.calendar.today || ''} to={to || resp?.calendar.today || ''} today={resp?.calendar.today} />
+          <RangeBar from={from || today} to={to || today} today={today} />
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, position: 'relative', minWidth: 220 }}>
+            <span className="muted" style={{ fontSize: 11 }}>
+              Host (username, name, phone or id)
+            </span>
+            <input
+              className="admin-context-select"
+              value={userID && selectedPerson ? `@${selectedPerson.username || userID}` : userQ}
+              onChange={(e) => {
+                if (userID) clearUser()
+                setUserQ(e.target.value)
+              }}
+              placeholder="Search @username…"
+              style={{ width: 240 }}
+            />
+            {userSearching ? <span className="muted" style={{ fontSize: 11 }}>Searching…</span> : null}
+            {userHits && !userID ? (
+              <div style={{ position: 'absolute', top: '100%', left: 0, zIndex: 20, background: 'var(--surface, #fff)', border: '1px solid var(--line)', borderRadius: 8, minWidth: 280, maxHeight: 240, overflow: 'auto', boxShadow: '0 8px 24px rgba(0,0,0,0.12)' }}>
+                {userHits.length === 0 ? (
+                  <div className="muted" style={{ padding: 10, fontSize: 12 }}>No accounts match.</div>
+                ) : (
+                  userHits.map((h) => (
+                    <button key={h.id} type="button" onClick={() => pickUser(h)} style={{ display: 'flex', gap: 8, alignItems: 'center', width: '100%', textAlign: 'left', padding: '8px 10px', border: 0, background: 'transparent', cursor: 'pointer' }}>
+                      <Avatar url={h.avatar_url} name={displayName(h)} />
+                      <span>
+                        <strong>{displayName(h)}</strong>
+                        <span className="muted" style={{ display: 'block', fontSize: 11 }}>@{h.username} · #{h.id}</span>
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
+            {userID ? (
+              <Button size="sm" variant="ghost" onClick={clearUser}>
+                Clear host
+              </Button>
+            ) : null}
+          </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span className="muted" style={{ fontSize: 11 }}>
               Status
             </span>
-            <select className="admin-context-select" value={status} onChange={(e) => setFilter('status', e.target.value)}>
+            <select className="admin-context-select" value={status} onChange={(e) => setFilters({ status: e.target.value, bucket: '' })}>
               <option value="">All</option>
               {['issued', 'claimable', 'claimed', 'earned', 'expired', 'cancelled'].map((s) => (
                 <option key={s} value={s}>
@@ -1554,14 +1874,13 @@ function RewardsPayouts() {
             <span className="muted" style={{ fontSize: 11 }}>
               Kind
             </span>
-            <select className="admin-context-select" value={kind} onChange={(e) => setFilter('kind', e.target.value)}>
+            <select className="admin-context-select" value={kind} onChange={(e) => setFilters({ kind: e.target.value, bucket: '' })}>
               <option value="">All</option>
               <option value="earn">Earned</option>
               <option value="manual">Manual</option>
               <option value="reversal">Reversal</option>
             </select>
           </label>
-          <Field label="User id" value={userID} onChange={(e) => setFilter('user_id', e.target.value.trim())} style={{ width: 160 }} />
         </div>
         <div style={{ marginTop: 8 }}>
           <CalendarLine cal={resp?.calendar} />
@@ -2426,7 +2745,10 @@ function RewardDetailPage() {
       </Card>
       {(d.status === 'added' || d.status === 'claimed') && d.kind !== 'reversal' ? (
         <Card title="Reverse">
-          <Field label="Reason (recorded in the audit trail)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <Field label="Reason (shown to the host in notice + push, and kept in the audit trail)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>
+            The amount is taken back from their balance. They get a “Reward reversed” notification that includes this reason.
+          </p>
           <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
             <Button size="sm" variant="danger" disabled={busy || note.trim().length < 3} onClick={() => void reverse()}>
               Reverse this reward

@@ -3,7 +3,9 @@ package rewards
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/store"
@@ -180,7 +182,11 @@ func (s *Service) Reverse(ctx context.Context, actor, ledgerID int64, note strin
 	if err := s.st.BumpRewardPlatformDaily(ctx, tx, orig.RewardDay, orig.CampaignID, orig.Asset, store.RewardDailyDelta{Reversed: orig.Amount}, 0, 0); err != nil {
 		return LedgerView{}, err
 	}
+	// Notice + push so the host sees the reverse and the ops reason.
 	if err := s.st.InsertRewardOutbox(ctx, tx, s.ids(), id, ChanNotic); err != nil {
+		return LedgerView{}, err
+	}
+	if err := s.st.InsertRewardOutbox(ctx, tx, s.ids(), id, ChanPush); err != nil {
 		return LedgerView{}, err
 	}
 	if err := s.st.InsertRewardAudit(ctx, tx, s.ids(), actor, orig.CampaignID, orig.VersionID, "reward.reverse", orig.ID, map[string]any{"reversal": id, "note": note}); err != nil {
@@ -194,6 +200,90 @@ func (s *Service) Reverse(ctx context.Context, actor, ledgerID int64, note strin
 		s.wallets.BalanceMoved(orig.UserID, bal)
 	}
 	return s.view(rev), nil
+}
+
+// ReverseFilter selects non-reversed earn/manual payouts for one campaign
+// in an earned_at window (optional user ids).
+type ReverseFilter struct {
+	CampaignID int64
+	From, To   time.Time
+	UserIDs    []int64
+	Limit      int
+}
+
+// ReversePreview lists matching payouts that can still be reversed (dry-run).
+func (s *Service) ReversePreview(ctx context.Context, f ReverseFilter) ([]LedgerView, map[string]int64, error) {
+	if f.CampaignID == 0 {
+		return nil, nil, verr("campaign_id", "pick one campaign")
+	}
+	if f.Limit <= 0 || f.Limit > 500 {
+		f.Limit = 200
+	}
+	rows, err := s.st.RewardLedgerPage(ctx, store.RewardLedgerFilter{
+		CampaignID: f.CampaignID, EntryKind: EntryEarn, Status: LedIssued, From: f.From, To: f.To, Limit: f.Limit,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	// Also claimed (money already in wallet under claimed status).
+	claimed, err := s.st.RewardLedgerPage(ctx, store.RewardLedgerFilter{
+		CampaignID: f.CampaignID, EntryKind: EntryEarn, Status: LedClaimed, From: f.From, To: f.To, Limit: f.Limit,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	rows = append(rows, claimed...)
+	allow := map[int64]bool{}
+	for _, id := range f.UserIDs {
+		allow[id] = true
+	}
+	totals := map[string]int64{}
+	out := make([]LedgerView, 0, len(rows))
+	seen := map[int64]bool{}
+	for _, row := range rows {
+		if seen[row.ID] {
+			continue
+		}
+		seen[row.ID] = true
+		if len(allow) > 0 && !allow[row.UserID] {
+			continue
+		}
+		n, err := s.st.ReversalCount(ctx, s.st.Pool(), row.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if n > 0 {
+			continue
+		}
+		totals[row.Asset] += row.Amount
+		out = append(out, s.view(row))
+	}
+	return out, totals, nil
+}
+
+// ReverseBulk reverses every matching payout; each host gets notice+push with note.
+func (s *Service) ReverseBulk(ctx context.Context, actor int64, f ReverseFilter, note string) (reversed int, skipped int, errs []string, err error) {
+	note = strings.TrimSpace(note)
+	if len(note) < 3 {
+		return 0, 0, nil, verr("note", "a reason of 3..500 characters is required")
+	}
+	items, _, err := s.ReversePreview(ctx, f)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	for _, v := range items {
+		if v.ID == 0 {
+			skipped++
+			continue
+		}
+		if _, err := s.Reverse(ctx, actor, v.ID, note); err != nil {
+			skipped++
+			errs = append(errs, fmt.Sprintf("%d: %v", v.ID, err))
+			continue
+		}
+		reversed++
+	}
+	return reversed, skipped, errs, nil
 }
 
 // ResolveFinding closes a finding by hand (with the actor recorded).

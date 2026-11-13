@@ -299,6 +299,9 @@ type ConditionSnapshot struct {
 	// purchased: lifetime coins bought (system top-up + seller receive).
 	purchased   int64
 	purchasedOK bool
+	// hostLimitOpen: optional peer check for PEER_HOST_LIMIT_OPEN (set by Service).
+	// true = host-paying campaigns still have capacity; false = capped.
+	hostLimitOpen func(ctx context.Context) (bool, error)
 }
 
 type giftWindow struct {
@@ -664,6 +667,16 @@ func evalLeaf(in evalInput, n *condNode) (LeafState, error) {
 		ok, err := in.cs.faceVerified(in.ctx)
 		if err != nil {
 			return st, err
+		}
+		st.Required, st.Actual, st.Pass = true, ok, ok
+	case CondPeerHostLimitOpen:
+		ok := true
+		if in.cs.hostLimitOpen != nil {
+			var err error
+			ok, err = in.cs.hostLimitOpen(in.ctx)
+			if err != nil {
+				return st, err
+			}
 		}
 		st.Required, st.Actual, st.Pass = true, ok, ok
 	case CondPurchasedCoins:

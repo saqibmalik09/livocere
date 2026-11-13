@@ -211,6 +211,53 @@ func rewardFilter(r *http.Request, cal livetime.Calendar, now time.Time) (store.
 	return f, nil
 }
 
+func reverseFilterBody(campaignID, fromS, toS string, userIDs []string, cal livetime.Calendar) (rewards.ReverseFilter, error) {
+	f := rewards.ReverseFilter{}
+	if campaignID == "" {
+		return f, httpx.E(http.StatusBadRequest, "invalid_campaign_id", "Pick one campaign.")
+	}
+	cid, err := strconv.ParseInt(campaignID, 10, 64)
+	if err != nil || cid == 0 {
+		return f, httpx.E(http.StatusBadRequest, "invalid_campaign_id", "Invalid campaign.")
+	}
+	f.CampaignID = cid
+	now := time.Now()
+	today := cal.DayOf(now)
+	fromDay, toDay := today, today
+	if fromS != "" {
+		d, err := livetime.ParseDay(fromS)
+		if err != nil {
+			return f, httpx.E(http.StatusBadRequest, "invalid_day", "from must be YYYY-MM-DD.")
+		}
+		fromDay = d
+	}
+	if toS != "" {
+		d, err := livetime.ParseDay(toS)
+		if err != nil {
+			return f, httpx.E(http.StatusBadRequest, "invalid_day", "to must be YYYY-MM-DD.")
+		}
+		toDay = d
+	}
+	if fromS != "" || toS != "" {
+		if toDay.Before(fromDay) {
+			return f, httpx.E(http.StatusBadRequest, "invalid_day", "to must be on or after from.")
+		}
+		f.From, f.To = cal.Start(fromDay), cal.End(toDay)
+	}
+	for _, s := range userIDs {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || id == 0 {
+			continue
+		}
+		f.UserIDs = append(f.UserIDs, id)
+	}
+	return f, nil
+}
+
 // ─── admin: health / stats / payouts ─────────────────────────────────────────
 
 func (h *handlers) adminRewardHealth(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -1089,6 +1136,61 @@ func (h *handlers) adminRewardReverse(w http.ResponseWriter, r *http.Request, p 
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Reward reversed.", v)
+}
+
+func (h *handlers) adminRewardReversePreview(w http.ResponseWriter, r *http.Request, _ principal) {
+	if !h.rewardsOn(w) {
+		return
+	}
+	var req struct {
+		CampaignID string   `json:"campaign_id"`
+		From       string   `json:"from"`
+		To         string   `json:"to"`
+		UserIDs    []string `json:"user_ids"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	f, err := reverseFilterBody(req.CampaignID, req.From, req.To, req.UserIDs, h.rewards.Calendar())
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	items, totals, err := h.rewards.ReversePreview(r.Context(), f)
+	if err != nil {
+		rewardErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"items": items, "totals": totals, "count": len(items)})
+}
+
+func (h *handlers) adminRewardReverseBulk(w http.ResponseWriter, r *http.Request, p principal) {
+	if !h.rewardsOn(w) {
+		return
+	}
+	var req struct {
+		CampaignID string  `json:"campaign_id"`
+		From       string  `json:"from"`
+		To         string  `json:"to"`
+		UserIDs    []string `json:"user_ids"`
+		Note       string  `json:"note"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	f, err := reverseFilterBody(req.CampaignID, req.From, req.To, req.UserIDs, h.rewards.Calendar())
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	n, skip, errs, err := h.rewards.ReverseBulk(r.Context(), p.UserID, f, req.Note)
+	if err != nil {
+		rewardErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Bulk reverse finished.", map[string]any{"reversed": n, "skipped": skip, "errors": errs})
 }
 
 func (h *handlers) adminRewardFindings(w http.ResponseWriter, r *http.Request, _ principal) {
