@@ -21,6 +21,8 @@ export type SellerRow = {
   sent: number
   sent_count: number
   topped_up: number
+  /** Accept diamond withdraw requests from users (seller payroll). */
+  payroll_enabled: boolean
 }
 
 type SellerTotals = {
@@ -31,6 +33,8 @@ type SellerTotals = {
   send_count: number
   topped_up: number
   received: number
+  payroll_count?: number
+  payroll_total?: number
 }
 
 type SellerDetail = {
@@ -43,6 +47,7 @@ type SellerDetail = {
     min_send: number
     max_send: number
     note: string
+    payroll_enabled: boolean
   }
   totals: SellerTotals
   balance: { coins: number; diamonds: number; beans: number }
@@ -204,6 +209,7 @@ export function SellersPage() {
                   <th className="num">Sent</th>
                   <th className="num">Sends</th>
                   <th>Status</th>
+                  <th>Payroll</th>
                   <th></th>
                 </tr>
               </thead>
@@ -232,6 +238,11 @@ export function SellersPage() {
                       <td className="num">{s.sent_count.toLocaleString()}</td>
                       <td>
                         <span className={`status-pill ${s.active ? 'on' : 'off'}`}>{s.active ? 'Active' : 'Inactive'}</span>
+                      </td>
+                      <td>
+                        <span className={`status-pill ${s.payroll_enabled ? 'on' : 'off'}`}>
+                          {s.payroll_enabled ? 'On' : 'Off'}
+                        </span>
                       </td>
                       <td className="nowrap">
                         <Button size="sm" variant="secondary" onClick={() => setSelected(s)}>
@@ -318,6 +329,10 @@ function SellerDetailView({ row, manage, onBack }: { row: SellerRow; manage: boo
         <span>
           <em>Topped up</em> <strong>{(t?.topped_up ?? 0).toLocaleString()}</strong>
         </span>
+        <span>
+          <em>Withdrawals</em>{' '}
+          <strong>{(t?.payroll_total ?? 0).toLocaleString()}</strong> ({(t?.payroll_count ?? 0).toLocaleString()} approved)
+        </span>
       </div>
 
       <div className="catalog-split">
@@ -350,6 +365,7 @@ function ProfileEditor({ detail, onSaved }: { detail: SellerDetail; onSaved: () 
   const [minSend, setMinSend] = useState(String(p.min_send || 0))
   const [maxSend, setMaxSend] = useState(String(p.max_send || 0))
   const [note, setNote] = useState(p.note)
+  const [payrollEnabled, setPayrollEnabled] = useState(Boolean(p.payroll_enabled))
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
   const [ok, setOk] = useState('')
@@ -365,6 +381,7 @@ function ProfileEditor({ detail, onSaved }: { detail: SellerDetail; onSaved: () 
       min_send: Math.max(0, Math.floor(Number(minSend) || 0)),
       max_send: Math.max(0, Math.floor(Number(maxSend) || 0)),
       note: note.trim(),
+      payroll_enabled: payrollEnabled,
     })
     setSaving(false)
     if (!r.ok) {
@@ -400,6 +417,22 @@ function ProfileEditor({ detail, onSaved }: { detail: SellerDetail; onSaved: () 
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 26, cursor: 'pointer' }}>
           <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
           <span style={{ fontSize: 13, fontWeight: 600 }}>Active (can sell and appears in the app list)</span>
+        </label>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 12, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={payrollEnabled}
+            onChange={(e) => setPayrollEnabled(e.target.checked)}
+            style={{ marginTop: 3 }}
+          />
+          <span>
+            <span style={{ fontSize: 13, fontWeight: 600, display: 'block' }}>Payroll (withdraws)</span>
+            <span className="muted" style={{ fontSize: 12 }}>
+              Off by default. When on, users can send this seller a diamond withdraw (Bank / Binance / Other + account
+              number). Uses the same min/max/window as platform withdrawals. The seller pays fiat and approves or rejects
+              in the app.
+            </span>
+          </span>
         </label>
       </div>
       <div className="form-actions">

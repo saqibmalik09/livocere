@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -161,12 +163,37 @@ android {
     // Media stack for calls/live. `XANI_RTC=1` (env or gradle.properties) compiles
     // the libwebrtc + SFU client adapter from src/rtc; otherwise src/rtc-stub reports
     // calling as unavailable and the build needs no native artifacts.
-    sourceSets["main"].kotlin.srcDir(if (rtcEnabled) "src/rtc/java" else "src/rtc-stub/java")
+    sourceSets["main"].kotlin.directories.add(
+        if (rtcEnabled) "src/rtc/java" else "src/rtc-stub/java",
+    )
 
     // Dashboard launcher icon from sync-brand.ps1. A build-type source set wins
     // the resource merge over main, so the synced foreground replaces the
     // shipped one without a duplicate-resource clash; absent = shipped icon.
-    listOf("debug", "release", "benchmark").forEach { sourceSets.maybeCreate(it).res.srcDir("brand/res") }
+    listOf("debug", "release", "benchmark").forEach {
+        sourceSets.maybeCreate(it).res.directories.add("brand/res")
+    }
+
+    // Play upload keystore (android-client/keystore.properties). Required for
+    // bundleRelease — Play rejects debug-signed AABs.
+    val keystorePropsFile = rootProject.file("keystore.properties")
+    val keystoreProps = Properties()
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.reader().use { reader -> keystoreProps.load(reader) }
+    }
+    signingConfigs {
+        create("release") {
+            if (!keystorePropsFile.exists()) {
+                throw GradleException(
+                    "keystore.properties missing — Play / release signing needs the upload keystore.",
+                )
+            }
+            storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+            storePassword = keystoreProps.getProperty("storePassword")
+            keyAlias = keystoreProps.getProperty("keyAlias")
+            keyPassword = keystoreProps.getProperty("keyPassword")
+        }
+    }
 
     buildTypes {
         debug {
@@ -201,9 +228,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Installable release APK for sideload/share. Swap to a Play upload
-            // keystore before store submission (keystore.properties + signingConfigs.release).
-            signingConfig = signingConfigs.getByName("debug")
+            // Play Console + release.bat: upload keystore from keystore.properties.
+            signingConfig = signingConfigs.getByName("release")
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdRelease\"")
             buildConfigField("String", "SNAP_API_TOKEN", "\"$snapReleaseToken\"")
         }

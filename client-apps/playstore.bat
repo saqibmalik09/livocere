@@ -18,7 +18,10 @@ if not exist "%~dp0android-client\keystore.properties" (
   exit /b 1
 )
 
-rem Home-screen name and icon follow Settings / Branding on each build.
+rem Apply ../brand.env into gradle.properties (APP_ID / API), then pull
+rem home-screen name + icon from that brand's dashboard.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0android-client\apply-brand.ps1"
+if errorlevel 1 exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0android-client\sync-brand.ps1"
 
 call gradlew.bat :app:bundleRelease -PAPP_VERSION=%VERSION%
