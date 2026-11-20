@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,8 +42,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.ApiResponse
+import app.xani.core.net.ApplicationFormData
 import app.xani.core.net.AuthState
 import app.xani.core.net.CodeInfoData
 import app.xani.core.net.FormFieldData
@@ -219,7 +223,9 @@ private fun MineTab(copy: Copy, joinPrefill: String, joinPrefillRole: String, on
         codes = runFeature(emptyList()) { Xani.roles.myCodes().value ?: emptyList() }
     }
 
-    LazyColumn(Modifier.fillMaxSize()) {
+    // imePadding: the join / face / Apply block sits at the bottom — without
+    // it the keyboard (and tall face gate) covers Apply with nothing to scroll.
+    LazyColumn(Modifier.fillMaxSize().imePadding()) {
         when {
             failed -> item(key = "failed") { Failed(copy) { reloadKey++ } }
             memberships == null -> item(key = "loading") { Loading() }
@@ -393,6 +399,11 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
     var form by remember { mutableStateOf<List<FormFieldData>?>(null) }
     val answers = remember { mutableStateMapOf<String, String>() }
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    // Face verification gate: the role's form says whether it is required;
+    // the server enforces it again on apply (error code "face_required").
+    var faceRequired by remember { mutableStateOf(false) }
+    var faceVerified by remember { mutableStateOf(false) }
+    var showFaceVerify by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // A tapped referral link lands here with the code (and often the role) known.
@@ -427,8 +438,17 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
         form = null
         answers.clear()
         fieldErrors = emptyMap()
+        faceRequired = false
         if (roleSlug.isEmpty()) return@LaunchedEffect
-        form = runFeature(emptyList()) { Xani.roles.applicationForm(roleSlug).value?.fields ?: emptyList() }
+        val fd = runFeature(null as ApplicationFormData?) { Xani.roles.applicationForm(roleSlug).value }
+        form = fd?.fields ?: emptyList()
+        faceRequired = fd?.faceRequired == true
+        if (faceRequired && !faceVerified) {
+            faceVerified = runFeature(false) {
+                val s = Xani.face.status().value
+                s?.faceVerified == true || s?.status == "verified"
+            }
+        }
     }
 
     Column(Modifier.fillMaxWidth().padding(rdp(18)).padding(top = rdp(6))) {
@@ -491,10 +511,17 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
                 imeAction = ImeAction.Done,
                 maxChars = 300,
             )
+            // The face check is its own step with its own button — opening the
+            // camera off the Apply tap read as "Apply failed". Apply stays
+            // disabled until the check passes.
+            if (faceRequired) {
+                Spacer(Modifier.height(rdp(12)))
+                FaceGateCard(copy, faceVerified) { showFaceVerify = true }
+            }
             Spacer(Modifier.height(rdp(12)))
             PrimaryCta(
                 text = copy.t(Copy.RolesApply),
-                enabled = !busy && roleSlug.isNotEmpty() && fields != null,
+                enabled = !busy && roleSlug.isNotEmpty() && fields != null && (!faceRequired || faceVerified),
                 loading = busy,
                 onClick = {
                     val local = validateAnswers(copy, fields.orEmpty(), answers)
@@ -511,6 +538,15 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
                         }
                         busy = false
                         if (r == null || !r.ok) {
+                            // The server is the authority: an un-verified face
+                            // bounces here even if the form said otherwise.
+                            // Surface the step instead of springing the camera.
+                            if (r?.code == "face_required") {
+                                faceRequired = true
+                                faceVerified = false
+                                error = r.message
+                                return@launch
+                            }
                             error = r?.message ?: copy.t(Copy.RolesLoadFailed)
                             if (r != null && r.fields.isNotEmpty()) fieldErrors = r.fields
                             return@launch
@@ -522,6 +558,64 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
                     }
                 },
             )
+        }
+    }
+    if (showFaceVerify) {
+        // Full-screen capture flow on top of the join form; verifying flips
+        // the local flag so Apply unlocks.
+        Dialog(
+            onDismissRequest = { showFaceVerify = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            FaceVerifyScreen(copy) { verified ->
+                showFaceVerify = false
+                if (verified) faceVerified = true
+            }
+        }
+    }
+}
+
+/**
+ * The face-check step of a gated application, drawn above the Apply button:
+ * a titled card with its own Verify button, flipping to a green verified
+ * state once the check passes.
+ */
+@Composable
+private fun FaceGateCard(copy: Copy, verified: Boolean, onVerify: () -> Unit) {
+    val shape = RoundedCornerShape(rdp(12))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(ProfileTokens.Bg2)
+            .border(rdp(1), if (verified) ProfileTokens.Ok else ProfileTokens.Hairline, shape)
+            .padding(horizontal = rdp(14), vertical = rdp(12)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(6))) {
+                XaniText(copy.t(Copy.FaceTitle), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13f)
+                if (verified) ProfileIco.Verified(rdp(15))
+            }
+            XaniText(
+                if (verified) copy.t(Copy.FaceGateNext) else copy.t(Copy.FaceGateHint),
+                Type.Caption,
+                color = if (verified) ProfileTokens.Ok else ProfileTokens.Sub,
+                fontSizeOverride = 12f,
+                modifier = Modifier.padding(top = rdp(2)),
+            )
+        }
+        if (!verified) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(17)))
+                    .background(ProfileTokens.Accent)
+                    .pressable(onClick = onVerify)
+                    .padding(horizontal = rdp(14), vertical = rdp(9)),
+            ) {
+                XaniText(copy.t(Copy.FaceVerifyCta), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+            }
         }
     }
 }

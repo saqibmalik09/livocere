@@ -16,18 +16,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import app.xani.core.media.AnimatedRemoteImage
 import app.xani.core.net.LevelData
+import app.xani.core.net.LiveFeed
 import app.xani.core.net.MediaConfig
+import app.xani.core.net.WearEvent
 import app.xani.feature.gift.LottieLoader
 import app.xani.feature.gift.SvgaLoader
 import app.xani.feature.gift.SvgaPlayer
 import app.xani.feature.gift.SvgaPlayerState
+import app.xani.feature.profile.ProfileStore
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.animateLottieCompositionAsState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 
 /**
@@ -71,24 +78,58 @@ object FrameStore {
     val entranceWearFlow: StateFlow<EntranceWear?> = _entranceWear.asStateFlow()
 
     private var prefs: SharedPreferences? = null
+    private var listening = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** One cheap SharedPreferences read at process start; safe to call twice. */
     fun attach(context: Context) {
-        if (prefs != null) return
-        val p = context.applicationContext.getSharedPreferences("xani.worn", Context.MODE_PRIVATE)
-        prefs = p
-        val keys = loadEntranceKeys(p)
-        _entranceAssets.value = keys
-        _entranceWear.value = loadWear(p)
-        // What the network taught this session already wins over the disk copy.
-        // An entry asset saved into the frame slot is not a frame.
-        _frames.update { fresh ->
-            val loaded = load(p, "frames").mapValues { (_, f) ->
-                if (f.url.isNotEmpty() && f.url in keys) Frame("", "") else f
+        if (prefs == null) {
+            val p = context.applicationContext.getSharedPreferences("xani.worn", Context.MODE_PRIVATE)
+            prefs = p
+            val keys = loadEntranceKeys(p)
+            _entranceAssets.value = keys
+            _entranceWear.value = loadWear(p)
+            // What the network taught this session already wins over the disk copy.
+            // An entry asset saved into the frame slot is not a frame.
+            _frames.update { fresh ->
+                val loaded = load(p, "frames").mapValues { (_, f) ->
+                    if (f.url.isNotEmpty() && f.url in keys) Frame("", "") else f
+                }
+                loaded + fresh
             }
-            loaded + fresh
+            _badges.update { fresh -> load(p, "badges") + fresh }
         }
-        _badges.update { fresh -> load(p, "badges") + fresh }
+        listenWear()
+    }
+
+    /** Dashboard expire/revoke and self activate/park land here while signed in. */
+    private fun listenWear() {
+        if (listening) return
+        listening = true
+        scope.launch {
+            LiveFeed.wear.collect { applyWear(it) }
+        }
+    }
+
+    /** Apply a server wear snapshot; empty urls clear the matching slot. */
+    fun applyWear(ev: WearEvent) {
+        val id = ev.userId.takeIf { it > 0L } ?: ProfileStore.currentUserId
+        if (id == 0L) return
+        if (ev.entranceUrl.isNotEmpty()) noteEntrances(listOf(ev.entranceUrl))
+        learn(id, ev.frameUrl, ev.frameMime)
+        learnBadge(id, ev.badgeUrl, ev.badgeMime)
+        if (id == ProfileStore.currentUserId) {
+            setEntranceWear(
+                if (ev.entranceUrl.isEmpty()) null
+                else EntranceWear(
+                    url = ev.entranceUrl,
+                    mime = ev.entranceMime,
+                    durationMs = ev.entranceMs,
+                    soundKey = ev.entranceSound,
+                    serverAnnounced = false,
+                ),
+            )
+        }
     }
 
     /** True when [url] is an entrance effect, so a profile ring must not draw it. */

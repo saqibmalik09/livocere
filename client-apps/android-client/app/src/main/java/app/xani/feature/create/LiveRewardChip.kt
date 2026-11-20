@@ -44,7 +44,7 @@ import kotlinx.coroutines.delay
 internal fun rememberRewardEligibility(isVideo: Boolean, live: Boolean): RewardEligibility? {
     var el by remember { mutableStateOf<RewardEligibility?>(null) }
     var key by remember { mutableStateOf(0) }
-    LaunchedEffect(isVideo, key) {
+    LaunchedEffect(isVideo, live, key) {
         val r = Xani.rewards.eligibility(role = "host", mode = if (isVideo) "video" else "audio")
         r.value?.let { el = it }
     }
@@ -70,10 +70,13 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
     if (!el.enabled || el.campaigns.isEmpty()) return
     val next = el.next
     val (tint, text) = when {
+        // remaining_ms is period progress left (earlier lives today already
+        // counted); next_threshold_ms is the rung itself and would restart
+        // the copy at "60m" after a 40m session.
         next != null -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligible) + " · " + copy.t(
             Copy.RewardsEligibleNext,
             "amt" to "${next.nextAmount} ${next.nextAsset}",
-            "t" to fmtShort(next.nextThresholdMs),
+            "t" to fmtShort(next.remainingMs.coerceAtLeast(0L).let { if (it > 0L) it else next.nextThresholdMs }),
         )
         el.campaigns.all { it.complete } -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligibleDone)
         else -> {
@@ -102,18 +105,29 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
 
 /**
  * HUD line beside the clock while live: "100 coins in 12:30" counting down
- * on the verified figure, or "100 coins earned" once the ledger says so.
+ * on the period remaining the server projected, or "100 coins earned" once
+ * that hits zero. [roomVerifiedMs] is this seat's clock only — it must not
+ * be subtracted from period [RewardCampaignStatus.verifiedMs] (a reopen
+ * starts the seat at 0 and would put the full threshold back on screen).
  */
-internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long): String? {
+internal fun rewardHudText(
+    copy: Copy,
+    el: RewardEligibility?,
+    @Suppress("UNUSED_PARAMETER") roomVerifiedMs: Long = 0L,
+    nowMs: Long = System.currentTimeMillis(),
+): String? {
     el ?: return null
     if (!el.enabled) return null
     val next = el.next ?: return null
     val amt = "${next.nextAmount} ${next.nextAsset}"
-    // Progress is measured on the server's period total, not this session:
-    // remaining = next threshold − verified so far in the period, advanced
-    // locally by what the HUD clock gained since the projection landed.
-    val gained = (verifiedMs - next.verifiedMs).coerceAtLeast(0L)
-    val remaining = (next.remainingMs - gained).coerceAtLeast(0L)
+    // Period remaining at computed_at, advanced while the server is still
+    // counting this seat — never from this room's verified clock.
+    val age = if (el.counting && next.computedAtMs > 0L) {
+        (nowMs - next.computedAtMs).coerceAtLeast(0L)
+    } else {
+        0L
+    }
+    val remaining = (next.remainingMs - age).coerceAtLeast(0L)
     return if (remaining == 0L) copy.t(Copy.RewardsHudEarned, "amt" to amt)
     else copy.t(Copy.RewardsHudNext, "amt" to amt, "t" to fmtCountdown(remaining))
 }

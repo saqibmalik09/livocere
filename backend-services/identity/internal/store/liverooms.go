@@ -199,3 +199,27 @@ func (s *Store) UserCountries(ctx context.Context, ids []int64) (map[int64]strin
 	}
 	return out, rows.Err()
 }
+
+// UserGenders maps user id → profiles.gender code (0 unset · 1 male · 2 female · 3 prefer_not).
+// One read per page, same batch shape as [UserCountries].
+func (s *Store) UserGenders(ctx context.Context, ids []int64) (map[int64]int16, error) {
+	out := make(map[int64]int16, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT user_id, coalesce(gender,0) FROM profiles WHERE user_id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var g int16
+		if err := rows.Scan(&id, &g); err != nil {
+			return nil, err
+		}
+		out[id] = g
+	}
+	return out, rows.Err()
+}

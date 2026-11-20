@@ -294,7 +294,6 @@ fun HomeScreen(
                     loaded = directory.loaded,
                     onOpen = openLive,
                     onRanking = { leaderboardKind = "senders"; overlay = HomeOverlay.Leaderboard },
-                    onRankingCouples = { leaderboardKind = "couples"; overlay = HomeOverlay.Leaderboard },
                     onMall = { overlay = HomeOverlay.Mall },
                     onSearch = { overlay = HomeOverlay.Search },
                     homeCountryIso = homeCountryIso,

@@ -885,7 +885,11 @@ internal fun LiveViewerScreen(
                             border = if (micOn) Color(0x6634D399) else Color(0x66EF4444),
                             onClick = { LiveSession.toggleMute() },
                         ) {
-                            RoyalIcon(R.drawable.royal_icon_speaker, rdp(22), alpha = if (micOn) 1f else 0.35f)
+                            CreateIco.Mic(
+                                if (micOn) Color.White else Color.White.copy(alpha = 0.55f),
+                                rdp(18),
+                                off = !micOn,
+                            )
                         }
                         // The camera button appears only while the host allows
                         // co-host cameras; off by default — turning it on is my

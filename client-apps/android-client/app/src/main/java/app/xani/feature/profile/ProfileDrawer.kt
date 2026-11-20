@@ -242,6 +242,28 @@ internal fun ProfileDrawer(
                 DrawerRow(copy.t(Copy.ProfileTxnHistory), onClick = { onAction("txn") }) {
                     ProfileIco.Receipt(DrawerChrome.Gold, rdp(18))
                 }
+                // Face verification for the account itself (not tied to any
+                // role): one cheap status read labels the row. Shown while the
+                // engine is on, or whenever the account already has a record,
+                // so a verified host still sees their badge status if the
+                // feature is later paused.
+                var face by remember { androidx.compose.runtime.mutableStateOf<app.xani.core.net.FaceStatusData?>(null) }
+                LaunchedEffect(Unit) { face = Xani.face.status().value }
+                face?.let { f ->
+                    if (f.enabled || f.status != "none") {
+                        val (label, _) = faceStatusLabel(copy, f)
+                        val ok = f.faceVerified || f.status == "verified"
+                        DrawerRow(
+                            copy.t(Copy.FaceTitle),
+                            label,
+                            iconBg = if (ok) ProfileTokens.Ok.copy(alpha = 0.12f) else DrawerChrome.Well,
+                            onClick = { onAction("face") },
+                        ) {
+                            if (ok) ProfileIco.Verified(rdp(20))
+                            else ProfileIco.Face(DrawerChrome.Ink)
+                        }
+                    }
+                }
                 // Paid chat & calls: one cached read; the row exists only while
                 // the console has the feature on.
                 var paidOn by remember { androidx.compose.runtime.mutableStateOf(app.xani.feature.paid.PaidContactGate.overview.value?.enabled == true) }

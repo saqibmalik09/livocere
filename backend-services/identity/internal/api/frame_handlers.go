@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -192,6 +194,7 @@ func (h *handlers) frameActivate(w http.ResponseWriter, r *http.Request, p princ
 		}
 		return
 	}
+	h.publishWear(r.Context(), p.UserID)
 	httpx.WriteJSON(w, http.StatusOK, "Activated.", frameView(f, time.Now()))
 }
 
@@ -213,6 +216,7 @@ func (h *handlers) frameDeactivate(w http.ResponseWriter, r *http.Request, p pri
 		httpx.WriteError(w, err)
 		return
 	}
+	h.publishWear(r.Context(), p.UserID)
 	httpx.WriteJSON(w, http.StatusOK, "Deactivated.", frameView(f, time.Now()))
 }
 
@@ -253,6 +257,7 @@ func (h *handlers) adminAssignFrame(w http.ResponseWriter, r *http.Request, _ pr
 		httpx.WriteError(w, err)
 		return
 	}
+	h.publishWear(r.Context(), userID)
 	httpx.WriteJSON(w, http.StatusCreated, "Assigned.", frameView(f, time.Now()))
 }
 
@@ -300,6 +305,7 @@ func (h *handlers) adminFramePurchaseExpire(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, err)
 		return
 	}
+	h.publishWear(r.Context(), f.UserID)
 	httpx.WriteJSON(w, http.StatusOK, "Expired.", frameView(f, time.Now()))
 }
 
@@ -309,6 +315,8 @@ func (h *handlers) adminFramePurchaseRevoke(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, err)
 		return
 	}
+	// Need the owner before the row is deleted so we can push a wear clear.
+	prev, _ := h.store.GetUserFrame(r.Context(), id)
 	if err := h.store.RevokeUserFrame(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "That purchase is gone."))
@@ -317,5 +325,36 @@ func (h *handlers) adminFramePurchaseRevoke(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, err)
 		return
 	}
+	if prev.UserID > 0 {
+		h.publishWear(r.Context(), prev.UserID)
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Revoked.", map[string]any{})
+}
+
+// publishWear pushes the account's current worn frame/badge/entrance onto their
+// stream. Empty keys clear a stale ring on every device at once.
+func (h *handlers) publishWear(ctx context.Context, userID int64) {
+	if h.hub == nil || userID < 1 {
+		return
+	}
+	worn, err := h.store.ActiveItems(ctx, []int64{userID})
+	if err != nil {
+		return
+	}
+	kinds := worn[userID]
+	frame, badge, entrance := kinds["frame"], kinds["badge"], kinds["entrance"]
+	h.hub.Publish(userID, live.Event{
+		Kind: live.KindWear,
+		Data: map[string]any{
+			"user_id":        strconv.FormatInt(userID, 10),
+			"frame_url":      frame.AssetKey,
+			"frame_mime":     frame.AssetMime,
+			"badge_url":      badge.AssetKey,
+			"badge_mime":     badge.AssetMime,
+			"entrance_url":   entrance.AssetKey,
+			"entrance_mime":  entrance.AssetMime,
+			"entrance_ms":    entrance.DurationMs,
+			"entrance_sound": entrance.SoundKey,
+		},
+	})
 }

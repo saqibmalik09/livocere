@@ -441,6 +441,7 @@ type HostBrief struct {
 	FullName  string `json:"full_name"`
 	AvatarURL string `json:"avatar_url,omitempty"`
 	Country   string `json:"country,omitempty"` // ISO-2
+	Gender    string `json:"gender,omitempty"`  // "" | male | female | prefer_not
 	// FrameURL/FrameMime: the avatar frame the host is wearing (key or
 	// absolute; the client resolves keys like it does avatar_url).
 	FrameURL  string `json:"frame_url,omitempty"`
@@ -540,6 +541,9 @@ type Person struct {
 	// Additive and optional: older clients ignore it, an empty value is simply
 	// no flag — never a placeholder.
 	Country string `json:"country,omitempty"`
+	// Gender: "" | male | female | prefer_not. Empty / prefer_not draw nothing
+	// on the live user sheet next to the flag.
+	Gender string `json:"gender,omitempty"`
 	// Role: host | guest | viewer.
 	Role       string `json:"role"`
 	JoinedAtMs int64  `json:"joined_at_ms,omitempty"`
@@ -1481,8 +1485,15 @@ func sortDirectory(rooms []*room) {
 // newest. The caller becomes a directory watcher for watcherTTL and receives
 // live_directory frames as rooms start, end, or their audience moves.
 func (s *Service) Open(ctx context.Context, user int64, limit int) []RoomView {
-	if limit <= 0 || limit > 100 {
+	// Ceiling matches AdminRooms (500). The app asks for 300 so Popular /
+	// Party see the same set the console lists; a silent 100-cap used to
+	// hide the quieter rooms (audio/Party especially) once video filled it.
+	// Overshoot clamps to the ceiling (not back to the default): a client
+	// that asks for more than this process allows still gets the full page.
+	if limit <= 0 {
 		limit = 50
+	} else if limit > 500 {
+		limit = 500
 	}
 	s.watch(user)
 	s.mu.RLock()
@@ -1958,6 +1969,10 @@ func (s *Service) clearHostOpenRoom(ctx context.Context, host, roomID int64) err
 		return s.st.CloseRoomSeatSessionsTx(ctx, db, roomID, now)
 	})
 	if err == nil {
+		// Same hint as a normal end: the closed seat must enter the reward
+		// snapshot before the next Open, or the HUD restarts from the full
+		// threshold when the host goes live again.
+		s.rewardHint(host)
 		return nil
 	}
 	slog.Error("live: ledger close failed; force-clearing host room", "host", host, "room", roomID, "err", err)
@@ -2584,19 +2599,25 @@ func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[i
 	if err != nil {
 		return nil, err
 	}
-	// Country rides alongside the author read, exactly as the host brief does
-	// (hostBriefs). One batched lookup for the ids we did not already have
-	// cached, not a read per person; the result is kept in r.briefs with the
-	// rest of the brief, so a card tap or chat line reuses it.
+	// Country / gender ride alongside the author read, exactly as the host
+	// brief does (hostBriefs). One batched lookup each for the ids we did not
+	// already have cached — not a read per person; kept in r.briefs so a card
+	// tap or chat line reuses them.
 	countries, err := s.st.UserCountries(ctx, missing)
 	if err != nil {
 		slog.Warn("live: people countries", "err", err)
 		countries = map[int64]string{}
 	}
+	genders, err := s.st.UserGenders(ctx, missing)
+	if err != nil {
+		slog.Warn("live: people genders", "err", err)
+		genders = map[int64]int16{}
+	}
 	r.bmu.Lock()
 	for _, id := range missing {
 		p := s.personFrom(ctx, id, authors[id])
 		p.Country = strings.ToUpper(strings.TrimSpace(countries[id]))
+		p.Gender = genderWire(genders[id])
 		out[id] = p
 		if len(r.briefs) < maxChatBriefs {
 			r.briefs[id] = p
@@ -2626,7 +2647,7 @@ func (s *Service) levelsOf(ctx context.Context, sent, received int64) (*levels.V
 func hostPerson(h HostBrief) Person {
 	return Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
 		FrameURL: h.FrameURL, FrameMime: h.FrameMime, BadgeURL: h.BadgeURL, BadgeMime: h.BadgeMime,
-		SenderLevel: h.SenderLevel, ReceiverLevel: h.ReceiverLevel, Country: h.Country}
+		SenderLevel: h.SenderLevel, ReceiverLevel: h.ReceiverLevel, Country: h.Country, Gender: h.Gender}
 }
 
 // levelsMoved is called after a gift applied: the two people involved may
@@ -2672,6 +2693,11 @@ func (s *Service) hostBriefs(ctx context.Context, ids []int64) map[int64]HostBri
 		slog.Warn("live: host countries", "err", err)
 		countries = map[int64]string{}
 	}
+	genders, err := s.st.UserGenders(ctx, ids)
+	if err != nil {
+		slog.Warn("live: host genders", "err", err)
+		genders = map[int64]int16{}
+	}
 	for _, id := range ids {
 		a := authors[id]
 		b := HostBrief{
@@ -2679,11 +2705,27 @@ func (s *Service) hostBriefs(ctx context.Context, ids []int64) map[int64]HostBri
 			FrameURL: a.FrameKey, FrameMime: a.FrameMime,
 			BadgeURL: a.BadgeKey, BadgeMime: a.BadgeMime,
 			Country: strings.ToUpper(strings.TrimSpace(countries[id])),
+			Gender:  genderWire(genders[id]),
 		}
 		b.SenderLevel, b.ReceiverLevel = s.levelsOf(ctx, a.SentCoins, a.ReceivedCoins)
 		out[id] = b
 	}
 	return out
+}
+
+// genderWire maps profiles.gender codes to the same strings the profile API
+// already ships (male | female | prefer_not). Unset stays empty.
+func genderWire(code int16) string {
+	switch code {
+	case store.GenderMale:
+		return "male"
+	case store.GenderFemale:
+		return "female"
+	case store.GenderPreferNot:
+		return "prefer_not"
+	default:
+		return ""
+	}
 }
 
 // sanitizeTint accepts #RRGGBB / #AARRGGBB only.

@@ -427,6 +427,10 @@ data class LivePersonData(
     val receiverLevel: LevelData? = null,
     /** One of the host's moderators. */
     val mod: Boolean = false,
+    /** ISO-3166 alpha-2 for the flag next to the name; empty = none. */
+    val country: String = "",
+    /** "" | male | female | prefer_not — prefer_not / empty draw nothing. */
+    val gender: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LivePersonData(
@@ -443,6 +447,8 @@ data class LivePersonData(
             senderLevel = LevelData.fromOrNull(json.obj("sender_level")),
             receiverLevel = LevelData.fromOrNull(json.obj("receiver_level")),
             mod = json.bool("mod"),
+            country = json.str("country"),
+            gender = json.str("gender"),
         )
     }
 }

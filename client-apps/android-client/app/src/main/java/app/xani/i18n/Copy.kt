@@ -300,6 +300,8 @@ class Copy(private val lang: String) {
         const val WithdrawOpenDay = "withdraw.open_day"
         const val WithdrawNoMethods = "withdraw.no_methods"
         const val WithdrawPickMethod = "withdraw.pick_method"
+        const val WithdrawViaSeller = "withdraw.via_seller"
+        const val WithdrawViaSellerSub = "withdraw.via_seller_sub"
         const val WithdrawAccountTitle = "withdraw.account_title"
         const val WithdrawAmount = "withdraw.amount"
         const val WithdrawSubmit = "withdraw.submit"
@@ -385,6 +387,7 @@ class Copy(private val lang: String) {
         const val SellerListTitle = "seller.list_title"
         const val SellerListEmpty = "seller.list_empty"
         const val SellerListOff = "seller.list_off"
+        const val SellerPayrollListEmpty = "seller.payroll_list_empty"
         const val SellerTabSellers = "seller.tab_sellers"
         const val SellerTabMyRequests = "seller.tab_my_requests"
         const val SellerTabDisputes = "seller.tab_disputes"
@@ -412,6 +415,29 @@ class Copy(private val lang: String) {
         const val SellerStatusOpen = "seller.status_open"
         const val SellerStatusResolved = "seller.status_resolved"
         const val SellerStatusDismissed = "seller.status_dismissed"
+        const val SellerPayrollBtn = "seller.payroll_btn"
+        const val SellerPayrollTitle = "seller.payroll_title"
+        const val SellerPayrollDone = "seller.payroll_done"
+        const val SellerPayrollTab = "seller.tab_payroll"
+        const val SellerPayrollChannel = "seller.payroll_channel"
+        const val SellerPayrollBank = "seller.payroll_bank"
+        const val SellerPayrollBinance = "seller.payroll_binance"
+        const val SellerPayrollOther = "seller.payroll_other"
+        const val SellerPayrollMethodName = "seller.payroll_method_name"
+        const val SellerPayrollMethodHint = "seller.payroll_method_hint"
+        const val SellerPayrollAccountNo = "seller.payroll_account_no"
+        const val SellerPayrollAccountHint = "seller.payroll_account_hint"
+        const val SellerPayrollNeedMethod = "seller.payroll_need_method"
+        const val SellerPayrollNeedAccount = "seller.payroll_need_account"
+        const val SellerPayrollEmpty = "seller.payroll_empty"
+        const val SellerPayrollApprove = "seller.payroll_approve"
+        const val SellerPayrollNeedShot = "seller.payroll_need_shot"
+        const val SellerPayrollPayProof = "seller.payroll_pay_proof"
+        const val SellerPayrollWindowClosed = "seller.payroll_window_closed"
+        const val SellerPayrollLimits = "seller.payroll_limits"
+        const val SellerPayrollOpen = "seller.payroll_open"
+        const val SellerPayrollTotal = "seller.payroll_total"
+        const val SellerPayrollCount = "seller.payroll_count"
 
         // Transfers (user → user, rule-gated)
         const val TransferTitle = "transfer.title"
@@ -1458,6 +1484,61 @@ class Copy(private val lang: String) {
         const val InboxMessenger = "inbox.messenger"
         const val InboxSms = "inbox.sms"
         const val InboxLink = "inbox.link"
+        // Face verification capture + outcomes.
+        const val FaceTitle = "face.title"
+        const val FaceIntro = "face.intro"
+        const val FaceHintCenter = "face.hint_center"
+        const val FaceHintCloser = "face.hint_closer"
+        const val FaceHintBack = "face.hint_back"
+        const val FaceHintLight = "face.hint_light"
+        const val FaceHintStill = "face.hint_still"
+        const val FaceHintOne = "face.hint_one"
+        const val FaceHintFront = "face.hint_front"
+        const val FaceTurnLeft = "face.turn_left"
+        const val FaceTurnRight = "face.turn_right"
+        const val FaceCapture = "face.capture"
+        const val FaceChecking = "face.checking"
+        const val FaceOkVerified = "face.ok_verified"
+        const val FacePendingMsg = "face.pending_msg"
+        const val FaceReviewMsg = "face.review_msg"
+        const val FaceDuplicateMsg = "face.duplicate_msg"
+        // Status screen's friendlier wording for the duplicate state: explains
+        // the per-face account limit and that re-verifying re-checks it.
+        const val FaceDuplicateRetryHint = "face.duplicate_retry_hint"
+        const val FaceRecheckCta = "face.recheck_cta"
+        // Dynamic duplicate wording when the server sent the live numbers:
+        // {limit} allowed per face, {used} taken, {remaining} free.
+        const val FaceDuplicateLimitHint = "face.duplicate_limit_hint"
+        const val FaceDuplicateFullHint = "face.duplicate_full_hint"
+        const val FaceStatusCanRetry = "face.status_can_retry"
+        const val FaceMismatchMsg = "face.mismatch_msg"
+        const val FaceSpoofMsg = "face.spoof_msg"
+        const val FaceQualityMsg = "face.quality_msg"
+        const val FaceChallengeFailMsg = "face.challenge_fail_msg"
+        const val FaceErrorMsg = "face.error_msg"
+        const val FaceRequiredMsg = "face.required_msg"
+        const val FaceRetry = "face.retry"
+        const val FaceClose = "face.close"
+        const val FaceContinue = "face.continue"
+        const val FaceVerifyCta = "face.verify_cta"
+        const val FaceGateHint = "face.gate_hint"
+        /** Shown on the role gate after a successful check — points at Apply. */
+        const val FaceGateNext = "face.gate_next"
+        const val FacePermMsg = "face.perm_msg"
+        const val FacePermGrant = "face.perm_grant"
+        const val FacePermSettings = "face.perm_settings"
+        // Account-level face verification (hamburger menu), independent of roles.
+        const val FaceStatusNone = "face.status_none"
+        const val FaceStatusPending = "face.status_pending"
+        const val FaceStatusReview = "face.status_review"
+        const val FaceStatusDuplicate = "face.status_duplicate"
+        const val FaceStatusRejected = "face.status_rejected"
+        const val FaceStatusOff = "face.status_off"
+        const val FaceStandaloneIntro = "face.standalone_intro"
+        const val FaceVerifiedHint = "face.verified_hint"
+        const val FaceRejectedHint = "face.rejected_hint"
+        const val FaceOffHint = "face.off_hint"
+
         const val InboxFacebook = "inbox.facebook"
         const val InboxWriteMsg = "inbox.write_msg"
         const val InboxYourReactions = "inbox.your_reactions"
@@ -1895,6 +1976,8 @@ private val En = mapOf(
     Copy.WithdrawOpenDay to "Open on the {from} of each month",
     Copy.WithdrawNoMethods to "No payment methods are available in your country yet.",
     Copy.WithdrawPickMethod to "Choose how you want to be paid",
+    Copy.WithdrawViaSeller to "Withdraw via a seller",
+    Copy.WithdrawViaSellerSub to "Choose an allowed seller to pay you. Same diamond limits as official withdraw.",
     Copy.WithdrawAccountTitle to "Account holder name",
     Copy.WithdrawAmount to "Diamonds to withdraw",
     Copy.WithdrawSubmit to "Submit request",
@@ -2060,6 +2143,7 @@ private val En = mapOf(
     Copy.SellerListTitle to "Coin sellers",
     Copy.SellerListEmpty to "No sellers are available right now.",
     Copy.SellerListOff to "Coin sellers are not enabled.",
+    Copy.SellerPayrollListEmpty to "No sellers are taking withdraws right now.",
     Copy.SellerTabSellers to "Sellers",
     Copy.SellerTabMyRequests to "My requests",
     Copy.SellerTabDisputes to "Disputes",
@@ -2087,6 +2171,29 @@ private val En = mapOf(
     Copy.SellerStatusOpen to "Open",
     Copy.SellerStatusDismissed to "Dismissed",
     Copy.SellerStatusResolved to "Resolved",
+    Copy.SellerPayrollBtn to "Withdraw",
+    Copy.SellerPayrollTitle to "Withdraw via @{name}",
+    Copy.SellerPayrollDone to "Withdraw sent. The seller will review it.",
+    Copy.SellerPayrollTab to "Withdrawals",
+    Copy.SellerPayrollChannel to "Payment method",
+    Copy.SellerPayrollBank to "Bank",
+    Copy.SellerPayrollBinance to "Binance",
+    Copy.SellerPayrollOther to "Other",
+    Copy.SellerPayrollMethodName to "Method name",
+    Copy.SellerPayrollMethodHint to "e.g. HBL, JazzCash, USDT TRC20",
+    Copy.SellerPayrollAccountNo to "Account number",
+    Copy.SellerPayrollAccountHint to "Account, IBAN, or wallet address",
+    Copy.SellerPayrollNeedMethod to "Enter the payment method name.",
+    Copy.SellerPayrollNeedAccount to "Enter the account number.",
+    Copy.SellerPayrollEmpty to "No withdraws yet.",
+    Copy.SellerPayrollApprove to "Confirm paid",
+    Copy.SellerPayrollNeedShot to "Attach a screenshot of the payment to approve.",
+    Copy.SellerPayrollPayProof to "Payment screenshot",
+    Copy.SellerPayrollWindowClosed to "Withdrawals are closed right now.",
+    Copy.SellerPayrollLimits to "{min} – {max} diamonds",
+    Copy.SellerPayrollOpen to "Open",
+    Copy.SellerPayrollTotal to "Withdrawals",
+    Copy.SellerPayrollCount to "{n} approved",
     Copy.TxnBy to "by {name}",
     Copy.TxnWith to "with {name}",
     Copy.LiveSaySomething to "Say something…",
@@ -2507,7 +2614,7 @@ private val En = mapOf(
     Copy.InboxTitle to "Inbox",
     Copy.InboxBody to "Chats, notifications, and activity arrive next.",
     Copy.ProfileCopy to "Copy",
-    Copy.ProfileVerified to "Verified",
+    Copy.ProfileVerified to "Face verification",
     Copy.ProfileFollowing to "Following",
     Copy.ProfileFollowers to "Followers",
     Copy.ProfileVisitors to "Visitors",
@@ -3005,6 +3112,53 @@ private val En = mapOf(
     Copy.InboxMessenger to "Messenger",
     Copy.InboxSms to "SMS",
     Copy.InboxLink to "Link",
+    Copy.FaceTitle to "Face verification",
+    Copy.FaceIntro to "Position your face in the oval. It captures automatically when everything looks right.",
+    Copy.FaceHintCenter to "Center your face in the oval",
+    Copy.FaceHintCloser to "Move closer",
+    Copy.FaceHintBack to "Move back a little",
+    Copy.FaceHintLight to "Find more light",
+    Copy.FaceHintStill to "Hold still…",
+    Copy.FaceHintOne to "Only you in the frame",
+    Copy.FaceHintFront to "Look straight at the camera",
+    Copy.FaceTurnLeft to "Slowly turn your head to the left",
+    Copy.FaceTurnRight to "Slowly turn your head to the right",
+    Copy.FaceCapture to "Capture",
+    Copy.FaceChecking to "Verifying…",
+    Copy.FaceOkVerified to "Face verified",
+    Copy.FacePendingMsg to "Submitted. We'll confirm shortly.",
+    Copy.FaceReviewMsg to "Your verification is being reviewed.",
+    Copy.FaceDuplicateMsg to "This face is already registered to another account.",
+    Copy.FaceDuplicateRetryHint to "A face can verify a limited number of accounts, and that limit was reached when you last tried. If the limit now allows your account, verify again and it will be re-checked.",
+    Copy.FaceRecheckCta to "Verify again",
+    Copy.FaceDuplicateLimitHint to "Accounts allowed per face: {limit}. This face is already used by {used} account(s), so {remaining} more can be verified. You can verify this account now.",
+    Copy.FaceDuplicateFullHint to "Accounts allowed per face: {limit}, and this face already verifies {used} account(s). No more accounts can be verified with this face.",
+    Copy.FaceMismatchMsg to "This doesn't match the face verified on this account.",
+    Copy.FaceSpoofMsg to "Liveness check failed. Use your real face in good light.",
+    Copy.FaceQualityMsg to "Image quality too low. Try again with better light.",
+    Copy.FaceChallengeFailMsg to "We couldn't confirm the movement. Try again.",
+    Copy.FaceErrorMsg to "Verification is busy. Try again in a moment.",
+    Copy.FaceRequiredMsg to "This role requires face verification.",
+    Copy.FaceRetry to "Try again",
+    Copy.FaceClose to "Close",
+    Copy.FaceContinue to "Continue",
+    Copy.FaceVerifyCta to "Verify face",
+    Copy.FaceGateHint to "This role requires a quick face check before you apply.",
+    Copy.FaceGateNext to "Face verified — tap Apply below to continue.",
+    Copy.FaceStatusNone to "Not verified",
+    Copy.FaceStatusPending to "Pending confirmation",
+    Copy.FaceStatusReview to "Under review",
+    Copy.FaceStatusDuplicate to "Account limit reached",
+    Copy.FaceStatusRejected to "Not approved",
+    Copy.FaceStatusCanRetry to "Verification available",
+    Copy.FaceStatusOff to "Not available right now",
+    Copy.FaceStandaloneIntro to "Verify your face once to get the verified badge on your profile. The same check covers any role or reward that needs a verified face.",
+    Copy.FaceVerifiedHint to "Your face is verified. The badge shows on your profile and every role or reward that needs it is covered.",
+    Copy.FaceRejectedHint to "Your last check wasn't approved. You can try again in good light with your face centred.",
+    Copy.FaceOffHint to "Face verification is switched off at the moment. Please check back later.",
+    Copy.FacePermMsg to "Camera access is needed to verify your face. Nothing is recorded — one photo is checked and that's it.",
+    Copy.FacePermGrant to "Allow camera",
+    Copy.FacePermSettings to "Open settings",
     Copy.InboxFacebook to "Facebook",
     Copy.InboxWriteMsg to "Write a message...",
     Copy.InboxYourReactions to "Your reactions",
@@ -3779,11 +3933,37 @@ private val Ar = mapOf(
     Copy.SellerBalance to "رصيدك",
     Copy.SellerListTitle to "بائعو العملات",
     Copy.SellerListEmpty to "لا بائعين متاحين الآن.",
+    Copy.SellerPayrollListEmpty to "لا بائعين يقبلون السحب الآن.",
     Copy.SellerTabSellers to "البائعون",
     Copy.SellerTabMyRequests to "طلباتي",
     Copy.SellerRequestBtn to "طلب شحن",
     Copy.SellerNoTransfers to "لا عمليات إرسال بعد.",
     Copy.SellerNoRequests to "لا طلبات بعد.",
+    Copy.SellerPayrollBtn to "سحب",
+    Copy.SellerPayrollTitle to "سحب عبر @{name}",
+    Copy.SellerPayrollDone to "تم إرسال طلب السحب. سيراجعه البائع.",
+    Copy.SellerPayrollTab to "السحوبات",
+    Copy.SellerPayrollChannel to "طريقة الدفع",
+    Copy.SellerPayrollBank to "بنك",
+    Copy.SellerPayrollBinance to "بينانس",
+    Copy.SellerPayrollOther to "أخرى",
+    Copy.SellerPayrollMethodName to "اسم الطريقة",
+    Copy.SellerPayrollMethodHint to "مثال: بنك، محفظة، USDT",
+    Copy.SellerPayrollAccountNo to "رقم الحساب",
+    Copy.SellerPayrollAccountHint to "رقم الحساب أو عنوان المحفظة",
+    Copy.SellerPayrollNeedMethod to "أدخل اسم طريقة الدفع.",
+    Copy.SellerPayrollNeedAccount to "أدخل رقم الحساب.",
+    Copy.SellerPayrollEmpty to "لا سحوبات بعد.",
+    Copy.SellerPayrollApprove to "تأكيد الدفع",
+    Copy.SellerPayrollNeedShot to "أرفق لقطة شاشة للدفع للموافقة.",
+    Copy.SellerPayrollPayProof to "لقطة شاشة الدفع",
+    Copy.SellerPayrollWindowClosed to "السحب مغلق حالياً.",
+    Copy.SellerPayrollLimits to "{min} – {max} ألماس",
+    Copy.SellerPayrollOpen to "فتح",
+    Copy.SellerPayrollTotal to "السحوبات",
+    Copy.SellerPayrollCount to "{n} مقبولة",
+    Copy.WithdrawViaSeller to "سحب عبر بائع",
+    Copy.WithdrawViaSellerSub to "اختر بائعاً مسموحاً ليدفع لك. نفس حدود الألماس للسحب الرسمي.",
     Copy.HelpSubject to "الموضوع",
     Copy.HelpMessage to "الرسالة",
     Copy.HelpSubmit to "إرسال",
@@ -3994,6 +4174,53 @@ private val Ar = mapOf(
     Copy.LiveMusicLocal to "هذا الهاتف",
     Copy.LiveMusicLibrary to "المكتبة",
     Copy.LiveMusicLibraryEmpty to "لا توجد أغانٍ في المكتبة بعد",
+    Copy.FaceTitle to "التحقق من الوجه",
+    Copy.FaceIntro to "ضع وجهك داخل الإطار البيضاوي. يتم الالتقاط تلقائيًا عندما يكون كل شيء مناسبًا.",
+    Copy.FaceHintCenter to "ضع وجهك في منتصف الإطار",
+    Copy.FaceHintCloser to "اقترب أكثر",
+    Copy.FaceHintBack to "ابتعد قليلًا",
+    Copy.FaceHintLight to "ابحث عن إضاءة أفضل",
+    Copy.FaceHintStill to "اثبت مكانك…",
+    Copy.FaceHintOne to "يجب أن تكون وحدك في الصورة",
+    Copy.FaceHintFront to "انظر مباشرة إلى الكاميرا",
+    Copy.FaceTurnLeft to "أدر رأسك ببطء إلى اليسار",
+    Copy.FaceTurnRight to "أدر رأسك ببطء إلى اليمين",
+    Copy.FaceCapture to "التقاط",
+    Copy.FaceChecking to "جارٍ التحقق…",
+    Copy.FaceOkVerified to "تم التحقق من الوجه",
+    Copy.FacePendingMsg to "تم الإرسال. سنؤكد قريبًا.",
+    Copy.FaceReviewMsg to "طلب التحقق قيد المراجعة.",
+    Copy.FaceDuplicateMsg to "هذا الوجه مسجل بالفعل في حساب آخر.",
+    Copy.FaceDuplicateRetryHint to "يمكن للوجه الواحد توثيق عدد محدود من الحسابات، وقد اكتمل هذا الحد عند آخر محاولة. إذا أصبح الحد يسمح بحسابك الآن، فوثّق مرة أخرى وسيُعاد الفحص.",
+    Copy.FaceRecheckCta to "التحقق مرة أخرى",
+    Copy.FaceDuplicateLimitHint to "عدد الحسابات المسموح به لكل وجه: {limit}. هذا الوجه مستخدم بالفعل في {used} حساب، ويتبقى {remaining}. يمكنك توثيق هذا الحساب الآن.",
+    Copy.FaceDuplicateFullHint to "عدد الحسابات المسموح به لكل وجه: {limit}، وهذا الوجه موثّق بالفعل في {used} حساب. لا يمكن توثيق حسابات أخرى بهذا الوجه.",
+    Copy.FaceMismatchMsg to "هذا لا يطابق الوجه الموثق في هذا الحساب.",
+    Copy.FaceSpoofMsg to "فشل فحص الحيوية. استخدم وجهك الحقيقي في إضاءة جيدة.",
+    Copy.FaceQualityMsg to "جودة الصورة منخفضة جدًا. حاول مجددًا بإضاءة أفضل.",
+    Copy.FaceChallengeFailMsg to "تعذر تأكيد الحركة. حاول مرة أخرى.",
+    Copy.FaceErrorMsg to "خدمة التحقق مشغولة. حاول بعد قليل.",
+    Copy.FaceRequiredMsg to "يتطلب هذا الدور التحقق من الوجه.",
+    Copy.FaceRetry to "إعادة المحاولة",
+    Copy.FaceClose to "إغلاق",
+    Copy.FaceContinue to "متابعة",
+    Copy.FaceVerifyCta to "التحقق من الوجه",
+    Copy.FaceGateHint to "يتطلب هذا الدور فحصًا سريعًا للوجه قبل التقديم.",
+    Copy.FaceGateNext to "تم التحقق من الوجه — اضغط تقديم بالأسفل للمتابعة.",
+    Copy.FaceStatusNone to "غير موثّق",
+    Copy.FaceStatusPending to "بانتظار التأكيد",
+    Copy.FaceStatusReview to "قيد المراجعة",
+    Copy.FaceStatusDuplicate to "تم بلوغ حد الحسابات",
+    Copy.FaceStatusCanRetry to "التوثيق متاح",
+    Copy.FaceStatusRejected to "لم تتم الموافقة",
+    Copy.FaceStatusOff to "غير متاح حاليًا",
+    Copy.FaceStandaloneIntro to "وثّق وجهك مرة واحدة لتحصل على شارة التوثيق في ملفك. الفحص نفسه يغطي أي دور أو مكافأة تتطلب وجهًا موثّقًا.",
+    Copy.FaceVerifiedHint to "تم توثيق وجهك. تظهر الشارة في ملفك وكل دور أو مكافأة تتطلبها مشمولة.",
+    Copy.FaceRejectedHint to "لم تتم الموافقة على آخر فحص. يمكنك المحاولة مجددًا في إضاءة جيدة مع توسيط وجهك.",
+    Copy.FaceOffHint to "التحقق من الوجه متوقف حاليًا. يرجى المحاولة لاحقًا.",
+    Copy.FacePermMsg to "يلزم الوصول إلى الكاميرا للتحقق من وجهك. لا يتم تسجيل أي شيء — تُفحص صورة واحدة فقط.",
+    Copy.FacePermGrant to "السماح بالكاميرا",
+    Copy.FacePermSettings to "فتح الإعدادات",
 )
 
 private val Bn = mapOf(
@@ -4445,11 +4672,37 @@ private val Bn = mapOf(
     Copy.SellerBalance to "আপনার ব্যালেন্স",
     Copy.SellerListTitle to "কয়েন সেলার",
     Copy.SellerListEmpty to "এখন কোনো সেলার নেই।",
+    Copy.SellerPayrollListEmpty to "এখন কোনো সেলার উত্তোলন নিচ্ছেন না।",
     Copy.SellerTabSellers to "সেলার",
     Copy.SellerTabMyRequests to "আমার অনুরোধ",
     Copy.SellerRequestBtn to "রিচার্জের অনুরোধ",
     Copy.SellerNoTransfers to "এখনো কোনো পাঠানো নেই।",
     Copy.SellerNoRequests to "এখনো কোনো অনুরোধ নেই।",
+    Copy.SellerPayrollBtn to "উত্তোলন",
+    Copy.SellerPayrollTitle to "@{name} এর মাধ্যমে উত্তোলন",
+    Copy.SellerPayrollDone to "উত্তোলনের অনুরোধ পাঠানো হয়েছে। সেলার দেখবেন।",
+    Copy.SellerPayrollTab to "উত্তোলন",
+    Copy.SellerPayrollChannel to "পেমেন্ট পদ্ধতি",
+    Copy.SellerPayrollBank to "ব্যাংক",
+    Copy.SellerPayrollBinance to "বাইনান্স",
+    Copy.SellerPayrollOther to "অন্যান্য",
+    Copy.SellerPayrollMethodName to "পদ্ধতির নাম",
+    Copy.SellerPayrollMethodHint to "যেমন HBL, JazzCash, USDT",
+    Copy.SellerPayrollAccountNo to "অ্যাকাউন্ট নম্বর",
+    Copy.SellerPayrollAccountHint to "অ্যাকাউন্ট, IBAN বা ওয়ালেট",
+    Copy.SellerPayrollNeedMethod to "পেমেন্ট পদ্ধতির নাম লিখুন।",
+    Copy.SellerPayrollNeedAccount to "অ্যাকাউন্ট নম্বর লিখুন।",
+    Copy.SellerPayrollEmpty to "এখনো কোনো উত্তোলন নেই।",
+    Copy.SellerPayrollApprove to "পেমেন্ট নিশ্চিত",
+    Copy.SellerPayrollNeedShot to "অনুমোদন করতে পেমেন্টের স্ক্রিনশট দিন।",
+    Copy.SellerPayrollPayProof to "পেমেন্ট স্ক্রিনশট",
+    Copy.SellerPayrollWindowClosed to "উত্তোলন এখন বন্ধ।",
+    Copy.SellerPayrollLimits to "{min} – {max} ডায়মন্ড",
+    Copy.SellerPayrollOpen to "খুলুন",
+    Copy.SellerPayrollTotal to "উত্তোলন",
+    Copy.SellerPayrollCount to "{n}টি অনুমোদিত",
+    Copy.WithdrawViaSeller to "সেলারের মাধ্যমে উত্তোলন",
+    Copy.WithdrawViaSellerSub to "অনুমোদিত সেলার বেছে নিন। অফিসিয়াল উত্তোলনের একই ডায়মন্ড সীমা।",
     Copy.HelpSubject to "বিষয়",
     Copy.HelpMessage to "বার্তা",
     Copy.HelpSubmit to "পাঠান",
@@ -4660,6 +4913,53 @@ private val Bn = mapOf(
     Copy.LiveMusicLocal to "এই ফোন",
     Copy.LiveMusicLibrary to "লাইব্রেরি",
     Copy.LiveMusicLibraryEmpty to "লাইব্রেরিতে এখনও কোনো গান নেই",
+    Copy.FaceTitle to "মুখ যাচাই",
+    Copy.FaceIntro to "ডিম্বাকৃতির ভেতরে মুখ রাখুন। সব ঠিক থাকলে স্বয়ংক্রিয়ভাবে ছবি উঠবে।",
+    Copy.FaceHintCenter to "মুখটি ফ্রেমের মাঝে রাখুন",
+    Copy.FaceHintCloser to "আরও কাছে আসুন",
+    Copy.FaceHintBack to "একটু দূরে যান",
+    Copy.FaceHintLight to "আরও আলোতে যান",
+    Copy.FaceHintStill to "স্থির থাকুন…",
+    Copy.FaceHintOne to "ফ্রেমে শুধু আপনি থাকুন",
+    Copy.FaceHintFront to "সরাসরি ক্যামেরার দিকে তাকান",
+    Copy.FaceTurnLeft to "ধীরে মাথা বাঁ দিকে ঘোরান",
+    Copy.FaceTurnRight to "ধীরে মাথা ডান দিকে ঘোরান",
+    Copy.FaceCapture to "ছবি তুলুন",
+    Copy.FaceChecking to "যাচাই হচ্ছে…",
+    Copy.FaceOkVerified to "মুখ যাচাই সম্পন্ন",
+    Copy.FacePendingMsg to "জমা হয়েছে। শিগগিরই নিশ্চিত করা হবে।",
+    Copy.FaceReviewMsg to "আপনার যাচাই পর্যালোচনাধীন।",
+    Copy.FaceDuplicateMsg to "এই মুখ ইতিমধ্যে অন্য অ্যাকাউন্টে নিবন্ধিত।",
+    Copy.FaceDuplicateRetryHint to "একটি মুখ দিয়ে সীমিত সংখ্যক অ্যাকাউন্ট যাচাই করা যায়, এবং শেষ চেষ্টায় সেই সীমা পূর্ণ ছিল। সীমা এখন আপনার অ্যাকাউন্টের অনুমতি দিলে আবার যাচাই করুন — পুনরায় পরীক্ষা করা হবে।",
+    Copy.FaceRecheckCta to "আবার যাচাই করুন",
+    Copy.FaceDuplicateLimitHint to "প্রতি মুখে অনুমোদিত অ্যাকাউন্ট: {limit}টি। এই মুখ ইতিমধ্যে {used}টি অ্যাকাউন্টে ব্যবহৃত, আরও {remaining}টি যাচাই করা যাবে। আপনি এখন এই অ্যাকাউন্ট যাচাই করতে পারেন।",
+    Copy.FaceDuplicateFullHint to "প্রতি মুখে অনুমোদিত অ্যাকাউন্ট: {limit}টি, এবং এই মুখ ইতিমধ্যে {used}টি অ্যাকাউন্ট যাচাই করেছে। এই মুখ দিয়ে আর কোনো অ্যাকাউন্ট যাচাই করা যাবে না।",
+    Copy.FaceMismatchMsg to "এটি এই অ্যাকাউন্টের যাচাইকৃত মুখের সাথে মেলে না।",
+    Copy.FaceSpoofMsg to "লাইভনেস পরীক্ষা ব্যর্থ। ভালো আলোতে আসল মুখ ব্যবহার করুন।",
+    Copy.FaceQualityMsg to "ছবির মান খুব কম। ভালো আলোতে আবার চেষ্টা করুন।",
+    Copy.FaceChallengeFailMsg to "নড়াচড়া নিশ্চিত করা যায়নি। আবার চেষ্টা করুন।",
+    Copy.FaceErrorMsg to "যাচাই ব্যস্ত। একটু পরে চেষ্টা করুন।",
+    Copy.FaceRequiredMsg to "এই ভূমিকার জন্য মুখ যাচাই প্রয়োজন।",
+    Copy.FaceRetry to "আবার চেষ্টা করুন",
+    Copy.FaceClose to "বন্ধ করুন",
+    Copy.FaceContinue to "এগিয়ে যান",
+    Copy.FaceVerifyCta to "মুখ যাচাই করুন",
+    Copy.FaceGateHint to "আবেদনের আগে এই ভূমিকার জন্য একটি দ্রুত মুখ যাচাই প্রয়োজন।",
+    Copy.FaceGateNext to "মুখ যাচাই হয়েছে — চালিয়ে যেতে নিচে Apply ট্যাপ করুন।",
+    Copy.FaceStatusNone to "যাচাই হয়নি",
+    Copy.FaceStatusPending to "নিশ্চিতকরণ বাকি",
+    Copy.FaceStatusReview to "পর্যালোচনাধীন",
+    Copy.FaceStatusDuplicate to "অ্যাকাউন্ট সীমা পূর্ণ",
+    Copy.FaceStatusCanRetry to "যাচাই করা সম্ভব",
+    Copy.FaceStatusRejected to "অনুমোদিত হয়নি",
+    Copy.FaceStatusOff to "এখন উপলব্ধ নয়",
+    Copy.FaceStandaloneIntro to "প্রোফাইলে যাচাইকৃত ব্যাজ পেতে একবার মুখ যাচাই করুন। একই যাচাই যেকোনো ভূমিকা বা পুরস্কারের জন্য প্রযোজ্য যেখানে যাচাইকৃত মুখ প্রয়োজন।",
+    Copy.FaceVerifiedHint to "আপনার মুখ যাচাই হয়েছে। ব্যাজটি প্রোফাইলে দেখা যাচ্ছে এবং প্রয়োজনীয় সব ভূমিকা বা পুরস্কার এর আওতায় আছে।",
+    Copy.FaceRejectedHint to "আপনার শেষ যাচাই অনুমোদিত হয়নি। ভালো আলোয় মুখ মাঝখানে রেখে আবার চেষ্টা করুন।",
+    Copy.FaceOffHint to "মুখ যাচাই এই মুহূর্তে বন্ধ আছে। পরে আবার দেখুন।",
+    Copy.FacePermMsg to "মুখ যাচাইয়ের জন্য ক্যামেরার অনুমতি প্রয়োজন। কিছুই রেকর্ড হয় না — শুধু একটি ছবি যাচাই করা হয়।",
+    Copy.FacePermGrant to "ক্যামেরার অনুমতি দিন",
+    Copy.FacePermSettings to "সেটিংস খুলুন",
 )
 
 private val Fil = mapOf(
@@ -5112,11 +5412,37 @@ private val Fil = mapOf(
     Copy.SellerBalance to "Iyong balanse",
     Copy.SellerListTitle to "Mga coin seller",
     Copy.SellerListEmpty to "Walang seller ngayon.",
+    Copy.SellerPayrollListEmpty to "Walang seller na tumatanggap ng withdraw ngayon.",
     Copy.SellerTabSellers to "Mga seller",
     Copy.SellerTabMyRequests to "Aking mga request",
     Copy.SellerRequestBtn to "Humiling ng recharge",
     Copy.SellerNoTransfers to "Wala pang naipadala.",
     Copy.SellerNoRequests to "Wala pang request.",
+    Copy.SellerPayrollBtn to "Withdraw",
+    Copy.SellerPayrollTitle to "Withdraw sa @{name}",
+    Copy.SellerPayrollDone to "Naipadala ang withdraw. Susuriin ito ng seller.",
+    Copy.SellerPayrollTab to "Mga withdraw",
+    Copy.SellerPayrollChannel to "Paraan ng bayad",
+    Copy.SellerPayrollBank to "Bangko",
+    Copy.SellerPayrollBinance to "Binance",
+    Copy.SellerPayrollOther to "Iba pa",
+    Copy.SellerPayrollMethodName to "Pangalan ng method",
+    Copy.SellerPayrollMethodHint to "Hal. HBL, JazzCash, USDT TRC20",
+    Copy.SellerPayrollAccountNo to "Account number",
+    Copy.SellerPayrollAccountHint to "Account, IBAN, o wallet address",
+    Copy.SellerPayrollNeedMethod to "Ilagay ang pangalan ng payment method.",
+    Copy.SellerPayrollNeedAccount to "Ilagay ang account number.",
+    Copy.SellerPayrollEmpty to "Wala pang withdraw.",
+    Copy.SellerPayrollApprove to "Kumpirmahing nabayaran",
+    Copy.SellerPayrollNeedShot to "Mag-attach ng screenshot ng bayad para i-approve.",
+    Copy.SellerPayrollPayProof to "Screenshot ng bayad",
+    Copy.SellerPayrollWindowClosed to "Sarado ang withdraw ngayon.",
+    Copy.SellerPayrollLimits to "{min} – {max} diamonds",
+    Copy.SellerPayrollOpen to "Buksan",
+    Copy.SellerPayrollTotal to "Mga withdraw",
+    Copy.SellerPayrollCount to "{n} naaprubahan",
+    Copy.WithdrawViaSeller to "Withdraw sa seller",
+    Copy.WithdrawViaSellerSub to "Pumili ng allowed seller na magbabayad sa iyo. Parehong diamond limits sa official withdraw.",
     Copy.HelpSubject to "Paksa",
     Copy.HelpMessage to "Mensahe",
     Copy.HelpSubmit to "Isumite",
@@ -5327,6 +5653,53 @@ private val Fil = mapOf(
     Copy.LiveMusicLocal to "Telepono na ito",
     Copy.LiveMusicLibrary to "Library",
     Copy.LiveMusicLibraryEmpty to "Wala pang kanta sa library",
+    Copy.FaceTitle to "Face verification",
+    Copy.FaceIntro to "Ilagay ang mukha mo sa loob ng oval. Awtomatikong kukunan kapag maayos na ang lahat.",
+    Copy.FaceHintCenter to "Igitna ang mukha mo sa oval",
+    Copy.FaceHintCloser to "Lumapit pa",
+    Copy.FaceHintBack to "Lumayo nang kaunti",
+    Copy.FaceHintLight to "Humanap ng mas maliwanag na lugar",
+    Copy.FaceHintStill to "Huwag gumalaw…",
+    Copy.FaceHintOne to "Ikaw lang dapat ang nasa frame",
+    Copy.FaceHintFront to "Tumingin nang diretso sa camera",
+    Copy.FaceTurnLeft to "Dahan-dahang ilingon ang ulo pakaliwa",
+    Copy.FaceTurnRight to "Dahan-dahang ilingon ang ulo pakanan",
+    Copy.FaceCapture to "Kunan",
+    Copy.FaceChecking to "Bine-verify…",
+    Copy.FaceOkVerified to "Na-verify ang mukha",
+    Copy.FacePendingMsg to "Naipasa na. Kukumpirmahin namin kaagad.",
+    Copy.FaceReviewMsg to "Sinusuri pa ang iyong verification.",
+    Copy.FaceDuplicateMsg to "Nakarehistro na ang mukhang ito sa ibang account.",
+    Copy.FaceDuplicateRetryHint to "Limitado ang bilang ng account na puwedeng i-verify ng isang mukha, at naabot ang limit noong huli kang sumubok. Kung papayagan na ng limit ang account mo, mag-verify ulit at ire-recheck ito.",
+    Copy.FaceRecheckCta to "I-verify ulit",
+    Copy.FaceDuplicateLimitHint to "Accounts na pinapayagan bawat mukha: {limit}. Ginagamit na ng {used} account ang mukhang ito, kaya {remaining} pa ang puwedeng i-verify. Puwede mo nang i-verify ang account na ito.",
+    Copy.FaceDuplicateFullHint to "Accounts na pinapayagan bawat mukha: {limit}, at na-verify na ng mukhang ito ang {used} account. Wala nang ibang account na puwedeng i-verify gamit ang mukhang ito.",
+    Copy.FaceMismatchMsg to "Hindi ito tugma sa na-verify na mukha ng account na ito.",
+    Copy.FaceSpoofMsg to "Nabigo ang liveness check. Gamitin ang totoong mukha sa maliwanag na lugar.",
+    Copy.FaceQualityMsg to "Masyadong mababa ang kalidad ng larawan. Subukan ulit sa mas maliwanag.",
+    Copy.FaceChallengeFailMsg to "Hindi nakumpirma ang galaw. Subukan ulit.",
+    Copy.FaceErrorMsg to "Abala ang verification. Subukan ulit mamaya.",
+    Copy.FaceRequiredMsg to "Kailangan ng face verification para sa role na ito.",
+    Copy.FaceRetry to "Subukan ulit",
+    Copy.FaceClose to "Isara",
+    Copy.FaceContinue to "Magpatuloy",
+    Copy.FaceVerifyCta to "I-verify ang mukha",
+    Copy.FaceGateHint to "Kailangan ng mabilis na face check bago mag-apply sa role na ito.",
+    Copy.FaceGateNext to "Na-verify ang mukha — i-tap ang Apply sa ibaba para magpatuloy.",
+    Copy.FaceStatusNone to "Hindi pa na-verify",
+    Copy.FaceStatusPending to "Naghihintay ng kumpirmasyon",
+    Copy.FaceStatusReview to "Sinusuri",
+    Copy.FaceStatusDuplicate to "Naabot na ang limit ng account",
+    Copy.FaceStatusCanRetry to "Puwede nang mag-verify",
+    Copy.FaceStatusRejected to "Hindi inaprubahan",
+    Copy.FaceStatusOff to "Hindi available ngayon",
+    Copy.FaceStandaloneIntro to "I-verify ang iyong mukha nang isang beses para makuha ang verified badge sa iyong profile. Sakop din nito ang anumang role o reward na nangangailangan ng verified na mukha.",
+    Copy.FaceVerifiedHint to "Na-verify na ang iyong mukha. Makikita ang badge sa iyong profile at sakop na ang bawat role o reward na nangangailangan nito.",
+    Copy.FaceRejectedHint to "Hindi inaprubahan ang huling check. Subukan ulit sa maliwanag na lugar at nakasentro ang mukha.",
+    Copy.FaceOffHint to "Naka-off ang face verification sa ngayon. Bumalik na lang mamaya.",
+    Copy.FacePermMsg to "Kailangan ng access sa camera para i-verify ang mukha mo. Walang nire-record — isang litrato lang ang sinusuri.",
+    Copy.FacePermGrant to "Payagan ang camera",
+    Copy.FacePermSettings to "Buksan ang settings",
 )
 
 private val Ru = mapOf(

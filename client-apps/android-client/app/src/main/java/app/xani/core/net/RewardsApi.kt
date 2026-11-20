@@ -383,6 +383,8 @@ data class RewardCampaignStatus(
     val nextAmount: Long,
     val nextAsset: String,
     val nextDueAtMs: Long,
+    /** Server clock when verified/remaining were computed; HUD advances from this while counting. */
+    val computedAtMs: Long,
     val rewardsInPeriod: Int,
     val maxTotal: Int,
     val levels: List<RewardLevel>,
@@ -408,6 +410,7 @@ data class RewardCampaignStatus(
             nextAmount = json.long("next_amount"),
             nextAsset = json.str("next_asset", "coins"),
             nextDueAtMs = parseRfc3339Ms(json.str("next_due_at")),
+            computedAtMs = parseRfc3339Ms(json.str("computed_at")),
             rewardsInPeriod = json.int("rewards_in_period"),
             maxTotal = json.int("max_total"),
             levels = json.objects("levels").map(RewardLevel::from),

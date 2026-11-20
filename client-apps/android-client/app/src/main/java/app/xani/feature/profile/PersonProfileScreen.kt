@@ -242,6 +242,12 @@ fun PersonProfileScreen(
                                 color = ProfileTokens.Text,
                                 fontSizeOverride = 20f,
                             )
+                            person?.country?.let { isoFlag(it) }?.takeIf { it.isNotEmpty() }?.let { flag ->
+                                XaniText(flag, Type.Label, fontSizeOverride = 16f)
+                            }
+                            genderMark(person?.gender.orEmpty())?.let { mark ->
+                                XaniText(mark, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
+                            }
                             if (person?.verified == true) ProfileIco.Verified(rdp(16))
                             LevelMark(person?.senderLevel, rdp(20))
                             LevelMark(person?.receiverLevel, rdp(20))

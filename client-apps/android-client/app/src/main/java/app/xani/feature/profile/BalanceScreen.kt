@@ -45,9 +45,9 @@ import app.xani.ui.theme.rdp
 import java.text.NumberFormat
 
 /**
- * The balance hub: coins, diamonds and beans as exact numbers, the three
- * things to do with them (recharge, withdraw, history), and the latest
- * recharge requests with their status. Numbers follow the wallet stream, so
+ * The balance hub: coins, diamonds and beans as exact numbers, wallet actions
+ * (recharge, withdraw, history, transfer, exchange), the browsable coin-seller
+ * list, and the latest recharge requests. Numbers follow the wallet stream, so
  * an approval lands on this screen the moment the reviewer taps it.
  */
 @Composable
@@ -57,6 +57,9 @@ internal fun BalanceScreen(
     onRecharge: () -> Unit,
     onWithdraw: () -> Unit,
     onHistory: () -> Unit,
+    onTransfer: () -> Unit = {},
+    onExchange: () -> Unit = {},
+    onSeller: (SellerEntry) -> Unit = {},
 ) {
     var home by remember { mutableStateOf<RechargeHomeData?>(null) }
     var recent by remember { mutableStateOf<List<RechargeRequestData>>(emptyList()) }
@@ -162,6 +165,15 @@ internal fun BalanceScreen(
                         ProfileIco.History(ProfileTokens.Text, rdp(19))
                     }
                 }
+                Spacer(Modifier.height(rdp(10)))
+                Row(horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
+                    ActionTile(copy.t(Copy.TransferTitle), Modifier.weight(1f), onTransfer) {
+                        ProfileIco.Path("M4 7h12m0 0l-3-3m3 3l-3 3M20 17H8m0 0l3 3m-3-3l3-3", ProfileTokens.Text)
+                    }
+                    ActionTile(copy.t(Copy.ExchangeTitle), Modifier.weight(1f), onExchange) {
+                        ProfileIco.Path("M4 4v6h6M20 20v-6h-6M20 10A8 8 0 0 0 6.3 6.3M4 14a8 8 0 0 0 13.7 3.7", ProfileTokens.Text)
+                    }
+                }
 
                 if (error.isNotEmpty()) {
                     Spacer(Modifier.height(rdp(12)))
@@ -182,6 +194,8 @@ internal fun BalanceScreen(
                     XaniText(copy.t(Copy.BalanceRecent), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.padding(start = rdp(4), bottom = rdp(8)))
                     recent.forEach { r -> RechargeRequestRow(copy, r) }
                 }
+
+                WalletSellersSection(copy, onPick = onSeller)
             }
         }
     }

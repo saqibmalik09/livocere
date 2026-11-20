@@ -43,11 +43,17 @@ import app.xani.core.net.LiveBannedData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveModeratorData
 import app.xani.core.net.LivePersonData
+import app.xani.core.net.Perm
+import app.xani.core.net.PersonData
+import app.xani.core.net.can
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.inbox.EmojiPickSheet
+import app.xani.feature.inbox.InboxController
 import app.xani.feature.inbox.QuickReactions
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.profile.genderMark
+import app.xani.feature.profile.isoFlag
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
@@ -120,6 +126,12 @@ internal fun LiveUserSheet(
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+                isoFlag(user.country).takeIf { it.isNotEmpty() }?.let { flag ->
+                    XaniText(flag, Type.Label, fontSizeOverride = 15f)
+                }
+                genderMark(user.gender)?.let { mark ->
+                    XaniText(mark, Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+                }
                 LevelMark(user.senderLevel, rdp(18))
                 if (user.badgeUrl.isNotEmpty()) NameBadge(user.badgeUrl, user.badgeMime, rdp(18))
                 if (targetMod) ModTag()
@@ -128,11 +140,20 @@ internal fun LiveUserSheet(
                 XaniText("@${user.username}", Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
             }
 
-            Row(Modifier.fillMaxWidth().padding(top = rdp(16)), horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
-                Pill(copy.t(Copy.LiveViewProfile), Modifier.weight(1f), fill = Color.White.copy(alpha = 0.08f), outline = Color.White.copy(alpha = 0.16f)) {
-                    close(); PersonRouter.open(user.id)
-                }
-                if (user.id != me) {
+            Pill(
+                copy.t(Copy.LiveViewProfile),
+                Modifier.fillMaxWidth().padding(top = rdp(16)),
+                fill = Color.White.copy(alpha = 0.08f),
+                outline = Color.White.copy(alpha = 0.16f),
+            ) {
+                close(); PersonRouter.open(user.id)
+            }
+            if (user.id != me) {
+                val canMessage = can(Perm.Chat)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = rdp(10)),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+                ) {
                     Pill(
                         if (following) "✓ " + copy.t(Copy.LiveFollowing) else "+ " + copy.t(Copy.LiveFollow),
                         Modifier.weight(1f),
@@ -140,6 +161,17 @@ internal fun LiveUserSheet(
                         fill = Color.White.copy(alpha = 0.08f),
                         outline = if (following) Color.White.copy(alpha = 0.16f) else null,
                     ) { FollowStore.set(user.id, !following) }
+                    if (canMessage) {
+                        Pill(
+                            copy.t(Copy.LiveHostMessage),
+                            Modifier.weight(1f),
+                            fill = Color.White.copy(alpha = 0.08f),
+                            outline = Color.White.copy(alpha = 0.16f),
+                        ) {
+                            InboxController.shared.requestChat(user.asPerson())
+                            close()
+                        }
+                    }
                     Pill(copy.t(Copy.LiveSendGift), Modifier.weight(1f), brush = Brush.linearGradient(listOf(Color(0xFFF59E0B), ModPink))) {
                         onGift(user.id); close()
                     }
@@ -493,6 +525,24 @@ private fun ModRow(label: String, tint: Color, onClick: () -> Unit) {
 private fun ModDivider() {
     Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.06f)))
 }
+
+/** Enough of a person row for Inbox to open (or create) their chat. */
+private fun LivePersonData.asPerson() = PersonData(
+    id = id,
+    username = username,
+    fullName = fullName,
+    avatarUrl = avatarUrl,
+    verified = false,
+    followers = 0,
+    following = false,
+    followsYou = false,
+    frameUrl = frameUrl,
+    frameMime = frameMime,
+    badgeUrl = badgeUrl,
+    badgeMime = badgeMime,
+    country = country,
+    gender = gender,
+)
 
 @Composable
 private fun Pill(

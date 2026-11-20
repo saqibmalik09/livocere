@@ -57,15 +57,18 @@ import app.xani.R
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LivePersonData
+import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
 import app.xani.core.net.StageData
 import app.xani.core.net.StageMemberData
 import app.xani.core.net.StageRequestData
 import app.xani.core.net.Xani
+import app.xani.core.net.can
 import app.xani.feature.create.CreateIco
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.formatCoins
+import app.xani.feature.inbox.InboxController
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
@@ -455,6 +458,39 @@ internal fun StagePersonSheet(
                     ) {
                         XaniText(if (following) "✓ " + copy.t(Copy.LiveFollowing) else "+ " + copy.t(Copy.LiveFollow), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
                     }
+                    if (can(Perm.Chat)) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(rdp(44))
+                                .clip(RoundedCornerShape(rdp(22)))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(rdp(22)))
+                                .pressable(pressedScale = 0.95f, onClick = {
+                                    val target = person ?: PersonData(
+                                        id = p.id,
+                                        username = p.username,
+                                        fullName = p.fullName,
+                                        avatarUrl = p.avatarUrl,
+                                        verified = false,
+                                        followers = 0,
+                                        following = following,
+                                        followsYou = false,
+                                        frameUrl = p.frameUrl,
+                                        frameMime = p.frameMime,
+                                        badgeUrl = p.badgeUrl,
+                                        badgeMime = p.badgeMime,
+                                        country = p.country,
+                                        gender = p.gender,
+                                    )
+                                    InboxController.shared.requestChat(target)
+                                    close()
+                                }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            XaniText(copy.t(Copy.LiveHostMessage), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                        }
+                    }
                 }
                 Box(
                     Modifier
@@ -777,33 +813,30 @@ private fun SeatWell(
             } else {
                 val p = member.user
                 val name = p.fullName.ifBlank { p.username }.ifBlank { "…" }
-                val framed = p.frameUrl.isNotEmpty()
+                // PersonAvatar draws the worn frame at ~1.34× so it wraps the
+                // face. Keep the seat circle at [size]; face fills it (frame
+                // overflows outside). Never clip this well to a circle — that
+                // trapped the frame inside the seat instead of around it.
+                val wornFrame = FrameStore.frames.value[p.id]?.url.orEmpty()
+                val framed = p.frameUrl.isNotEmpty() || wornFrame.isNotEmpty()
+                // Framed: full seat for the avatar so the ring reads large.
+                // Unframed: slight inset so the gold/guest border can sit outside.
+                val face = if (framed) size else if (host) size - rdp(7) else size - rdp(5)
                 if (speaking) SpeakingWaves(Modifier.matchParentSize())
-                if (host && !framed) {
+                if (!framed) {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .border(rdp(3.5f), Brush.linearGradient(HostGoldRing), CircleShape)
-                            .padding(rdp(3.5f))
-                            .clip(CircleShape),
-                    ) {
-                        PersonAvatar(p.id, name, p.avatarUrl, size - rdp(7), p.frameUrl, p.frameMime)
-                    }
-                } else {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .then(if (host) Modifier else Modifier.border(rdp(2.4f), GuestRing, CircleShape))
-                            .clip(CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PersonAvatar(
-                            p.id, name, p.avatarUrl,
-                            if (host) size else size - rdp(5),
-                            p.frameUrl, p.frameMime,
-                        )
-                    }
+                            .then(
+                                if (host) {
+                                    Modifier.border(rdp(3.5f), Brush.linearGradient(HostGoldRing), CircleShape)
+                                } else {
+                                    Modifier.border(rdp(2.4f), GuestRing, CircleShape)
+                                },
+                            ),
+                    )
                 }
+                PersonAvatar(p.id, name, p.avatarUrl, face, p.frameUrl, p.frameMime)
                 Box(Modifier.align(Alignment.BottomStart).padding(rdp(2))) {
                     MicMark(muted = member.muted, size = rdp(if (host) 10 else 8))
                 }

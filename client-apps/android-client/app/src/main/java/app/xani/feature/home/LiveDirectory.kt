@@ -83,7 +83,9 @@ object LiveDirectory {
                 val cur = _state.value.rooms
                 val next = when {
                     e.op == "remove" || !e.room.live -> cur.filter { it.id != e.room.id }
-                    else -> (cur.filter { it.id != e.room.id } + e.room).sortedWith(order)
+                    // Keep the same ceiling as Open: a burst of go-lives must
+                    // not grow the list past what a refresh would return.
+                    else -> (cur.filter { it.id != e.room.id } + e.room).sortedWith(order).take(PAGE)
                 }
                 if (next != cur) _state.value = _state.value.copy(rooms = next)
             }
@@ -111,7 +113,10 @@ object LiveDirectory {
         .thenByDescending { it.viewers }
         .thenByDescending { it.startedAtMs }
 
-    private const val PAGE = 60
+    // Must stay at or under the server Open ceiling (500). 60 left Party /
+    // lower-viewer rooms off the tabs while the admin panel (limit 300) still
+    // showed them; 300 matches that panel fetch and still fits one payload.
+    private const val PAGE = 300
     private const val RENEW_MS = 45_000L
 }
 

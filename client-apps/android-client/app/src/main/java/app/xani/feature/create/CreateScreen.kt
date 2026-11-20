@@ -92,10 +92,10 @@ import java.io.File
 internal enum class CreateLane { Post, Live }
 
 /**
- * Post camera stays in [PostStudio] for a later release. While this is false
- * the + button opens Go Live only: no Post lane, no Post/Live switch.
+ * Post lane is gated by dashboard [Perm.PostCreate] only. Keep this true so
+ * an active post.create role shows Post / Photo / video modes next to Go Live.
  */
-private const val ShowPostLane = false
+private const val ShowPostLane = true
 
 /** Figma modes: 5m · 60s · 15s · PHOTO (Text opens its own screen) */
 internal enum class ShootMode { Fifteen, Sixty, FiveMin, Photo }
@@ -140,13 +140,21 @@ fun CreateScreen(
     val canPost = can(Perm.PostCreate)
     val showPostLane = ShowPostLane && canPost
     var lane by rememberSaveable {
-        mutableStateOf(if (stickyResume || canGoLive) CreateLane.Live else CreateLane.Post)
+        mutableStateOf(
+            when {
+                stickyResume && canGoLive -> CreateLane.Live
+                showPostLane -> CreateLane.Post
+                canGoLive -> CreateLane.Live
+                else -> CreateLane.Post
+            },
+        )
     }
     val freshGen by CreateLiveEntry.freshGen.collectAsState()
     var handledFreshGen by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(canGoLive, showPostLane, stickyResume) {
-        if (canGoLive && (!showPostLane || stickyResume)) lane = CreateLane.Live
+        if (stickyResume && canGoLive) lane = CreateLane.Live
         else if (!canGoLive && showPostLane && lane == CreateLane.Live) lane = CreateLane.Post
+        else if (!showPostLane && canGoLive) lane = CreateLane.Live
     }
     // Owner tapped ended Recent history: open Live setup, not Post camera.
     LaunchedEffect(freshGen, canGoLive) {
@@ -170,8 +178,7 @@ fun CreateScreen(
         scope.launch {
             slide.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
             onClose()
-            // Fresh start on next open: the Live flow unmounts and its timers stop.
-            // Post stays hidden, so the next + opens Go Live again.
+            // Fresh start on next open: Live unmounts; prefer Post when allowed.
             lane = when {
                 showPostLane && canPost -> CreateLane.Post
                 canGoLive -> CreateLane.Live
@@ -196,7 +203,6 @@ fun CreateScreen(
             CreateLiveFlow(
                 copy = copy,
                 active = active && !closing,
-                // Close leaves Go Live. Post is not on this screen until ShowPostLane is on.
                 onPost = { if (showPostLane) lane = CreateLane.Post else dismiss() },
                 onMinimize = onMinimize,
             )

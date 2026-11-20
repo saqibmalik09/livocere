@@ -133,6 +133,16 @@ fun ProfileScreen(
     var drawer by rememberSaveable { mutableStateOf(false) }
     var accountSheet by rememberSaveable { mutableStateOf(false) }
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
+    /** Face screen opened from Me list → Home; from gear Settings → Settings. */
+    var faceBackHome by rememberSaveable { mutableStateOf(true) }
+    /** Re-read face status on the Me "Face verified" row after leaving that screen. */
+    var faceEpoch by rememberSaveable { mutableStateOf(0) }
+    /** Seller action started from My Balance's coin-seller list. */
+    var walletSeller by remember { mutableStateOf<SellerEntry?>(null) }
+    /** Transfer / Exchange / sellers opened from My Balance → back goes to Balance. */
+    var fromWallet by rememberSaveable { mutableStateOf(false) }
+    /** Transfer opened from Withdraw Diamonds → back goes to Withdraw. */
+    var fromWithdraw by rememberSaveable { mutableStateOf(false) }
     var statsKind by rememberSaveable { mutableStateOf(ProfileStatsKind.Following) }
     var helpTicketId by rememberSaveable { mutableStateOf(0L) }
     var roleRequestId by rememberSaveable { mutableStateOf(0L) }
@@ -238,9 +248,20 @@ fun ProfileScreen(
             "balance", "wallet", "coins" -> route = ProfileRoute.Balance
             "recharge" -> route = ProfileRoute.Recharge
             "seller_hub" -> route = ProfileRoute.SellerHub
-            "coin_sellers" -> route = ProfileRoute.CoinSellers
-            "transfer" -> route = ProfileRoute.Transfer
-            "exchange" -> route = ProfileRoute.Exchange
+            "coin_sellers" -> {
+                walletSeller = null
+                fromWallet = false
+                route = ProfileRoute.CoinSellers
+            }
+            "transfer" -> {
+                fromWallet = false
+                fromWithdraw = false
+                route = ProfileRoute.Transfer
+            }
+            "exchange" -> {
+                fromWallet = false
+                route = ProfileRoute.Exchange
+            }
             "paid_contact" -> route = ProfileRoute.PaidContact
             "diamonds" -> route = ProfileRoute.Withdraw
             "help" -> {
@@ -258,6 +279,10 @@ fun ProfileScreen(
             "live" -> route = ProfileRoute.MyLive
             "rewards" -> route = ProfileRoute.MyRewards
             "liked" -> route = ProfileRoute.Liked
+            "face" -> {
+                faceBackHome = true
+                route = ProfileRoute.Face
+            }
         }
     }
 
@@ -303,7 +328,7 @@ fun ProfileScreen(
                 copy = copy,
                 handle = handle,
                 snapshot = snapshot,
-                countryIso = signedIn?.user?.country?.iso2.orEmpty(),
+                countryIso = snapshot.countryIso.ifEmpty { signedIn?.user?.country?.iso2.orEmpty() },
                 onVisits = { route = ProfileRoute.Visits },
                 onPickPhoto = { photoSheet = true },
                 onHoldPhoto = { pictureOpen = true },
@@ -331,6 +356,11 @@ fun ProfileScreen(
                 onRewards = { act("rewards") },
                 onRoles = { act("roles") },
                 onInvite = { route = ProfileRoute.Share },
+                onFace = {
+                    faceBackHome = true
+                    route = ProfileRoute.Face
+                },
+                faceEpoch = faceEpoch,
             )
         }
 
@@ -386,6 +416,10 @@ fun ProfileScreen(
                         "roles" -> {
                             roleRequestId = 0L
                             route = ProfileRoute.Roles
+                        }
+                        "face" -> {
+                            faceBackHome = false
+                            route = ProfileRoute.Face
                         }
                         "switch" -> {
                             route = ProfileRoute.Home
@@ -454,6 +488,12 @@ fun ProfileScreen(
             ProfileRoute.Withdraw -> WithdrawScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
+                onSellerPayroll = { route = ProfileRoute.SellerPayroll },
+                onTransfer = {
+                    fromWithdraw = true
+                    fromWallet = false
+                    route = ProfileRoute.Transfer
+                },
             )
             ProfileRoute.Balance -> BalanceScreen(
                 copy = copy,
@@ -461,6 +501,21 @@ fun ProfileScreen(
                 onRecharge = { route = ProfileRoute.Recharge },
                 onWithdraw = { route = ProfileRoute.Withdraw },
                 onHistory = { route = ProfileRoute.Transactions },
+                onTransfer = {
+                    fromWallet = true
+                    fromWithdraw = false
+                    route = ProfileRoute.Transfer
+                },
+                onExchange = {
+                    fromWallet = true
+                    fromWithdraw = false
+                    route = ProfileRoute.Exchange
+                },
+                onSeller = { picked ->
+                    walletSeller = picked
+                    fromWallet = true
+                    route = ProfileRoute.CoinSellers
+                },
             )
             ProfileRoute.MyLive -> MyLiveScreen(
                 copy = copy,
@@ -487,11 +542,22 @@ fun ProfileScreen(
             )
             ProfileRoute.Transfer -> TransferScreen(
                 copy = copy,
-                onBack = { route = ProfileRoute.Home },
+                onBack = {
+                    route = when {
+                        fromWithdraw -> ProfileRoute.Withdraw
+                        fromWallet -> ProfileRoute.Balance
+                        else -> ProfileRoute.Home
+                    }
+                    fromWithdraw = false
+                    fromWallet = false
+                },
             )
             ProfileRoute.Exchange -> ExchangeScreen(
                 copy = copy,
-                onBack = { route = ProfileRoute.Home },
+                onBack = {
+                    route = if (fromWallet) ProfileRoute.Balance else ProfileRoute.Home
+                    fromWallet = false
+                },
             )
             ProfileRoute.PaidContact -> app.xani.feature.paid.PaidContactScreen(
                 copy = copy,
@@ -499,7 +565,17 @@ fun ProfileScreen(
             )
             ProfileRoute.CoinSellers -> CoinSellersScreen(
                 copy = copy,
-                onBack = { route = ProfileRoute.Home },
+                onBack = {
+                    route = if (fromWallet || walletSeller != null) ProfileRoute.Balance else ProfileRoute.Home
+                    fromWallet = false
+                    walletSeller = null
+                },
+                entry = walletSeller,
+            )
+            ProfileRoute.SellerPayroll -> CoinSellersScreen(
+                copy = copy,
+                payrollOnly = true,
+                onBack = { route = ProfileRoute.Withdraw },
             )
             ProfileRoute.Share -> ProfileShareScreen(
                 copy = copy,
@@ -531,6 +607,13 @@ fun ProfileScreen(
                     route = ProfileRoute.Home
                 },
                 startRequestId = roleRequestId,
+            )
+            ProfileRoute.Face -> FaceStatusScreen(
+                copy = copy,
+                onBack = {
+                    faceEpoch++
+                    route = if (faceBackHome) ProfileRoute.Home else ProfileRoute.Settings
+                },
             )
             ProfileRoute.Moderation -> ModerationScreen(
                 copy = copy,

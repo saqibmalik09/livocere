@@ -34,6 +34,10 @@ data class PersonData(
     /** Lifetime gifting totals, in coins: gifted out / received as gifts. */
     val sentCoins: Long = 0L,
     val receivedCoins: Long = 0L,
+    /** ISO-3166 alpha-2 for the flag next to the name; empty = none. */
+    val country: String = "",
+    /** "" | male | female | prefer_not — prefer_not / empty draw nothing. */
+    val gender: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = PersonData(
@@ -56,6 +60,8 @@ data class PersonData(
             receiverLevel = LevelData.fromOrNull(json.obj("receiver_level")),
             sentCoins = json.long("sent_coins"),
             receivedCoins = json.long("received_coins"),
+            country = json.str("country"),
+            gender = json.str("gender"),
         )
     }
 }

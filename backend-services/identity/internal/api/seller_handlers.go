@@ -584,7 +584,8 @@ func (h *handlers) sellerMe(w http.ResponseWriter, r *http.Request, p principal)
 		"active":          prof.Active,
 		"can_send":        prof.Active && p.Grants.CanSlug(permSellersSend, store.ScopeGlobal, 0),
 		"whatsapp":        prof.Whatsapp, "account_no": prof.AccountNo,
-		"payroll_enabled": prof.Active && prof.PayrollEnabled,
+		"payroll_enabled": prof.Active && prof.PayrollEnabled && len(prof.PayrollCountryIDs) > 0,
+		"payroll_country_ids": prof.PayrollCountryIDs,
 		"min_send":        minSend, "max_send": maxSend, "max_per_user_day": cfg.MaxPerUserDay,
 		"fee_bps": cfg.FeeBps, "bonus_bps": cfg.BonusBps,
 		"debit_currency": cfg.DebitCurrency, "credit_currency": cfg.CreditCurrency,
@@ -840,13 +841,21 @@ func sellerDecideErr(err error) error {
 
 // sellersPublic: GET /v1/sellers — the list users browse, shaped entirely by
 // the control panel (request mode, which fields show, the policy line).
-func (h *handlers) sellersPublic(w http.ResponseWriter, r *http.Request, _ principal) {
+// payroll_enabled is true only when the viewer's country is in that seller's
+// payroll_country_ids (empty list = nobody).
+func (h *handlers) sellersPublic(w http.ResponseWriter, r *http.Request, p principal) {
 	cfg := h.sellerCfg()
 	if !cfg.Enabled {
 		httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"enabled": false, "sellers": []any{}})
 		return
 	}
-	rows, err := h.store.ListSellers(r.Context(), cfg.RoleIDs, r.URL.Query().Get("q"), true, 100)
+	ctx := r.Context()
+	viewerCountry, err := h.store.UserCountry(ctx, p.UserID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		httpx.WriteError(w, err)
+		return
+	}
+	rows, err := h.store.ListSellers(ctx, cfg.RoleIDs, r.URL.Query().Get("q"), true, 100)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -857,7 +866,7 @@ func (h *handlers) sellersPublic(w http.ResponseWriter, r *http.Request, _ princ
 		v := map[string]any{
 			"user_id": strconv.FormatInt(s.UserID, 10), "username": s.Username,
 			"full_name": s.FullName, "avatar_url": s.AvatarURL,
-			"payroll_enabled": s.PayrollEnabled,
+			"payroll_enabled": s.PayrollForCountry(viewerCountry),
 		}
 		if !listOnly {
 			if cfg.ListShowWhatsapp && s.Whatsapp != "" {
@@ -1251,16 +1260,17 @@ func (h *handlers) adminSellerGet(w http.ResponseWriter, r *http.Request, _ prin
 }
 
 // adminSellerPatch: PATCH /v1/admin/sellers/{id}
-// {whatsapp?, account_no?, active?, min_send?, max_send?, note?, payroll_enabled?}
+// {whatsapp?, account_no?, active?, min_send?, max_send?, note?, payroll_enabled?, payroll_country_ids?}
 func (h *handlers) adminSellerPatch(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
-		Whatsapp       *string `json:"whatsapp"`
-		AccountNo      *string `json:"account_no"`
-		Active         *bool   `json:"active"`
-		MinSend        *int64  `json:"min_send"`
-		MaxSend        *int64  `json:"max_send"`
-		Note           *string `json:"note"`
-		PayrollEnabled *bool   `json:"payroll_enabled"`
+		Whatsapp          *string  `json:"whatsapp"`
+		AccountNo         *string  `json:"account_no"`
+		Active            *bool    `json:"active"`
+		MinSend           *int64   `json:"min_send"`
+		MaxSend           *int64   `json:"max_send"`
+		Note              *string  `json:"note"`
+		PayrollEnabled    *bool    `json:"payroll_enabled"`
+		PayrollCountryIDs *[]int16 `json:"payroll_country_ids"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -1297,6 +1307,32 @@ func (h *handlers) adminSellerPatch(w http.ResponseWriter, r *http.Request, p pr
 	}
 	if req.PayrollEnabled != nil {
 		prof.PayrollEnabled = *req.PayrollEnabled
+	}
+	if req.PayrollCountryIDs != nil {
+		ids := make([]int16, 0, len(*req.PayrollCountryIDs))
+		seen := map[int16]struct{}{}
+		ref := h.svc.RefData()
+		for _, cid := range *req.PayrollCountryIDs {
+			if cid < 1 {
+				continue
+			}
+			if _, ok := ref.CountryByID(cid); !ok {
+				httpx.WriteError(w, httpx.E(http.StatusBadRequest, "bad_country",
+					fmt.Sprintf("Unknown country id %d.", cid)))
+				return
+			}
+			if _, dup := seen[cid]; dup {
+				continue
+			}
+			seen[cid] = struct{}{}
+			ids = append(ids, cid)
+		}
+		prof.PayrollCountryIDs = ids
+	}
+	if prof.PayrollEnabled && len(prof.PayrollCountryIDs) == 0 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "payroll_countries_required",
+			"Select at least one country when payroll is on. Only users in those countries see Withdraw."))
+		return
 	}
 	prof.UserID = id
 	out, err := h.store.UpsertSellerProfile(ctx, prof)

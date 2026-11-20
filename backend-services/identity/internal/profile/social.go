@@ -59,6 +59,10 @@ type PersonView struct {
 	LiveRoomID string `json:"live_room_id,omitempty"`
 	LiveKind   string `json:"live_kind,omitempty"`
 	LiveTitle  string `json:"live_title,omitempty"`
+	// Country: ISO-3166 alpha-2 for the flag next to the name. Empty = none.
+	Country string `json:"country,omitempty"`
+	// Gender: "" | male | female | prefer_not. Empty / prefer_not draw nothing.
+	Gender string `json:"gender,omitempty"`
 }
 
 // FollowView is the ack for a follow toggle: the caller's and the target's
@@ -140,6 +144,8 @@ func (s *Service) Person(ctx context.Context, viewerID, id int64) (PersonView, e
 		Bio: p.Bio, Status: p.Status, FollowingCount: p.FollowingCount,
 		FrameURL: frame.AssetKey, FrameMime: frame.AssetMime,
 		BadgeURL: badge.AssetKey, BadgeMime: badge.AssetMime,
+		Country: strings.ToUpper(strings.TrimSpace(p.Country)),
+		Gender:  genderName(p.Gender),
 	}
 	if s.levels != nil {
 		totals, err := s.store.GiftTotalsByIDs(ctx, []int64{id})

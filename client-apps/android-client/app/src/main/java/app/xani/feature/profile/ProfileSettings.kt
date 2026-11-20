@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import app.xani.core.net.FaceStatusData
 import app.xani.core.net.Perm
 import app.xani.core.net.SellerMeData
 import app.xani.core.net.Xani
@@ -60,12 +61,18 @@ internal fun ProfileSettingsScreen(
     var transferOn by remember { mutableStateOf(false) }
     var exchangeOn by remember { mutableStateOf(false) }
     var paidOn by remember { mutableStateOf(PaidContactGate.overview.value?.enabled == true) }
+    // Face verification lives on this gear screen (there is no hamburger).
+    // Show while the engine is on, or whenever the account already has a
+    // record, so a verified host still sees their status if the feature
+    // is later paused.
+    var face by remember { mutableStateOf<FaceStatusData?>(null) }
     LaunchedEffect(Unit) { sellerMe = Xani.sellers.me().value }
     LaunchedEffect(Unit) {
         Xani.transfers.me().value?.let { transferOn = it.enabled && it.canSend }
         Xani.exchange.me().value?.let { exchangeOn = it.enabled && it.canUse }
     }
     LaunchedEffect(Unit) { paidOn = PaidContactGate.enabled() == true }
+    LaunchedEffect(Unit) { face = Xani.face.status().value }
     // Accounts (capture, mic, warnings, block) and Live (pin, end any) are the
     // two lanes of the one moderation screen; any of those powers opens it.
     val canModerate = Xani.session.can(Perm.ModerateUsers) ||
@@ -124,12 +131,20 @@ internal fun ProfileSettingsScreen(
             }
             SettingsGroup(
                 title = copy.t(Copy.ProfileDrawerAccount),
-                items = listOf(
-                    copy.t(Copy.ProfileSwitchAccounts) to "switch",
-                    copy.t(Copy.ProfileShare) to "share",
-                    passwordLabel to "password",
-                ),
+                items = buildList {
+                    add(copy.t(Copy.ProfileSwitchAccounts) to "switch")
+                    add(copy.t(Copy.ProfileShare) to "share")
+                    add(passwordLabel to "password")
+                    val f = face
+                    if (f != null && (f.enabled || f.status != "none")) {
+                        add(copy.t(Copy.FaceTitle) to "face")
+                    }
+                },
                 onAction = onAction,
+                subtitleFor = { key ->
+                    val f = face
+                    if (f == null || key != "face") null else faceStatusLabel(copy, f).first
+                },
             )
             SettingsGroup(
                 title = copy.t(Copy.ProfileDrawerCreator),
@@ -215,6 +230,7 @@ private fun SettingsGroup(
     title: String,
     items: List<Pair<String, String>>,
     onAction: (String) -> Unit,
+    subtitleFor: ((String) -> String?)? = null,
 ) {
     XaniText(
         title.uppercase(),
@@ -238,7 +254,19 @@ private fun SettingsGroup(
                     .padding(horizontal = rdp(18), vertical = rdp(15)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                XaniText(label, Type.Label, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    XaniText(label, Type.Label, color = ProfileTokens.Text, fontSizeOverride = 15f)
+                    val sub = subtitleFor?.invoke(key)
+                    if (!sub.isNullOrBlank()) {
+                        XaniText(
+                            sub,
+                            Type.Caption,
+                            color = Color(0xFFAAAAAA),
+                            fontSizeOverride = 12f,
+                            modifier = Modifier.padding(top = rdp(2)),
+                        )
+                    }
+                }
                 if (key == "language") {
                     XaniText(
                         AppLang.label(lang),

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { get, patch, post } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
+import { useCountries, type Country } from './PaymentMethods'
 
 export type SellerRow = {
   user_id: string
@@ -23,6 +24,8 @@ export type SellerRow = {
   topped_up: number
   /** Accept diamond withdraw requests from users (seller payroll). */
   payroll_enabled: boolean
+  /** Country ids that may see Withdraw for this seller. Empty = nobody. */
+  payroll_country_ids?: number[]
 }
 
 type SellerTotals = {
@@ -48,6 +51,7 @@ type SellerDetail = {
     max_send: number
     note: string
     payroll_enabled: boolean
+    payroll_country_ids?: number[]
   }
   totals: SellerTotals
   balance: { coins: number; diamonds: number; beans: number }
@@ -241,7 +245,9 @@ export function SellersPage() {
                       </td>
                       <td>
                         <span className={`status-pill ${s.payroll_enabled ? 'on' : 'off'}`}>
-                          {s.payroll_enabled ? 'On' : 'Off'}
+                          {s.payroll_enabled
+                            ? `On (${(s.payroll_country_ids || []).length || 0})`
+                            : 'Off'}
                         </span>
                       </td>
                       <td className="nowrap">
@@ -337,7 +343,13 @@ function SellerDetailView({ row, manage, onBack }: { row: SellerRow; manage: boo
 
       <div className="catalog-split">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {manage && detail ? <ProfileEditor detail={detail} onSaved={() => void load()} /> : null}
+          {manage && detail ? (
+            <ProfileEditor
+              key={`${detail.profile.user_id}-${detail.profile.payroll_enabled}-${(detail.profile.payroll_country_ids || []).join(',')}`}
+              detail={detail}
+              onSaved={() => void load()}
+            />
+          ) : null}
           {manage ? <TopupForm sellerID={row.user_id} onDone={() => void load()} /> : null}
         </div>
         <Card>
@@ -359,6 +371,7 @@ function SellerDetailView({ row, manage, onBack }: { row: SellerRow; manage: boo
 
 function ProfileEditor({ detail, onSaved }: { detail: SellerDetail; onSaved: () => void }) {
   const p = detail.profile
+  const countries = useCountries()
   const [whatsapp, setWhatsapp] = useState(p.whatsapp)
   const [accountNo, setAccountNo] = useState(p.account_no)
   const [active, setActive] = useState(p.active)
@@ -366,11 +379,39 @@ function ProfileEditor({ detail, onSaved }: { detail: SellerDetail; onSaved: () 
   const [maxSend, setMaxSend] = useState(String(p.max_send || 0))
   const [note, setNote] = useState(p.note)
   const [payrollEnabled, setPayrollEnabled] = useState(Boolean(p.payroll_enabled))
+  const [payrollCountries, setPayrollCountries] = useState<number[]>(() =>
+    Array.isArray(p.payroll_country_ids) ? [...p.payroll_country_ids] : [],
+  )
+  const [countryFilter, setCountryFilter] = useState('')
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
   const [ok, setOk] = useState('')
 
+  const filteredCountries = useMemo(() => {
+    const q = countryFilter.trim().toLowerCase()
+    if (!q) return countries
+    return countries.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.iso2.toLowerCase().includes(q) ||
+        c.iso3.toLowerCase().includes(q),
+    )
+  }, [countries, countryFilter])
+
+  const selectedNames = useMemo(() => {
+    const map = new Map(countries.map((c) => [c.id, c.name]))
+    return payrollCountries.map((id) => map.get(id) || `#${id}`).join(', ')
+  }, [countries, payrollCountries])
+
+  const toggleCountry = (id: number) => {
+    setPayrollCountries((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
   const save = async () => {
+    if (payrollEnabled && payrollCountries.length === 0) {
+      setErr('Select at least one country when payroll is on. Only users in those countries see Withdraw.')
+      return
+    }
     setSaving(true)
     setErr('')
     setOk('')
@@ -382,6 +423,7 @@ function ProfileEditor({ detail, onSaved }: { detail: SellerDetail; onSaved: () 
       max_send: Math.max(0, Math.floor(Number(maxSend) || 0)),
       note: note.trim(),
       payroll_enabled: payrollEnabled,
+      payroll_country_ids: payrollCountries,
     })
     setSaving(false)
     if (!r.ok) {
@@ -428,13 +470,65 @@ function ProfileEditor({ detail, onSaved }: { detail: SellerDetail; onSaved: () 
           <span>
             <span style={{ fontSize: 13, fontWeight: 600, display: 'block' }}>Payroll (withdraws)</span>
             <span className="muted" style={{ fontSize: 12 }}>
-              Off by default. When on, users can send this seller a diamond withdraw (Bank / Binance / Other + account
-              number). Uses the same min/max/window as platform withdrawals. The seller pays fiat and approves or rejects
-              in the app.
+              Off by default. When on, users in the selected countries can send this seller a diamond withdraw (Bank /
+              Binance / Other + account number). Uses the same min/max/window as platform withdrawals. The seller pays
+              fiat and approves or rejects in the app.
             </span>
           </span>
         </label>
       </div>
+      {payrollEnabled ? (
+        <div style={{ marginTop: 16 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Payroll countries</div>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+            Required. Only app users whose profile country is in this list see the Withdraw button for this seller.
+            {selectedNames ? (
+              <>
+                {' '}
+                Selected: <strong>{selectedNames}</strong>
+              </>
+            ) : (
+              <> None selected yet.</>
+            )}
+          </div>
+          <Field
+            label="Filter countries"
+            value={countryFilter}
+            onChange={(e) => setCountryFilter(e.target.value)}
+            placeholder="Pakistan, BD, PK…"
+          />
+          <div
+            style={{
+              marginTop: 8,
+              maxHeight: 220,
+              overflow: 'auto',
+              border: '1px solid var(--border, #e5e7eb)',
+              borderRadius: 8,
+              padding: 8,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+              gap: 4,
+            }}
+          >
+            {filteredCountries.map((c: Country) => (
+              <label
+                key={c.id}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer', padding: 4 }}
+              >
+                <input
+                  type="checkbox"
+                  checked={payrollCountries.includes(c.id)}
+                  onChange={() => toggleCountry(c.id)}
+                />
+                <span>
+                  {c.name} <span className="muted">({c.iso2})</span>
+                </span>
+              </label>
+            ))}
+            {filteredCountries.length === 0 ? <span className="muted">No countries match.</span> : null}
+          </div>
+        </div>
+      ) : null}
       <div className="form-actions">
         <Button loading={saving} onClick={() => void save()}>
           Save profile

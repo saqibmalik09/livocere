@@ -90,6 +90,7 @@ import androidx.compose.ui.window.DialogProperties
 import app.xani.core.device.DeviceClass
 import app.xani.core.net.PaidQuote
 import app.xani.core.net.PaidSide
+import app.xani.feature.call.rememberCallPermissions
 import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -202,6 +203,8 @@ fun ChatThread(
     val callIcon = if (vanishOn) Color.White.copy(alpha = 0.7f) else Colors.TextSoft
     val theirBg = if (vanishOn) Color.White.copy(alpha = 0.08f) else Colors.Surface
     val theirText = if (vanishOn) Color.White.copy(alpha = 0.9f) else Colors.Text
+    val callPermissions = rememberCallPermissions()
+    val canCall = !chat.group && chat.peerId != 0L && !chat.blocked
     val msgs = inbox.thread(chat.id)
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -398,6 +401,20 @@ fun ChatThread(
                         )
                     }
                 }
+            }
+            if (canCall) {
+                RoundIcon(callBg, onClick = {
+                    callPermissions(false) { inbox.startCall(chat.id, video = false) }
+                }) {
+                    ChatIco.Phone(callIcon, rdp(16))
+                }
+                Spacer(Modifier.width(rdp(6)))
+                RoundIcon(callBg, onClick = {
+                    callPermissions(true) { inbox.startCall(chat.id, video = true) }
+                }) {
+                    ChatIco.Video(callIcon, rdp(18))
+                }
+                Spacer(Modifier.width(rdp(6)))
             }
             RoundIcon(callBg, onClick = { menu = !menu }) {
                 ChatIco.MoreV(callIcon)

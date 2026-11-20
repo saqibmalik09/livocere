@@ -101,12 +101,14 @@ enum class ProfileRoute {
     Report,
     Terms,
     Roles,
+    Face,
     Moderation,
     FindFriends,
     DeleteAccount,
     MyLive,
     MyRewards,
     Liked,
+    SellerPayroll,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */
@@ -167,6 +169,8 @@ data class ProfileSnapshot(
     val bio: String,
     val status: String,
     val gender: ProfileGender,
+    /** ISO-3166 alpha-2 for the Me header flag; empty when unset. */
+    val countryIso: String = "",
     val verified: Boolean,
     /** Storage key or absolute URL of the profile picture; empty = initials. */
     val avatarUrl: String,
@@ -568,6 +572,8 @@ object ProfileStore {
                 bio = if (keepTyped) current.bio else data.bio,
                 status = if (keepTyped) current.status else data.status,
                 gender = if (keepTyped) current.gender else data.gender.toGender(current.gender),
+                countryIso = data.country.trim().uppercase().takeIf { it.length == 2 }.orEmpty()
+                    .ifEmpty { current.countryIso },
                 verified = data.emailVerified,
                 // The picture is never locally authored beyond the upload's own
                 // preview, so the server's key always wins here.

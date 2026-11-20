@@ -202,9 +202,14 @@ func (h *handlers) sellerPayrollCreate(w http.ResponseWriter, r *http.Request, p
 		httpx.WriteError(w, perr)
 		return
 	}
-	if !ok || !prof.Active || !prof.PayrollEnabled || sellerID == p.UserID {
+	viewerCountry, cerr := h.store.UserCountry(ctx, p.UserID)
+	if cerr != nil && !errors.Is(cerr, store.ErrNotFound) {
+		httpx.WriteError(w, cerr)
+		return
+	}
+	if !ok || sellerID == p.UserID || !prof.SellerPayrollForCountry(viewerCountry) {
 		httpx.WriteError(w, httpx.E(http.StatusNotFound, "seller_unavailable",
-			"That seller is not taking withdraws."))
+			"That seller is not taking withdraws in your country."))
 		return
 	}
 

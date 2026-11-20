@@ -936,7 +936,11 @@ internal fun CreateLiveRoom(
                             RoyalIcon(R.drawable.royal_icon_gift, rdp(26))
                         }
                         LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
-                            RoyalIcon(R.drawable.royal_icon_speaker, rdp(24), alpha = if (micOn) 1f else 0.35f)
+                            CreateIco.Mic(
+                                if (micOn) Color.White else Color.White.copy(alpha = 0.45f),
+                                rdp(18),
+                                off = !micOn,
+                            )
                         }
                         LiveTool(active = camOn, onClick = { LiveSession.toggleCamera() }) {
                             CreateIco.Cam(if (camOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !camOn)
@@ -970,7 +974,11 @@ internal fun CreateLiveRoom(
                             RoyalIcon(R.drawable.royal_icon_chat, rdp(24))
                         }
                         LiveTool(active = micOn, circled = false, onClick = { LiveSession.toggleMute() }) {
-                            RoyalIcon(R.drawable.royal_icon_speaker, rdp(24), alpha = if (micOn) 1f else 0.35f)
+                            CreateIco.Mic(
+                                if (micOn) Color.White else Color.White.copy(alpha = 0.45f),
+                                rdp(18),
+                                off = !micOn,
+                            )
                         }
                         LiveTool(active = toolsMenu, circled = false, onClick = { toolsMenu = !toolsMenu }) {
                             RoyalIcon(R.drawable.royal_icon_menu, rdp(22))

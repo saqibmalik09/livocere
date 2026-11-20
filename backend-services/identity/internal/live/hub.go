@@ -48,6 +48,11 @@ const (
 	// KindProfileViews is "somebody opened your profile": the new visit count on
 	// the owner's topic, so the header moves while they are looking at it.
 	KindProfileViews = "profile_views"
+	// KindWear: what this account is wearing right now (frame / badge / entrance).
+	// Sent when the dashboard grants, expires or revokes a bag item, and when
+	// the owner activates or parks one — so a removed frame leaves every device
+	// at once instead of sticking until the next cold start.
+	KindWear = "wear"
 	// KindVersion: a released app version was turned on or off. Broadcast to
 	// every connected device; each re-checks its own build against /v1/app/version
 	// so an old build is blocked (or released) without a restart.

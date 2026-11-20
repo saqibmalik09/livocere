@@ -64,7 +64,12 @@ import java.util.UUID
  * "My requests" tab with its status.
  */
 @Composable
-internal fun WithdrawScreen(copy: Copy, onBack: () -> Unit) {
+internal fun WithdrawScreen(
+    copy: Copy,
+    onBack: () -> Unit,
+    onSellerPayroll: () -> Unit = {},
+    onTransfer: () -> Unit = {},
+) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var home by remember { mutableStateOf<WithdrawHomeData?>(null) }
     var homeLoading by remember { mutableStateOf(true) }
@@ -133,6 +138,7 @@ internal fun WithdrawScreen(copy: Copy, onBack: () -> Unit) {
             ) {
                 WdTab(copy.t(Copy.WithdrawTabMethods), tab == 0, Modifier.weight(1f)) { tab = 0 }
                 WdTab(copy.t(Copy.WithdrawTabRequests), tab == 1, Modifier.weight(1f)) { tab = 1 }
+                WdTab(copy.t(Copy.TransferTitle), active = false, Modifier.weight(1f), onClick = onTransfer)
             }
             if (banner.isNotEmpty()) {
                 Box(
@@ -145,7 +151,7 @@ internal fun WithdrawScreen(copy: Copy, onBack: () -> Unit) {
             }
 
             when (tab) {
-                0 -> MethodsTab(copy, home, homeLoading) { picked = it }
+                0 -> MethodsTab(copy, home, homeLoading, onSellerPayroll) { picked = it }
                 else -> RequestsTab(copy, requestsKey)
             }
         }
@@ -259,13 +265,48 @@ private fun WdTab(label: String, active: Boolean, modifier: Modifier, onClick: (
 // ─── methods ─────────────────────────────────────────────────────────────────
 
 @Composable
-private fun MethodsTab(copy: Copy, home: WithdrawHomeData?, loading: Boolean, onPick: (PaymentMethodData) -> Unit) {
+private fun MethodsTab(
+    copy: Copy,
+    home: WithdrawHomeData?,
+    loading: Boolean,
+    onSellerPayroll: () -> Unit,
+    onPick: (PaymentMethodData) -> Unit,
+) {
     val methods = home?.methods.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rdp(32))) {
+        item(key = "seller") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = rdp(16), vertical = rdp(5))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(ProfileTokens.Text)
+                    .pressable(onClick = onSellerPayroll)
+                    .padding(rdp(14)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(rdp(44)).clip(RoundedCornerShape(rdp(12))).background(Color.White.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ProfileIco.Path("M12 4v12m0 0l-4-4m4 4l4-4M4 20h16", Color.White)
+                }
+                Spacer(Modifier.width(rdp(12)))
+                Column(Modifier.weight(1f)) {
+                    XaniText(copy.t(Copy.WithdrawViaSeller), Type.LabelBold, color = Color.White, fontSizeOverride = 15f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    XaniText(
+                        copy.t(Copy.WithdrawViaSellerSub), Type.Caption, color = Color.White.copy(alpha = 0.75f),
+                        fontSizeOverride = 12f, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(rdp(8)))
+                ProfileIco.Chevron(Color.White.copy(alpha = 0.7f), rdp(16))
+            }
+        }
         item(key = "head") {
             XaniText(
                 copy.t(Copy.WithdrawPickMethod), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f,
-                modifier = Modifier.padding(horizontal = rdp(20)).padding(bottom = rdp(8)),
+                modifier = Modifier.padding(horizontal = rdp(20)).padding(top = rdp(10), bottom = rdp(8)),
             )
         }
         if (methods.isEmpty()) {

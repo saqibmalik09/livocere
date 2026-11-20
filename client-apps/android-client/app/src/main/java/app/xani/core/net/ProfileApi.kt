@@ -42,6 +42,8 @@ data class ProfileData(
     val location: String = "",
     val birthday: String = "",
     val gender: String = "",
+    /** ISO-3166 alpha-2 from the profile row; empty when unset. */
+    val country: String = "",
     val rev: Long = 0,
     val usernameCooldownDays: Int = 0,
     val balance: Balance = Balance(),
@@ -80,6 +82,7 @@ data class ProfileData(
         "location" to location,
         "birthday" to birthday,
         "gender" to gender,
+        "country" to country,
         "rev" to rev,
         "username_cooldown_days" to usernameCooldownDays,
         "balance" to jsonOf(
@@ -103,6 +106,7 @@ data class ProfileData(
             location = json.str("location"),
             birthday = json.str("birthday"),
             gender = json.str("gender"),
+            country = json.str("country"),
             rev = json.long("rev"),
             usernameCooldownDays = json.int("username_cooldown_days"),
             balance = json.obj("balance")?.let(Balance::from) ?: Balance(),
@@ -226,10 +230,14 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onReward: (RewardToast) -> Unit = {},
         onGifting: (GiftingUserEvent) -> Unit = {},
         onPaid: (PaidChargeEvent) -> Unit = {},
+        onWear: (WearEvent) -> Unit = {},
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
             "profile" -> onProfile(ProfileData.from(data))
+            // Dashboard grant/expire/revoke or owner activate/park: clear or swap
+            // the worn frame/badge/entrance on every device at once.
+            "wear" -> onWear(WearEvent.from(data))
             // Something happened to me ("x viewed your story"): one lane row.
             "activity" -> onActivity(ActivityData.from(data))
             "notice" -> onNotice(NoticeData.from(data))
@@ -264,5 +272,33 @@ class ProfileApi internal constructor(private val api: ApiClient) {
                 name.startsWith("call_") || name.startsWith("live_") -> onCall(name, data)
             }
         }
+    }
+}
+
+/** What this account is wearing right now — empty urls clear a stale ring. */
+@Immutable
+data class WearEvent(
+    val userId: Long,
+    val frameUrl: String,
+    val frameMime: String,
+    val badgeUrl: String,
+    val badgeMime: String,
+    val entranceUrl: String,
+    val entranceMime: String,
+    val entranceMs: Int,
+    val entranceSound: String,
+) {
+    companion object {
+        fun from(json: JSONObject) = WearEvent(
+            userId = json.id("user_id"),
+            frameUrl = json.str("frame_url"),
+            frameMime = json.str("frame_mime"),
+            badgeUrl = json.str("badge_url"),
+            badgeMime = json.str("badge_mime"),
+            entranceUrl = json.str("entrance_url"),
+            entranceMime = json.str("entrance_mime"),
+            entranceMs = json.int("entrance_ms"),
+            entranceSound = json.str("entrance_sound"),
+        )
     }
 }

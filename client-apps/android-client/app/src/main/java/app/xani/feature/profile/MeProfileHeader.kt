@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,9 +36,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.xani.R
+import app.xani.core.net.FaceStatusData
 import app.xani.core.net.LevelData
 import app.xani.core.net.ShelfCategoryData
 import app.xani.core.net.StoreShelfData
+import app.xani.core.net.Xani
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.NameBadge
 import app.xani.i18n.Copy
@@ -83,8 +88,21 @@ internal fun ProfileHeader(
     onRewards: () -> Unit,
     onRoles: () -> Unit,
     onInvite: () -> Unit = {},
+    /** Opens account face verification (the old dead "Verified" list row). */
+    onFace: () -> Unit = {},
+    /** Bumped when returning from the face screen so the Me row re-reads status. */
+    faceEpoch: Int = 0,
 ) {
     val flag = remember(countryIso) { isoFlag(countryIso) }
+    // Face status for the Me list row — label flips to "Face verified" once
+    // approved; the row always opens the face screen (gear Settings also has it).
+    var face by remember { mutableStateOf<FaceStatusData?>(null) }
+    LaunchedEffect(faceEpoch) { face = Xani.face.status().value }
+    val faceOk = face?.faceVerified == true || face?.status == "verified"
+    // Me list: "Face verified" when done; otherwise "Face verification" with
+    // the live status (Not verified / Under review / …) as the trailing value.
+    val faceTitle = if (faceOk) copy.t(Copy.FaceOkVerified) else copy.t(Copy.FaceTitle)
+    val faceValue = if (faceOk || face == null) "" else faceStatusLabel(copy, face!!).first
     Column(Modifier.fillMaxWidth()) {
         JewelBand {
             Box(Modifier.fillMaxWidth()) {
@@ -114,6 +132,9 @@ internal fun ProfileHeader(
                             )
                             if (flag.isNotEmpty()) {
                                 XaniText(flag, Type.Label, fontSizeOverride = 16f)
+                            }
+                            genderMark(snapshot.gender)?.let { mark ->
+                                XaniText(mark, Type.LabelBold, color = MeProfile.Ink, fontSizeOverride = 14f)
                             }
                             if (snapshot.verified) ProfileIco.Verified(rdp(16))
                             val wornBadges by FrameStore.badges.collectAsState()
@@ -330,11 +351,17 @@ internal fun ProfileHeader(
                     onClick = { onStore(mallScope(shelf, "badge", copy), false) },
                 ) { ProfileIco.Medal(MeProfile.Gold, rdp(18)) }
                 Hairline()
+                // Always tappable — even when already "Face verified" — so the
+                // status screen stays reachable; Continue there returns here.
                 LinkRow(
-                    title = copy.t(Copy.ProfileVerified),
-                    chevron = snapshot.verified,
-                    onClick = {},
-                ) { ProfileIco.Verified(rdp(18)) }
+                    title = faceTitle,
+                    value = faceValue,
+                    chevron = true,
+                    onClick = onFace,
+                ) {
+                    if (faceOk) ProfileIco.Verified(rdp(18))
+                    else ProfileIco.Face(MeProfile.Gold, rdp(18))
+                }
             }
         }
         Spacer(Modifier.height(rdp(12)))
@@ -650,11 +677,25 @@ private fun isNobelName(raw: String): Boolean {
 private fun nobelToken(raw: String): String = raw.trim().lowercase().trimEnd('s')
 
 /** ISO-3166 alpha-2 → regional-indicator flag. Empty when the account has none. */
-private fun isoFlag(iso: String): String {
+internal fun isoFlag(iso: String): String {
     val code = iso.trim().uppercase()
     if (code.length != 2) return ""
     val a = code[0]
     val b = code[1]
     if (a !in 'A'..'Z' || b !in 'A'..'Z') return ""
     return String(intArrayOf(0x1F1E6 + (a - 'A'), 0x1F1E6 + (b - 'A')), 0, 2)
+}
+
+/** Compact gender glyph beside a name. Prefer-not / unset draw nothing. */
+internal fun genderMark(gender: ProfileGender): String? = when (gender) {
+    ProfileGender.Male -> "♂"
+    ProfileGender.Female -> "♀"
+    ProfileGender.PreferNot -> null
+}
+
+/** Wire gender string → glyph. Unknown / prefer_not → null. */
+internal fun genderMark(wire: String): String? = when (wire.trim().lowercase()) {
+    "male" -> "♂"
+    "female" -> "♀"
+    else -> null
 }

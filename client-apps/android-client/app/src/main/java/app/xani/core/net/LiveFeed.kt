@@ -118,6 +118,15 @@ object LiveFeed {
     /** A paid message or call minute was charged on one of my chats (either side). */
     val paid: SharedFlow<PaidChargeEvent> = _paid
 
+    private val _wear = MutableSharedFlow<WearEvent>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Worn frame/badge/entrance changed (dashboard grant/expire/revoke or self activate). */
+    val wear: SharedFlow<WearEvent> = _wear
+
     /** Connection state, so the thread header can say "Connecting…" honestly. */
     private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
@@ -231,6 +240,7 @@ object LiveFeed {
                         onReward = { _rewards.tryEmit(it) },
                         onGifting = { _gifting.tryEmit(it) },
                         onPaid = { _paid.tryEmit(it) },
+                        onWear = { _wear.tryEmit(it) },
                     )
                 } finally {
                     synchronized(lock) { if (gen == generation) _connected.value = false }

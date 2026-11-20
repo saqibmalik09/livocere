@@ -340,6 +340,17 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /** Face verification: head and shoulders — circle plus a cubic curve, no arcs. */
+    @Composable
+    fun Face(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(12f, 8.2f, 3.6f, stroke(tint, 1.6f)),
+            VShape.D("M4.8 20C5.6 16.7 8.5 14.7 12 14.7C15.5 14.7 18.4 16.7 19.2 20", stroke(tint, 1.6f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     /** History: a clock face wound back by an arrow — "what happened before". */
     @Composable
     fun History(tint: Color, size: Dp = rdp(18)) = VectorCanvas(

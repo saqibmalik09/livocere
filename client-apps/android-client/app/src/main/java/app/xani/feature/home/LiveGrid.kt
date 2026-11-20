@@ -42,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -58,7 +57,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -78,7 +76,6 @@ import app.xani.core.net.Xani
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonAvatar
-import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -94,19 +91,19 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 /**
- * Live browse: My / Popular / Live / Party / PK, then 2-col live cards. Popular,
- * Live, Party, and PK also show the country chips and a section header. My skips
- * both and shows a full-width ornament above the Recent / Follow pills, then
- * the rooms. The ornament is this account's broadcast bar: their picture, and
- * the room title when one exists. Explore / Audio still filter when set,
- * but those chips are not shown. PK is the same fetched page as the other
- * chips, kept to rooms whose listing already carries a battle (`tile.pk`).
+ * Live browse: My / Popular / Live / Party / PK, then 2-col live cards. Popular
+ * mixes video live on top and audio party underneath; Live is video-only;
+ * Party is the audio lane. Popular, Live, Party, and PK also show the country
+ * chips and a section header. My skips both and shows a full-width ornament
+ * above the Recent / Follow pills, then the rooms. The ornament is this
+ * account's broadcast bar: their picture, and the room title when one exists.
+ * Explore / Audio still filter when set, but those chips are not shown. PK is
+ * the same fetched page as the other chips, kept to rooms whose listing
+ * already carries a battle (`tile.pk`).
  *
- * Popular, above the country chips: the live_browse carousel, then Ranking
- * + Mall. Party, above the country chips: the daily hosts podium, then a
- * half-width party_side carousel beside Coming Soon stacked on Ranking, then
- * the live_browse carousel. Live shows the country chips, the section header,
- * and the rooms. Each board is one read when this pane is shown.
+ * Popular and Party, above the country chips: the live_browse carousel, then
+ * Ranking + Mall. Live shows the country chips, the section header, and the
+ * rooms. Each board is one read when this pane is shown.
  * Banners are a cache read — the pane never blocks on IO.
  */
 @Composable
@@ -118,8 +115,6 @@ internal fun LiveBrowsePane(
     /** False until the first server read lands: an empty list then is "loading", not "nobody". */
     loaded: Boolean = true,
     onRanking: () -> Unit = {},
-    /** Open the ranking already on the Couples (CP) tab — the Party CP tile. */
-    onRankingCouples: () -> Unit = {},
     onMall: () -> Unit = {},
     onSearch: () -> Unit = {},
     /** ISO-2 of the signed-in user (or device); prioritizes that chip in the row, not selection. */
@@ -155,11 +150,6 @@ internal fun LiveBrowsePane(
     LaunchedEffect(myList) {
         if (myList == MyList.Recent) LiveJoinHistory.prune()
     }
-    // party_side is a separate placement request. Same one-shot cache read as
-    // live_browse — not a poll, and not again on recomposition.
-    LaunchedEffect(Unit) {
-        BannerStore.loadPartySide()
-    }
     // live_browse auto-advance — 3.2s loop; images already cached / prefetching.
     // Only while Popular or Party is showing. My, Live, and PK do not keep the timer.
     val showBanners = (popular || party) && banners.isNotEmpty()
@@ -171,27 +161,12 @@ internal fun LiveBrowsePane(
             bannerIdx = (bannerIdx + 1) % banners.size
         }
     }
-    // Top gift senders for the ranking podium. One read per time this pane is
+    // Top gift senders for the ranking tile. One read per time this pane is
     // shown — not on recomposition. A failure leaves the holes empty.
     var topSenders by remember { mutableStateOf<List<LeaderboardRowData>>(emptyList()) }
     LaunchedEffect(Unit) {
         val board = Xani.leaderboard.board("senders", "daily").value ?: return@LaunchedEffect
         topSenders = board.items.take(3)
-    }
-    // Top hosts by gifts received, for the Party podium only. Same one-shot
-    // read as the senders board. A failure leaves that step empty.
-    var topHosts by remember { mutableStateOf<List<LeaderboardRowData>>(emptyList()) }
-    LaunchedEffect(Unit) {
-        val board = Xani.leaderboard.board("hosts", "daily").value ?: return@LaunchedEffect
-        topHosts = board.items.take(3)
-    }
-    // No. 1 couple for the Party CP tile. Same one-shot cached read as the
-    // podium boards. A failure (or no ranked couple yet) leaves the tile
-    // showing its label alone — never a fabricated pair.
-    var topCouple by remember { mutableStateOf<LeaderboardRowData?>(null) }
-    LaunchedEffect(Unit) {
-        val board = Xani.leaderboard.board("couples", "daily").value ?: return@LaunchedEffect
-        topCouple = board.items.firstOrNull()
     }
 
     val filtered = remember(tiles, category, country, relations, myList, recentRooms) {
@@ -199,22 +174,27 @@ internal fun LiveBrowsePane(
             val liveByRoom = tiles.associateBy { it.roomId }
             recentRooms.map { saved -> liveByRoom[saved.roomId] ?: saved }
         } else {
-            tiles.filter { t ->
+            val matched = tiles.filter { t ->
                 (country == "ALL" || t.country.equals(country, ignoreCase = true)) &&
                     when (category) {
                         LiveCategory.My -> relations[t.hostId]?.following == true
-                        // Live tab is the main "who is on air" row: audio
-                        // (party) rooms belong here next to video rooms, with
-                        // the same pin / viewers / startedAt order the server
-                        // publishes. The Party tab stays as the curated
-                        // audio-only lane with the podium and full-width rows.
-                        // Narrowing Live to Video hid every party host from
-                        // the row users actually look at, even though the
-                        // server was publishing them normally.
+                        // Popular: video live + audio party together.
+                        LiveCategory.Popular ->
+                            t.kind == LiveKind.Video || t.kind == LiveKind.Audio
+                        // Live / Explore: video rooms only. Audio stays on Party
+                        // (and also under Popular, sorted below video).
+                        LiveCategory.Live, LiveCategory.Explore ->
+                            t.kind == LiveKind.Video
                         LiveCategory.Party, LiveCategory.Audio -> t.kind == LiveKind.Audio
                         LiveCategory.Pk -> t.pk
-                        else -> true
+                        else -> t.kind == LiveKind.Video
                     }
+            }
+            // Popular: live (video) block first, audio party block under it.
+            if (category == LiveCategory.Popular) {
+                matched.sortedBy { if (it.kind == LiveKind.Video) 0 else 1 }
+            } else {
+                matched
             }
         }
     }
@@ -279,85 +259,19 @@ internal fun LiveBrowsePane(
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
                 verticalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                if (party) {
-                    item(span = { GridItemSpan(2) }, key = "party-podium") {
-                        PartyHostPodium(
-                            hosts = topHosts,
-                            modifier = Modifier.padding(top = rdp(10)),
-                        )
-                    }
-                    // party_side carousel | Coming Soon over Ranking. No banners: left stays blank.
-                    item(span = { GridItemSpan(2) }, key = "party-side") {
-                        val partyBanners by BannerStore.partySide.collectAsState()
-                        var partyBannerIdx by remember { mutableIntStateOf(0) }
-                        val advanceParty = partyBanners.size > 1
-                        LaunchedEffect(advanceParty, partyBanners.size) {
-                            if (!advanceParty) return@LaunchedEffect
-                            if (partyBannerIdx >= partyBanners.size) partyBannerIdx = 0
-                            while (true) {
-                                delay(3200)
-                                partyBannerIdx = (partyBannerIdx + 1) % partyBanners.size
-                            }
-                        }
-                        val sideTile = rdp(80)
-                        val sideGap = rdp(8)
-                        val sideHeight = sideTile * 2 + sideGap
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = rdp(4)),
-                            horizontalArrangement = Arrangement.spacedBy(rdp(10)),
-                        ) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(sideHeight),
-                            ) {
-                                if (partyBanners.isNotEmpty()) {
-                                    BannerCarousel(
-                                        partyBanners,
-                                        partyBannerIdx.coerceIn(0, partyBanners.lastIndex),
-                                        onDot = { partyBannerIdx = it },
-                                        height = sideHeight,
-                                        horizontalInset = 0.dp,
-                                    )
-                                }
-                            }
-                            Column(
-                                Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(sideGap),
-                            ) {
-                                PartyCpTile(
-                                    label = copy.t(Copy.LbCp),
-                                    top = topCouple,
-                                    onClick = onRankingCouples,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(sideTile),
-                                )
-                                RankingTile(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    senders = topSenders,
-                                    onClick = onRanking,
-                                    height = sideTile,
-                                )
-                            }
-                        }
-                    }
-                }
                 if (showBanners) {
                     item(span = { GridItemSpan(2) }, key = "banner") {
-                        Box(Modifier.padding(top = if (party) rdp(0) else rdp(10))) {
+                        Box(Modifier.padding(top = rdp(10))) {
                             BannerCarousel(
                                 banners,
                                 bannerIdx,
                                 onDot = { bannerIdx = it },
-                                height = if (party) rdp(122) else rdp(150),
+                                height = rdp(150),
                             )
                         }
                     }
                 }
-                if (popular) {
+                if (popular || party) {
                     item(span = { GridItemSpan(2) }, key = "extras") {
                         Row(
                             Modifier
@@ -1043,98 +957,6 @@ private fun RankingPodiumHole(
     }
 }
 
-/**
- * One face on party_host_podium.webp, as fractions of that image.
- * [top] is the platform's top edge. [diameter] is the face box side
- * divided by the image width, so the box stays square under Fit.
- * Left is rank 2, center is rank 1 (higher), right is rank 3.
- */
-private data class PartyStep(val cx: Float, val top: Float, val diameter: Float)
-
-private val PartyStepRank2 = PartyStep(0.17336f, 0.65851f, 0.154f)
-private val PartyStepRank1 = PartyStep(0.49926f, 0.59247f, 0.192f)
-private val PartyStepRank3 = PartyStep(0.82440f, 0.65851f, 0.154f)
-
-/** Fallback aspect of party_host_podium.webp (1080×292) if the painter has no intrinsic size. */
-private const val PARTY_PODIUM_W = 1080f
-private const val PARTY_PODIUM_H = 292f
-
-/** Share of the face that tucks under the step so it reads as standing on the platform. */
-private const val PARTY_FACE_TUCK = 0.10f
-
-/** Corner radius of a Party host face, as a fraction of the box side. */
-private const val PARTY_FACE_CORNER = 0.16f
-
-/**
- * Party hosts podium. Faces are drawn under the step art, so the numbers stay
- * visible. An empty place draws nothing — no placeholder person. A tap opens
- * the host's profile and does not join a room.
- */
-@Composable
-private fun PartyHostPodium(
-    hosts: List<LeaderboardRowData>,
-    modifier: Modifier = Modifier,
-) {
-    val painter = painterResource(R.drawable.party_host_podium)
-    val intrinsic = painter.intrinsicSize
-    val aspect = if (intrinsic.width > 0f && intrinsic.height > 0f) {
-        intrinsic.width / intrinsic.height
-    } else {
-        PARTY_PODIUM_W / PARTY_PODIUM_H
-    }
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val drawW = maxWidth
-        // 10% taller than the art's own aspect. Faces use fractions of this box, so they stay on the steps.
-        val drawH = if (maxWidth.value > 0f) maxWidth / aspect * 1.1f else rdp(88)
-        // Faces first, step art after, so 2 / 1 / 3 stay on top of the boxes.
-        // The art is drawn in this layer, not as a child, so a tap still hits the face.
-        Box(
-            Modifier
-                .size(drawW, drawH)
-                .drawWithContent {
-                    drawContent()
-                    val dest = size
-                    with(painter) { draw(dest) }
-                },
-        ) {
-            PartyPodiumFace(drawW, drawH, PartyStepRank2, rankingRow(hosts, 2))
-            PartyPodiumFace(drawW, drawH, PartyStepRank1, rankingRow(hosts, 1))
-            PartyPodiumFace(drawW, drawH, PartyStepRank3, rankingRow(hosts, 3))
-        }
-    }
-}
-
-@Composable
-private fun PartyPodiumFace(
-    drawW: Dp,
-    drawH: Dp,
-    step: PartyStep,
-    row: LeaderboardRowData?,
-) {
-    if (row == null) return
-    val side = drawW * step.diameter
-    val corner = RoundedCornerShape(side * PARTY_FACE_CORNER)
-    Box(
-        Modifier
-            .absoluteOffset(
-                x = drawW * step.cx - side / 2f,
-                y = drawH * step.top - side * (1f - PARTY_FACE_TUCK),
-            )
-            .size(side)
-            .clip(corner)
-            .pressable(onClick = { PersonRouter.open(row.userId) }),
-        contentAlignment = Alignment.Center,
-    ) {
-        PersonAvatar(
-            row.userId,
-            row.fullName.ifEmpty { row.username },
-            row.avatarUrl,
-            side,
-            shape = corner,
-        )
-    }
-}
-
 @Composable
 private fun MallTile(modifier: Modifier, onClick: () -> Unit) {
     Box(
@@ -1152,60 +974,13 @@ private fun MallTile(modifier: Modifier, onClick: () -> Unit) {
     }
 }
 
-/**
- * CP (couple) ranking entry on the Party lane, in place of the old reserved
- * tile. It shows the current No. 1 couple — the two faces rendered exactly the
- * way the couple leaderboard draws them ([LbCoupleFaces]) over the party side
- * art — and a tap opens the ranking already on the Couples tab. With no ranked
- * couple yet (empty board / failed read) it shows the label alone and still
- * opens the board — never a fabricated pair.
- */
-@Composable
-private fun PartyCpTile(
-    label: String,
-    top: LeaderboardRowData?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier
-            .clip(RoundedCornerShape(rdp(18)))
-            .pressable(pressedScale = 0.97f, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(
-            painter = painterResource(R.drawable.party_side_banner),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        XaniText(
-            label,
-            Type.LabelBold.copy(
-                fontWeight = FontWeight.Bold,
-                shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 6f),
-            ),
-            color = Color.White,
-            fontSizeOverride = 13f,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = rdp(10), top = rdp(8)),
-        )
-        if (top != null) {
-            // Same faces as the ranking entries; the whole tile is one tap
-            // target, so the partner face opens the ranking too, not a profile.
-            LbCoupleFaces(top, rdp(38), onPartner = onClick)
-        }
-    }
-}
-
 @Composable
 private fun BannerCarousel(
     banners: List<BannerData>,
     index: Int,
     onDot: (Int) -> Unit,
     height: Dp = rdp(150),
-    /** Full-width carousel keeps a 2dp inset. The Party left slot passes 0 so it fills its half. */
+    /** Full-width carousel keeps a 2dp inset. */
     horizontalInset: Dp = rdp(2),
 ) {
     Box(
@@ -1300,24 +1075,7 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                         onDrawBehind { drawRect(brush) }
                     },
             )
-            // Host in a decorative ring so the listing reads as faces, with
-            // their worn avatar frame (same renderer as profiles) on top.
-            Box(
-                Modifier
-                    .align(Alignment.Center)
-                    .size(rdp(118)),
-                contentAlignment = Alignment.Center,
-            ) {
-                LiveCardRing()
-                PersonAvatar(
-                    tile.hostId,
-                    tile.name,
-                    tile.avatarUrl,
-                    rdp(78),
-                    frameUrl = tile.frameUrl,
-                    frameMime = tile.frameMime,
-                )
-            }
+            // Cover only — no centered avatar / decorative frame over the listing.
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -1445,8 +1203,6 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                         tile.name,
                         tile.avatarUrl,
                         rdp(20),
-                        frameUrl = tile.frameUrl,
-                        frameMime = tile.frameMime,
                     )
                 } else {
                     Box(
@@ -1532,13 +1288,12 @@ private fun LiveRoomRow(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: ()
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (tile.avatarUrl.isNotEmpty()) {
+            // Plain avatar — no worn frame on the Party list either.
             PersonAvatar(
                 tile.hostId,
                 tile.name,
                 tile.avatarUrl,
                 rdp(56),
-                frameUrl = tile.frameUrl,
-                frameMime = tile.frameMime,
             )
         } else {
             Box(
@@ -1649,21 +1404,6 @@ private fun LiveRoomRow(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: ()
             }
         }
     }
-}
-
-/** Ornamental ring behind the host face — not a trophy, not the worn frame. */
-@Composable
-private fun LiveCardRing() {
-    VectorCanvas(
-        shapes = listOf(
-            VShape.Circle(36f, 36f, 34f, stroke(Color(0xFFF5C14A), 2.4f)),
-            VShape.Circle(36f, 36f, 31f, stroke(Color(0xAA8B5CF6), 1.4f)),
-            VShape.D("M36 4l1.6 3.2M68 36l-3.2 1.6M36 68l-1.6-3.2M4 36l3.2-1.6", stroke(Color(0xFFF5C14A), 1.8f)),
-            VShape.D("M14 14l2.2 2.2M58 14l-2.2 2.2M58 58l-2.2-2.2M14 58l2.2-2.2", stroke(Color(0xFFE879F9), 1.5f)),
-        ),
-        viewport = 72f,
-        modifier = Modifier.size(rdp(118)),
-    )
 }
 
 @Composable

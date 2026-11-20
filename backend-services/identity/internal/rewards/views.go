@@ -622,6 +622,15 @@ func (s *Service) UserProgress(ctx context.Context, userID int64, now time.Time,
 			_ = store.MarkRewardDirty(ctx, s.st.Pool(), userID, DirtyTime, deb)
 			return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
 		}
+		// A new live seat after the snapshot was written (host ended 40m,
+		// then came back): the stored remaining still reflects the prior
+		// seat's start. Dry-run so closed time from earlier today is in
+		// verified_ms / remaining_ms again — My Live already shows it.
+		if open.StartedAt.After(*v.LastEvaluatedAt) {
+			s.m.ProgressSnapshotMiss.Add(1)
+			_ = store.MarkRewardDirty(ctx, s.st.Pool(), userID, DirtyTime, deb)
+			return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
+		}
 		var cs CampaignStatus
 		if err := json.Unmarshal(v.View, &cs); err != nil {
 			s.m.ProgressSnapshotMiss.Add(1)

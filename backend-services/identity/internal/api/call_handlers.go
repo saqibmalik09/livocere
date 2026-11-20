@@ -275,7 +275,7 @@ func (h *handlers) liveOpen(w http.ResponseWriter, r *http.Request, p principal)
 		httpx.WriteList(w, "OK", []any{}, "")
 		return
 	}
-	httpx.WriteList(w, "OK", h.live.Open(r.Context(), p.UserID, queryLimit(r, 50, 100)), "")
+	httpx.WriteList(w, "OK", h.live.Open(r.Context(), p.UserID, queryLimit(r, 50, 500)), "")
 }
 
 // liveHeartbeat: host or viewer keepalive. Body {"mode": "sfu"|"hls"} (viewers).

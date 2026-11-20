@@ -22,6 +22,8 @@ import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
 import app.xani.core.result.Envelope
+import app.xani.feature.call.CallController
+import app.xani.feature.call.CallPeer
 import app.xani.feature.paid.PaidContactGate
 import app.xani.feature.profile.ProfileStore
 import app.xani.i18n.Copy
@@ -367,6 +369,39 @@ class InboxController private constructor(seed: InboxSnapshot) {
 
     /** The server conversation behind a row; null while the row is still being bound. */
     fun conversationOf(chatId: Int): Long? = convOf[chatId]
+
+    /**
+     * Dial audio/video for a 1:1 thread. Opens the conversation first when the
+     * server id is not bound yet so a fast tap after open still places the call.
+     */
+    fun startCall(chatId: Int, video: Boolean) {
+        val chat = chat(chatId) ?: return
+        if (chat.group || chat.peerId == 0L || chat.blocked) return
+        val peer = CallPeer(
+            id = chat.peerId,
+            name = displayName(chat),
+            initials = chat.initials,
+            tint = chat.tint,
+            avatarUrl = chat.avatarUrl,
+        )
+        val existing = convOf[chatId]
+        if (existing != null) {
+            CallController.start(existing, chatId, peer, video)
+            return
+        }
+        scope.launch {
+            val r = Xani.chat.open(chat.peerId)
+            val conv = r.value
+            if (conv == null) {
+                notice.value = r.message.ifBlank { "Couldn't open that chat." }
+                return@launch
+            }
+            convOf[chatId] = conv.id
+            localOf[conv.id] = chatId
+            absorb(conv, bump = false)
+            CallController.start(conv.id, chatId, peer, video)
+        }
+    }
 
     /** The row for a server conversation, if the inbox has it. */
     fun chatForConversation(conversationId: Long): InboxChat? =
