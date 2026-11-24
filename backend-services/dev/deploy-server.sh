@@ -44,9 +44,15 @@ DB_USER="${DB_USER:-electronicwave}"
 DB_PASS="${DB_PASS:-simplepassword123}"
 GO_VER="${GO_VER:-1.27.0}"
 PGWEB_VER="${PGWEB_VER:-0.16.2}"
-# Listen on all interfaces so the droplet public IP works. Postgres stays localhost-only.
+# HTTP basic auth for pgweb (browser prompts). Override with PGWEB_USER / PGWEB_PASS.
+PGWEB_USER="${PGWEB_USER:-admin}"
+if [ -z "${PGWEB_PASS:-}" ]; then
+  PGWEB_PASS="$(openssl rand -base64 18 | tr -d '=+/' | head -c 20)"
+  PGWEB_PASS_GENERATED=1
+fi
+# API on all interfaces. pgweb localhost-only — reach it via nginx (db.*), never public :5050.
 API_BIND="${API_BIND:-0.0.0.0}"
-STUDIO_BIND="${STUDIO_BIND:-0.0.0.0}"
+STUDIO_BIND="${STUDIO_BIND:-127.0.0.1}"
 
 port_busy() {
   ss -lnt | awk '{print $4}' | grep -qE ":${1}$"
@@ -236,7 +242,7 @@ After=network.target postgresql.service postgresql@16-main.service
 Type=simple
 User=xani
 Group=xani
-ExecStart=${PGWEB} --bind=${STUDIO_BIND} --listen=${STUDIO_PORT} --skip-open --url=postgres://${DB_USER}:${DB_PASS}@127.0.0.1:${PG_PORT}/${DB_NAME}?sslmode=disable
+ExecStart=${PGWEB} --bind=${STUDIO_BIND} --listen=${STUDIO_PORT} --skip-open --auth-user=${PGWEB_USER} --auth-pass=${PGWEB_PASS} --url=postgres://${DB_USER}:${DB_PASS}@127.0.0.1:${PG_PORT}/${DB_NAME}?sslmode=disable
 Restart=on-failure
 
 [Install]
@@ -248,8 +254,9 @@ systemctl enable --now xani-identity xani-pgweb
 
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active'; then
   ufw allow ${API_PORT}/tcp comment 'xani-identity'
-  ufw allow ${STUDIO_PORT}/tcp comment 'xani-pgweb'
-  echo "==> ufw allowed ${API_PORT} and ${STUDIO_PORT} (did not open 5432)"
+  # pgweb is localhost-only; close any old public :5050 hole.
+  ufw delete allow ${STUDIO_PORT}/tcp >/dev/null 2>&1 || true
+  echo "==> ufw allowed ${API_PORT}; pgweb stays on ${STUDIO_BIND}:${STUDIO_PORT} (not public)"
 fi
 
 DROPLET_IP="$(curl -fsS --max-time 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address || hostname -I | awk '{print $1}')"
@@ -258,6 +265,10 @@ echo
 echo "PostgreSQL 16   127.0.0.1:${PG_PORT}   user=${DB_USER}  db=${DB_NAME}  (not root, not mysql)"
 echo "Identity API    http://${DROPLET_IP}:${API_PORT}/healthz"
 echo "Config          http://${DROPLET_IP}:${API_PORT}/v1/config"
-echo "DB viewer       http://${DROPLET_IP}:${STUDIO_PORT}/"
+echo "DB viewer       http://127.0.0.1:${STUDIO_PORT}/  (nginx db.* → basic auth)"
+echo "pgweb login     user=${PGWEB_USER}  pass=${PGWEB_PASS}"
+if [ "${PGWEB_PASS_GENERATED:-0}" = "1" ]; then
+  echo "                (generated — save it; override next time with PGWEB_PASS=...)"
+fi
 echo
 systemctl --no-pager --full status xani-identity xani-pgweb postgresql || true

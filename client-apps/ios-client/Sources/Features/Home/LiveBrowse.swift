@@ -259,11 +259,6 @@ private struct LiveCardView: View {
                         .background(Color(rgb: 0xEC4899).opacity(0.9))
                         .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
                         Spacer()
-                        AppText(tile.flag, style: Type.label, sizeOverride: 13)
-                            .padding(.horizontal, 7 * scale)
-                            .padding(.vertical, 3 * scale)
-                            .background(Color.black.opacity(0.55))
-                            .clipShape(Capsule())
                     }
                     .padding(8 * scale)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

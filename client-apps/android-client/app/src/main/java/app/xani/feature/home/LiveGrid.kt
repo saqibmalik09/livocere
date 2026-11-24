@@ -1123,15 +1123,6 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                         XaniText(copy.t(Copy.LivePinnedBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(10)))
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = rdp(7), vertical = rdp(3)),
-                ) {
-                    XaniText(tile.flag, Type.Label, fontSizeOverride = 13f)
-                }
             }
             if (showPk || tile.pk) {
                 Box(
@@ -1399,8 +1390,6 @@ private fun LiveRoomRow(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: ()
                         )
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                XaniText(tile.flag, Type.Label, fontSizeOverride = 14f)
             }
         }
     }
