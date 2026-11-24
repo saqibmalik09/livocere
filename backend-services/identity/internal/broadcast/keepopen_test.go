@@ -97,6 +97,30 @@ func TestParseKeepOpenLimits(t *testing.T) {
 	}
 }
 
+func TestResumeParkedHostClearsPark(t *testing.T) {
+	s := &Service{
+		open:   map[int64]*room{},
+		byHost: map[int64]int64{},
+	}
+	r := newRoom(21, 3, "audio", "t", time.Now(), "", "", HostBrief{ID: "3"})
+	r.keepOpen.Store(true)
+	r.hostParked.Store(true)
+	r.hostParkedAt.Store(time.Now().UnixMilli())
+	r.quiet.Store(true)
+	s.open[21] = r
+	s.byHost[3] = 21
+	// No livetime service: resume still unparks so Beat can run after Open is wired.
+	if err := s.resumeParkedHost(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if r.hostParked.Load() {
+		t.Fatal("host must be unparked on seat return")
+	}
+	if r.quiet.Load() {
+		t.Fatal("host must not stay away after seat return")
+	}
+}
+
 func TestLeaveLimitFor(t *testing.T) {
 	have := []int16{5, 12}
 	want := []int16{5, 12, 9}

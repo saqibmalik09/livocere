@@ -1,5 +1,7 @@
 package app.xani.feature.call
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -34,9 +36,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.xani.core.net.LiveBannedData
@@ -51,6 +56,7 @@ import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.inbox.EmojiPickSheet
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.inbox.QuickReactions
+import app.xani.feature.profile.ProfileIco
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.profile.genderMark
 import app.xani.feature.profile.isoFlag
@@ -65,6 +71,9 @@ import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import app.xani.ui.vector.VShape
+import app.xani.ui.vector.VectorCanvas
+import app.xani.ui.vector.stroke
 
 /*
  * Room moderation and chat reactions, drawn. Everything reads the live
@@ -100,7 +109,13 @@ internal fun LiveUserSheet(
     val following = relations[user.id]?.following ?: false
     var pick by remember { mutableStateOf<String?>(null) } // mute | block | mod
     var tab by remember { mutableIntStateOf(0) }
+    var toast by remember { mutableStateOf("") }
     val name = user.fullName.ifBlank { user.username }.ifBlank { "…" }
+    LaunchedEffect(toast) {
+        if (toast.isBlank()) return@LaunchedEffect
+        kotlinx.coroutines.delay(1_600)
+        toast = ""
+    }
 
     LiveSheet(onClose = onClose) { close ->
         CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
@@ -134,10 +149,25 @@ internal fun LiveUserSheet(
                 }
                 LevelMark(user.senderLevel, rdp(18))
                 if (user.badgeUrl.isNotEmpty()) NameBadge(user.badgeUrl, user.badgeMime, rdp(18))
-                if (targetMod) ModTag()
             }
+            LiveRoleChips(role = user.role, isMod = targetMod, copy = copy)
+            // @username + ID, each with its own copy control.
             if (user.username.isNotBlank()) {
-                XaniText("@${user.username}", Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
+                LiveCopyChip(
+                    label = "@${user.username.trim().trimStart('@')}",
+                    clip = "@${user.username.trim().trimStart('@')}",
+                    modifier = Modifier.padding(top = rdp(8)),
+                ) { toast = copy.t(Copy.LiveUsernameCopied) }
+            }
+            if (user.id > 0L) {
+                LiveCopyChip(
+                    label = copy.t(Copy.ProfileUserId, "n" to user.id.toString()),
+                    clip = user.id.toString(),
+                    modifier = Modifier.padding(top = rdp(4)),
+                ) { toast = copy.t(Copy.LiveIdCopied) }
+            }
+            if (toast.isNotBlank()) {
+                XaniText(toast, Type.Caption, color = Color(0xFF34D399), fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(4)))
             }
 
             Pill(
@@ -150,31 +180,47 @@ internal fun LiveUserSheet(
             }
             if (user.id != me) {
                 val canMessage = can(Perm.Chat)
+                // Follow · Inbox · Mention tiles (Mention matches the @ chip style).
                 Row(
-                    Modifier.fillMaxWidth().padding(top = rdp(10)),
-                    horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+                    Modifier.fillMaxWidth().padding(top = rdp(14)),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
-                    Pill(
-                        if (following) "✓ " + copy.t(Copy.LiveFollowing) else "+ " + copy.t(Copy.LiveFollow),
-                        Modifier.weight(1f),
-                        brush = if (following) null else Brush.linearGradient(listOf(ModAccent, ModPink)),
-                        fill = Color.White.copy(alpha = 0.08f),
-                        outline = if (following) Color.White.copy(alpha = 0.16f) else null,
-                    ) { FollowStore.set(user.id, !following) }
+                    LiveSheetAction(
+                        label = if (following) copy.t(Copy.LiveFollowing) else copy.t(Copy.LiveFollow),
+                        onClick = { FollowStore.set(user.id, !following) },
+                    ) {
+                        FollowMark(if (following) Color(0xFF34D399) else Color(0xFFC026D3), rdp(22))
+                    }
                     if (canMessage) {
-                        Pill(
-                            copy.t(Copy.LiveHostMessage),
-                            Modifier.weight(1f),
-                            fill = Color.White.copy(alpha = 0.08f),
-                            outline = Color.White.copy(alpha = 0.16f),
+                        LiveSheetAction(
+                            label = copy.t(Copy.LiveInbox),
+                            onClick = {
+                                InboxController.shared.requestChat(user.asPerson())
+                                close()
+                            },
                         ) {
-                            InboxController.shared.requestChat(user.asPerson())
-                            close()
+                            InboxMark(Color(0xFFC026D3), rdp(22))
                         }
                     }
-                    Pill(copy.t(Copy.LiveSendGift), Modifier.weight(1f), brush = Brush.linearGradient(listOf(Color(0xFFF59E0B), ModPink))) {
-                        onGift(user.id); close()
+                    LiveSheetAction(
+                        label = copy.t(Copy.LiveMention),
+                        onClick = {
+                            val handle = LiveMentions.handleOf(user)
+                            if (handle.isNotBlank()) {
+                                LiveSession.sendChat("@$handle", user)
+                            }
+                            close()
+                        },
+                    ) {
+                        XaniText("@", Type.LabelBold, color = Color(0xFFC026D3), fontSizeOverride = 26f)
                     }
+                }
+                Pill(
+                    copy.t(Copy.LiveSendGift),
+                    Modifier.fillMaxWidth().padding(top = rdp(12)),
+                    brush = Brush.linearGradient(listOf(Color(0xFFF59E0B), ModPink)),
+                ) {
+                    onGift(user.id); close()
                 }
             }
 
@@ -510,6 +556,49 @@ internal fun ModTag() {
     )
 }
 
+/**
+ * Compact role pills for a live profile sheet. Drawn from existing
+ * [LivePersonData.role] (`host` / `guest` / `viewer`) and the mod flag /
+ * room mods set — never a parallel role system. Plain viewers show nothing.
+ */
+@Composable
+internal fun LiveRoleChips(
+    role: String,
+    isMod: Boolean,
+    copy: Copy,
+    modifier: Modifier = Modifier,
+) {
+    val chips = remember(role, isMod) {
+        buildList {
+            when (role.lowercase()) {
+                "host" -> add(Triple(Copy.LivePeopleHost, Color(0xFFA78BFA), Color(0x33A78BFA)))
+                "guest" -> add(Triple(Copy.LivePeopleGuest, Color(0xFFF472B6), Color(0x33F472B6)))
+            }
+            if (isMod) add(Triple(Copy.LiveRoleMod, Color(0xFF34D399), Color(0x3334D399)))
+        }
+    }
+    if (chips.isEmpty()) return
+    Row(
+        modifier.padding(top = rdp(8)),
+        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        chips.forEach { (key, ink, fill) ->
+            XaniText(
+                copy.t(key),
+                Type.LabelBold,
+                color = ink,
+                fontSizeOverride = 10f,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .background(fill)
+                    .border(1.dp, ink.copy(alpha = 0.4f), RoundedCornerShape(rdp(8)))
+                    .padding(horizontal = rdp(8), vertical = rdp(3)),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ModRow(label: String, tint: Color, onClick: () -> Unit) {
     Row(
@@ -542,6 +631,93 @@ private fun LivePersonData.asPerson() = PersonData(
     badgeMime = badgeMime,
     country = country,
     gender = gender,
+)
+
+/** Dark-sheet copy chip: label + copy glyph. Shared by LiveUserSheet + StagePersonSheet. */
+@Composable
+internal fun LiveCopyChip(
+    label: String,
+    clip: String,
+    modifier: Modifier = Modifier,
+    onCopied: () -> Unit,
+) {
+    val context = LocalContext.current
+    var flash by remember(clip) { mutableStateOf(false) }
+    LaunchedEffect(flash) {
+        if (!flash) return@LaunchedEffect
+        kotlinx.coroutines.delay(1_200)
+        flash = false
+    }
+    Row(
+        modifier
+            .clip(RoundedCornerShape(rdp(12)))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(rdp(12)))
+            .pressable(onClick = {
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("live_profile", clip))
+                flash = true
+                onCopied()
+            })
+            .padding(horizontal = rdp(10), vertical = rdp(5)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+    ) {
+        XaniText(label, Type.Caption, color = Color.White.copy(alpha = 0.75f), fontSizeOverride = 12f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (flash) ProfileIco.Check(Color(0xFF34D399), rdp(13))
+        else ProfileIco.CopyLink(Color.White.copy(alpha = 0.7f), rdp(13))
+    }
+}
+
+/** Follow / Inbox / Mention tile: white squircle + label under it. */
+@Composable
+private fun LiveSheetAction(
+    label: String,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .pressable(pressedScale = 0.92f, onClick = onClick)
+            .padding(horizontal = rdp(6)),
+    ) {
+        Box(
+            Modifier
+                .size(rdp(52))
+                .clip(RoundedCornerShape(rdp(16)))
+                .background(Color.White),
+            contentAlignment = Alignment.Center,
+        ) { icon() }
+        XaniText(
+            label,
+            Type.Caption,
+            color = Color.White.copy(alpha = 0.8f),
+            fontSizeOverride = 11f,
+            maxLines = 1,
+            modifier = Modifier.padding(top = rdp(6)),
+        )
+    }
+}
+
+@Composable
+private fun FollowMark(tint: Color, size: Dp) = VectorCanvas(
+    shapes = listOf(
+        VShape.D("M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zM8 11c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3z", stroke(tint, 1.5f)),
+        VShape.D("M8 13c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.95v2h6v-2c0-2.66-5.33-4-8-4z", stroke(tint, 1.5f)),
+    ),
+    viewport = 24f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
+private fun InboxMark(tint: Color, size: Dp) = VectorCanvas(
+    shapes = listOf(
+        VShape.D("M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z", stroke(tint, 1.6f)),
+        VShape.D("M22 6l-10 7L2 6", stroke(tint, 1.6f)),
+    ),
+    viewport = 24f,
+    modifier = Modifier.size(size),
 )
 
 @Composable

@@ -172,6 +172,18 @@ data class Access(
 
     fun hasRole(role: String): Boolean = role in roles
 
+    /**
+     * True when this account holds any of [roleIds]. The default user role (1)
+     * is included the same way the server's memberships read is, so a dashboard
+     * list of "user" matches everyone.
+     */
+    fun holdsAnyRole(roleIds: Collection<Int>): Boolean {
+        if (roleIds.isEmpty()) return false
+        if (1 in roleIds) return true
+        if (memberships.any { it.roleId in roleIds }) return true
+        return false
+    }
+
     companion object {
         val None = Access()
 
@@ -285,6 +297,11 @@ data class AppConfig(
      */
     val beautyLicenseUrl: String = "",
     val beautyLicenseKey: String = "",
+    /**
+     * Role ids that may leave a live they created without closing the room.
+     * Empty = nobody. Intersect with [Access.holdsAnyRole].
+     */
+    val keepOpenRoleIds: List<Int> = emptyList(),
 ) {
     companion object {
         fun from(json: JSONObject) = AppConfig(
@@ -308,6 +325,7 @@ data class AppConfig(
             firebaseWeb = json.obj("firebase_web")?.let(FirebaseWebConfig::from),
             beautyLicenseUrl = json.str("beauty_license_url"),
             beautyLicenseKey = json.str("beauty_license_key"),
+            keepOpenRoleIds = json.ints("keep_open_role_ids").filter { it > 0 },
         )
     }
 }

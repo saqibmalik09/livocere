@@ -41,6 +41,7 @@ import app.xani.core.net.LevelData
 import app.xani.core.net.ShelfCategoryData
 import app.xani.core.net.StoreShelfData
 import app.xani.core.net.Xani
+import app.xani.core.net.rememberAccess
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.NameBadge
 import app.xani.i18n.Copy
@@ -103,6 +104,11 @@ internal fun ProfileHeader(
     // the live status (Not verified / Under review / …) as the trailing value.
     val faceTitle = if (faceOk) copy.t(Copy.FaceOkVerified) else copy.t(Copy.FaceTitle)
     val faceValue = if (faceOk || face == null) "" else faceStatusLabel(copy, face!!).first
+    // Durable org seats from the live session (access event keeps them fresh).
+    val access = rememberAccess()
+    val roleTitles = remember(access) {
+        access.memberships.map { it.roleTitle }.filter { it.isNotBlank() }.distinct()
+    }
     Column(Modifier.fillMaxWidth()) {
         JewelBand {
             Box(Modifier.fillMaxWidth()) {
@@ -153,6 +159,11 @@ internal fun ProfileHeader(
                             compact = true,
                             onCopied = onCopied,
                             modifier = Modifier.padding(top = rdp(3)),
+                        )
+                        ProfileRoleChips(
+                            titles = roleTitles,
+                            onDark = true,
+                            onClick = onRoles,
                         )
                         XaniText(
                             copy.t(Copy.ProfileEdit),

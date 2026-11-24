@@ -76,6 +76,10 @@ class Copy(private val lang: String) {
         const val LiveNoneRecentSub = "live.none_recent_sub"
         const val LiveFollowing = "live.following"
         const val LiveHostMessage = "live.host_message"
+        const val LiveMention = "live.mention"
+        const val LiveInbox = "live.inbox"
+        const val LiveIdCopied = "live.id_copied"
+        const val LiveUsernameCopied = "live.username_copied"
         const val LiveHostDiamonds = "live.host_diamonds"
         const val LiveHostWatching = "live.host_watching"
         const val LiveHostFollowers = "live.host_followers"
@@ -564,6 +568,12 @@ class Copy(private val lang: String) {
         const val LiveHostEnd = "live.host_end"
         const val LiveHostEndSub = "live.host_end_sub"
         const val LiveHostStay = "live.host_stay"
+        const val LiveKeepOpenOn = "live.keep_open_on"
+        const val LiveKeepOpenOff = "live.keep_open_off"
+        const val LiveLeaveOpen = "live.leave_open"
+        const val LiveLeaveOpenSub = "live.leave_open_sub"
+        const val LiveReturnToSeat = "live.return_to_seat"
+        const val LiveKeepOpenForbidden = "live.keep_open_forbidden"
         const val LiveHostEnded = "live.host_ended"
         const val LiveConnectionLost = "live.connection_lost"
         const val LiveOk = "live.ok"
@@ -688,6 +698,8 @@ class Copy(private val lang: String) {
         const val LivePeopleEmpty = "live.people_empty"
         const val LivePeopleHost = "live.people_host"
         const val LivePeopleGuest = "live.people_guest"
+        /** Singular moderator chip on a live profile sheet. */
+        const val LiveRoleMod = "live.role_mod"
         const val LiveCoHosts = "live.cohosts"
         const val LiveCoHostRequest = "live.cohost_request"
         const val LiveCoHostRequested = "live.cohost_requested"
@@ -742,6 +754,10 @@ class Copy(private val lang: String) {
         const val LiveMute = "live.mute"
         const val LiveUnmute = "live.unmute"
         const val LiveMuteFor = "live.mute_for"
+        /** Local deafen: silence every remote voice on this device only. */
+        const val LiveDoubleMute = "live.double_mute"
+        const val LiveDoubleMuteOn = "live.double_mute_on"
+        const val LiveDoubleMuteOff = "live.double_mute_off"
         const val LiveBlock = "live.block"
         const val LiveBlockFor = "live.block_for"
         const val LiveBlockLive = "live.block_live"
@@ -1020,6 +1036,74 @@ class Copy(private val lang: String) {
         const val ProfileGenderMale = "profile.gender_male"
         const val ProfileGenderFemale = "profile.gender_female"
         const val ProfileGenderPreferNot = "profile.gender_prefer_not"
+        const val CommissionTitle = "commission.title"
+        const val CommissionLoadFailed = "commission.load_failed"
+        const val CommissionEmpty = "commission.empty"
+        const val CommissionTabMine = "commission.tab.mine"
+        const val CommissionTabDownline = "commission.tab.downline"
+        const val CommissionTabHistory = "commission.tab.history"
+        const val CommissionThisPeriod = "commission.this_period"
+        const val CommissionEstimate = "commission.estimate"
+        const val CommissionEstimateHint = "commission.estimate_hint"
+        const val CommissionBase = "commission.base"
+        const val CommissionHosts = "commission.hosts"
+        const val CommissionDepth = "commission.depth"
+        const val CommissionClaimedTotal = "commission.claimed_total"
+        const val CommissionClaimable = "commission.claimable"
+        const val CommissionClaimBtn = "commission.claim_btn"
+        const val CommissionClaimed = "commission.claimed"
+        const val CommissionClaimLater = "commission.claim_later"
+        const val CommissionDirect = "commission.direct"
+        const val CommissionLevels = "commission.levels"
+        const val CommissionLevelN = "commission.level_n"
+        const val CommissionLevelNone = "commission.level_none"
+        const val CommissionLevelTop = "commission.level_top"
+        const val CommissionRemaining = "commission.remaining"
+        const val CommissionDownlineGifting = "commission.downline_gifting"
+        const val CommissionNoDownline = "commission.no_downline"
+        const val CommissionSeeDownline = "commission.see_downline"
+        const val CommissionHideDownline = "commission.hide_downline"
+        const val CommissionHistoryEmpty = "commission.history_empty"
+        const val CommissionLoadMore = "commission.load_more"
+        const val CommissionStatusClaimable = "commission.status.claimable"
+        const val CommissionStatusClaimed = "commission.status.claimed"
+        const val CommissionStatusPaid = "commission.status.paid"
+        const val CommissionStatusExpired = "commission.status.expired"
+        const val CommissionPeriodDay = "commission.period.day"
+        const val CommissionPeriodWeek = "commission.period.week"
+        const val CommissionPeriodMonth = "commission.period.month"
+        const val CommissionEndsIn = "commission.ends_in"
+        const val CommissionEndsToday = "commission.ends_today"
+        const val CommissionSourceGifts = "commission.source.gifts"
+        const val CommissionSourcePaid = "commission.source.paid"
+        const val CommissionSourceBoth = "commission.source.both"
+        const val CommissionOwnOut = "commission.own_out"
+        const val CommissionTeamSending = "commission.team_sending"
+        const val CommissionSending = "commission.sending"
+        const val CommissionRangeDay = "commission.range.day"
+        const val CommissionRangeWeek = "commission.range.week"
+        const val CommissionRangeMonth = "commission.range.month"
+        const val CommissionRangeAll = "commission.range.all"
+        const val CommissionStandingPeriod = "commission.standing_period"
+        const val CommissionCountingSince = "commission.counting_since"
+        const val CommissionRemainingTo = "commission.remaining_to"
+        const val CommissionChecksTitle = "commission.checks_title"
+        const val CommissionCheckRunningOk = "commission.check.running_ok"
+        const val CommissionCheckRunningMiss = "commission.check.running_miss"
+        const val CommissionCheckRoleOk = "commission.check.role_ok"
+        const val CommissionCheckRoleMiss = "commission.check.role_miss"
+        const val CommissionCheckTreeOk = "commission.check.tree_ok"
+        const val CommissionCheckTreeMiss = "commission.check.tree_miss"
+        const val CommissionCheckDownlineOk = "commission.check.downline_ok"
+        const val CommissionCheckDownlineMiss = "commission.check.downline_miss"
+        const val CommissionCheckCountedOk = "commission.check.counted_ok"
+        const val CommissionCheckCountedMiss = "commission.check.counted_miss"
+        const val CommissionCheckReceivedOk = "commission.check.received_ok"
+        const val CommissionCheckReceivedMiss = "commission.check.received_miss"
+        const val CommissionCheckLevelOk = "commission.check.level_ok"
+        const val CommissionCheckLevelMiss = "commission.check.level_miss"
+
+
         const val ProfileDrawerAccount = "profile.drawer_account"
         const val ProfileDrawerCreator = "profile.drawer_creator"
         const val ProfileDrawerSettings = "profile.drawer_settings"
@@ -1766,6 +1850,10 @@ private val En = mapOf(
     Copy.LiveFollow to "Follow",
     Copy.LiveFollowing to "Following",
     Copy.LiveHostMessage to "Message",
+    Copy.LiveMention to "Mention",
+    Copy.LiveInbox to "Inbox",
+    Copy.LiveIdCopied to "ID copied",
+    Copy.LiveUsernameCopied to "Username copied",
     Copy.LiveHostDiamonds to "Diamonds this LIVE",
     Copy.LiveHostWatching to "Watching",
     Copy.LiveHostFollowers to "Followers",
@@ -2228,6 +2316,12 @@ private val En = mapOf(
     Copy.LiveHostEnd to "End LIVE",
     Copy.LiveHostEndSub to "Close the room for everyone",
     Copy.LiveHostStay to "Cancel, keep broadcasting",
+    Copy.LiveKeepOpenOn to "Leave room open · on",
+    Copy.LiveKeepOpenOff to "Leave room open · off",
+    Copy.LiveLeaveOpen to "Leave room open",
+    Copy.LiveLeaveOpenSub to "The room stays live. Others can still join.",
+    Copy.LiveReturnToSeat to "Your live is still open. Time is not counting while you are off the seat.",
+    Copy.LiveKeepOpenForbidden to "Your role cannot leave a room open.",
     Copy.LiveHostEnded to "The host has ended this live",
     Copy.LiveConnectionLost to "Your connection dropped and the live could not be rejoined",
     Copy.LiveOk to "OK",
@@ -2352,6 +2446,7 @@ private val En = mapOf(
     Copy.LivePeopleEmpty to "Nobody else is here yet",
     Copy.LivePeopleHost to "Host",
     Copy.LivePeopleGuest to "Guest",
+    Copy.LiveRoleMod to "Moderator",
     Copy.LiveCoHosts to "Co-hosts",
     Copy.LiveCoHostRequest to "Join as co-host",
     Copy.LiveCoHostRequested to "Requested · tap to cancel",
@@ -2405,6 +2500,9 @@ private val En = mapOf(
     Copy.LiveMute to "Mute",
     Copy.LiveUnmute to "Unmute",
     Copy.LiveMuteFor to "Mute chat for",
+    Copy.LiveDoubleMute to "Double Mute",
+    Copy.LiveDoubleMuteOn to "Double Mute on",
+    Copy.LiveDoubleMuteOff to "Double Mute",
     Copy.LiveBlock to "Block from room",
     Copy.LiveBlockFor to "Block from joining for",
     Copy.LiveBlockLive to "Block for this live",
@@ -3259,6 +3357,72 @@ private val En = mapOf(
     Copy.PaidFeeLine to "Platform fee: {fee} (taken from the receiver's side).",
     Copy.PaidPayoutClaim to "Earnings wait here as {cur} until you claim them.",
     Copy.PaidPayoutDirect to "Earnings land in your wallet as {cur} immediately.",
+    Copy.CommissionTitle to "Commission",
+    Copy.CommissionLoadFailed to "Couldn't load commission. Pull to try again.",
+    Copy.CommissionEmpty to "No commission program matches your roles.",
+    Copy.CommissionTabMine to "Mine",
+    Copy.CommissionTabDownline to "Team sending",
+    Copy.CommissionTabHistory to "History",
+    Copy.CommissionThisPeriod to "This period so far",
+    Copy.CommissionEstimate to "Estimate",
+    Copy.CommissionEstimateHint to "From your downline this period. Final amount locks when the period ends.",
+    Copy.CommissionBase to "Downline total",
+    Copy.CommissionHosts to "Downline",
+    Copy.CommissionDepth to "Depth {n}",
+    Copy.CommissionClaimedTotal to "Claimed all time",
+    Copy.CommissionClaimable to "Ready to claim",
+    Copy.CommissionClaimBtn to "Claim",
+    Copy.CommissionClaimed to "{n} diamonds added to your wallet",
+    Copy.CommissionClaimLater to "Nothing to claim yet. Claim opens when this period closes.",
+    Copy.CommissionDirect to "Diamonds land automatically when the period closes.",
+    Copy.CommissionLevels to "Levels",
+    Copy.CommissionLevelN to "Level {n}",
+    Copy.CommissionLevelNone to "Below Level 1",
+    Copy.CommissionLevelTop to "Top level reached",
+    Copy.CommissionRemaining to "{n} more to the next level",
+    Copy.CommissionDownlineGifting to "Downline gifting by day",
+    Copy.CommissionNoDownline to "No downline in this program yet.",
+    Copy.CommissionSeeDownline to "Downline",
+    Copy.CommissionHideDownline to "Hide",
+    Copy.CommissionHistoryEmpty to "No closed periods yet.",
+    Copy.CommissionLoadMore to "Load more",
+    Copy.CommissionStatusClaimable to "To claim",
+    Copy.CommissionStatusClaimed to "Claimed",
+    Copy.CommissionStatusPaid to "Paid",
+    Copy.CommissionStatusExpired to "Expired",
+    Copy.CommissionPeriodDay to "Daily",
+    Copy.CommissionPeriodWeek to "This week",
+    Copy.CommissionPeriodMonth to "This month",
+    Copy.CommissionEndsIn to "Ends in {n} days",
+    Copy.CommissionEndsToday to "Ends today",
+    Copy.CommissionSourceGifts to "Gift diamonds",
+    Copy.CommissionSourcePaid to "Paid chat & calls",
+    Copy.CommissionSourceBoth to "Gifts + paid chat & calls",
+    Copy.CommissionOwnOut to "Your commission",
+    Copy.CommissionTeamSending to "Team sending",
+    Copy.CommissionSending to "Sending",
+    Copy.CommissionRangeDay to "Day",
+    Copy.CommissionRangeWeek to "Week",
+    Copy.CommissionRangeMonth to "Month",
+    Copy.CommissionRangeAll to "All",
+    Copy.CommissionStandingPeriod to "Level and commission are for this period",
+    Copy.CommissionCountingSince to "Counting since",
+    Copy.CommissionRemainingTo to "{n} more to Level {l} ({r})",
+    Copy.CommissionChecksTitle to "What's needed for commission",
+    Copy.CommissionCheckRunningOk to "Program is running",
+    Copy.CommissionCheckRunningMiss to "Program is off or has not started",
+    Copy.CommissionCheckRoleOk to "Your role qualifies",
+    Copy.CommissionCheckRoleMiss to "None of your roles qualifies",
+    Copy.CommissionCheckTreeOk to "You have a team position for this role",
+    Copy.CommissionCheckTreeMiss to "Your role has no team position yet, so nobody is counted under you",
+    Copy.CommissionCheckDownlineOk to "Members in your team: {n}",
+    Copy.CommissionCheckDownlineMiss to "No members in your team yet",
+    Copy.CommissionCheckCountedOk to "Counted members: {n}",
+    Copy.CommissionCheckCountedMiss to "None of your team members has a counted role",
+    Copy.CommissionCheckReceivedOk to "Team received since start: {n}",
+    Copy.CommissionCheckReceivedMiss to "Your team has received nothing since the start",
+    Copy.CommissionCheckLevelOk to "Hosts at a paying level: {n}",
+    Copy.CommissionCheckLevelMiss to "No host has reached Level 1 yet ({n} diamonds needed)",
     Copy.PaidRulePay to "you pay when contacting {to}",
     Copy.PaidRuleEarn to "you earn when {from} contact you",
     Copy.PaidRuleBoth to "applies both ways",

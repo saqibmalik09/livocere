@@ -274,6 +274,24 @@ internal fun ProfileDrawer(
                         ProfileIco.Path("M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 4v-4z", DrawerChrome.Gold)
                     }
                 }
+                // Role commission: only accounts whose live roles match a
+                // console program. Empty programs hide the row.
+                var commissionOn by remember {
+                    androidx.compose.runtime.mutableStateOf(
+                        app.xani.feature.commission.CommissionGate.overview.value?.programs?.isNotEmpty() == true,
+                    )
+                }
+                LaunchedEffect(Unit) {
+                    commissionOn = app.xani.feature.commission.CommissionGate.visible()
+                }
+                if (commissionOn) {
+                    DrawerRow(copy.t(Copy.CommissionTitle), onClick = { onAction("commission") }) {
+                        ProfileIco.Path(
+                            "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z",
+                            DrawerChrome.Gold,
+                        )
+                    }
+                }
                 // Wallet / Coins, Gifting record, My roles, My Live and My Rewards
                 // sit on the profile itself now (the shortcut boxes under the
                 // store row), so they are not repeated here.

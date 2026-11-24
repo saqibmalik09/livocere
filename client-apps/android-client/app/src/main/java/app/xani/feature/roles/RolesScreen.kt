@@ -53,6 +53,7 @@ import app.xani.core.net.FormFieldData
 import app.xani.core.net.JoinLinkData
 import app.xani.core.net.MediaConfig
 import app.xani.core.net.MembershipData
+import app.xani.core.net.MembershipPage
 import app.xani.core.net.MembershipStatus
 import app.xani.core.net.ReferralCodeData
 import app.xani.core.net.RoleBrief
@@ -640,6 +641,9 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
     var loaded by remember(m.id, whole) { mutableStateOf(false) }
     var loading by remember(m.id, whole) { mutableStateOf(false) }
     var failed by remember(m.id, whole) { mutableStateOf(false) }
+    // Server / transport message for the failed strip — never invent "offline"
+    // when the phone actually got a 403/4xx/5xx (that was the Network-error bug).
+    var failMsg by remember(m.id, whole) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val back: () -> Unit = { if (selfAct.isNotEmpty()) selfAct = "" else onBack() }
     BackHandler(onBack = back)
@@ -650,9 +654,19 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
 
     suspend fun fetch(after: String) {
         loading = true
-        val page = runFeature(null) { Xani.roles.downline(m.id, if (whole) 0 else 1, after).value }
+        val r = runFeature(null as ApiResponse<MembershipPage>?) {
+            Xani.roles.downline(m.id, if (whole) 0 else 1, after)
+        }
+        val page = r?.value
         if (page == null) {
             failed = after.isEmpty()
+            if (after.isEmpty()) {
+                failMsg = when {
+                    r == null || r.isTransport -> copy.t(Copy.RolesLoadFailed)
+                    r.message.isNotBlank() -> r.message
+                    else -> copy.t(Copy.RolesLoadFailed)
+                }
+            }
         } else {
             val seen = items.mapTo(HashSet()) { it.id }
             if (after.isEmpty()) items.clear()
@@ -660,6 +674,7 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
             cursor = page.next
             loaded = true
             failed = false
+            failMsg = ""
         }
         loading = false
     }
@@ -738,7 +753,9 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
                 }
             }
             when {
-                failed -> item(key = "failed") { Failed(copy) { scope.launch { fetch("") } } }
+                failed -> item(key = "failed") {
+                    Failed(copy, message = failMsg) { scope.launch { fetch("") } }
+                }
                 !loaded -> item(key = "loading") { Loading() }
                 items.isEmpty() -> item(key = "empty") {
                     XaniText(
@@ -1258,9 +1275,15 @@ internal fun Loading() {
 }
 
 @Composable
-internal fun Failed(copy: Copy, retry: () -> Unit) {
+internal fun Failed(copy: Copy, message: String = "", retry: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(rdp(24)), horizontalAlignment = Alignment.CenterHorizontally) {
-        XaniText(copy.t(Copy.RolesLoadFailed), Type.Label, color = ProfileTokens.Text, fontSizeOverride = 14f)
+        XaniText(
+            message.ifBlank { copy.t(Copy.RolesLoadFailed) },
+            Type.Label,
+            color = ProfileTokens.Text,
+            fontSizeOverride = 14f,
+            align = TextAlign.Center,
+        )
         XaniText(
             copy.t(Copy.NotifyRetry),
             Type.LabelBold,

@@ -61,6 +61,11 @@ internal fun ProfileSettingsScreen(
     var transferOn by remember { mutableStateOf(false) }
     var exchangeOn by remember { mutableStateOf(false) }
     var paidOn by remember { mutableStateOf(PaidContactGate.overview.value?.enabled == true) }
+    var commissionOn by remember {
+        mutableStateOf(
+            app.xani.feature.commission.CommissionGate.overview.value?.programs?.isNotEmpty() == true,
+        )
+    }
     // Face verification lives on this gear screen (there is no hamburger).
     // Show while the engine is on, or whenever the account already has a
     // record, so a verified host still sees their status if the feature
@@ -72,6 +77,9 @@ internal fun ProfileSettingsScreen(
         Xani.exchange.me().value?.let { exchangeOn = it.enabled && it.canUse }
     }
     LaunchedEffect(Unit) { paidOn = PaidContactGate.enabled() == true }
+    LaunchedEffect(Unit) {
+        commissionOn = app.xani.feature.commission.CommissionGate.visible()
+    }
     LaunchedEffect(Unit) { face = Xani.face.status().value }
     // Accounts (capture, mic, warnings, block) and Live (pin, end any) are the
     // two lanes of the one moderation screen; any of those powers opens it.
@@ -118,6 +126,7 @@ internal fun ProfileSettingsScreen(
                     if (sellerMe?.isSeller == true) add(copy.t(Copy.SellerDrawerHub) to "seller_hub")
                     if (transferOn) add(copy.t(Copy.TransferDrawer) to "transfer")
                     if (exchangeOn) add(copy.t(Copy.ExchangeDrawer) to "exchange")
+                    if (commissionOn) add(copy.t(Copy.CommissionTitle) to "commission")
                     if (paidOn) add(copy.t(Copy.PaidTitle) to "paid_contact")
                 },
                 onAction = onAction,

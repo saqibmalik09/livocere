@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -663,6 +664,7 @@ private const val PkRemoteRetryMs = 700L
 @Composable
 private fun RemoteHalf(side: PkSideData, userId: Long, mediaRev: Int, copy: Copy) {
     val ctx = LocalContext.current
+    val deafened = LiveSession.state.collectAsState().value?.deafened == true
     var retry by remember(userId, mediaRev) { mutableIntStateOf(0) }
     val remote = remember(userId, mediaRev, retry) { LiveSession.pkRemoteView(ctx, userId) }
     when {
@@ -672,7 +674,12 @@ private fun RemoteHalf(side: PkSideData, userId: Long, mediaRev: Int, copy: Copy
             // of the same person runs seconds behind it, and both at once is
             // an echo. The picture stays — it is only the sharper SFU track
             // that has not landed yet — but exactly one of them gets to talk.
-            HlsPlayerView(side.hlsUrl, Modifier.fillMaxSize(), muted = LiveSession.pkAudioLive(userId))
+            // Double Mute (local deafen) also silences this CDN copy.
+            HlsPlayerView(
+                side.hlsUrl,
+                Modifier.fillMaxSize(),
+                muted = LiveSession.pkAudioLive(userId) || deafened,
+            )
             // Keep asking briefly for the sharper SFU track behind the HLS.
             if (retry < PkRemoteRetries) {
                 LaunchedEffect(userId, mediaRev, retry) {

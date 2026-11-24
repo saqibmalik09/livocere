@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -68,6 +69,8 @@ import app.xani.feature.social.AvatarFrame
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
+import app.xani.feature.social.LiveAvatarSlot
+import app.xani.feature.social.LiveJoin
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
@@ -157,6 +160,9 @@ fun PersonProfileScreen(
     val followers = relation?.followers?.takeIf { it >= 0 } ?: person?.followers ?: 0
     val display = person?.fullName?.ifBlank { person?.username.orEmpty() }.orEmpty()
     val handle = person?.username?.let { "@$it" }.orEmpty()
+    val context = LocalContext.current
+    val liveRoomId = person?.liveRoomId ?: 0L
+    val isLive = liveRoomId > 0L
 
     Box(
         Modifier
@@ -198,27 +204,49 @@ fun PersonProfileScreen(
                             val entrances by FrameStore.entranceAssets.collectAsState()
                             val frameUrl = person?.frameUrl.orEmpty()
                             val framed = frameUrl.isNotEmpty() && frameUrl !in entrances
-                            Box(
-                                Modifier
-                                    .size(rdp(if (framed) 116 else 90))
-                                    .then(
-                                        if (framed) Modifier
-                                        else Modifier.background(ProfileTokens.AvatarRing, CircleShape).padding(rdp(3)),
-                                    ),
-                                contentAlignment = Alignment.Center,
+                            val face = rdp(84)
+                            val slot = rdp(if (framed) 116 else 90)
+                            LiveAvatarSlot(
+                                live = isLive,
+                                copy = copy,
+                                avatarSize = slot,
+                                onLiveClick = if (isLive) {
+                                    {
+                                        scope.launch {
+                                            if (!LiveJoin.open(context, liveRoomId, copy)) {
+                                                // Race: host ended — drop the waves so the
+                                                // next tap does not re-try a dead room id.
+                                                person = person?.copy(liveRoomId = 0L, liveKind = "", liveTitle = "")
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
                             ) {
-                                // Hold to see the picture big, as every profile
-                                // the user already knows behaves.
-                                PersonPicture(
-                                    person = person,
-                                    size = rdp(84),
-                                    modifier = Modifier.combinedClickable(
-                                        indication = null,
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        onLongClick = { pictureOpen = true },
-                                        onClick = { pictureOpen = true },
-                                    ),
-                                )
+                                Box(
+                                    Modifier
+                                        .size(slot)
+                                        .then(
+                                            if (framed || isLive) Modifier
+                                            else Modifier.background(ProfileTokens.AvatarRing, CircleShape).padding(rdp(3)),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    // Live: outer slot joins the broad on tap;
+                                    // long-press still opens the picture. Offline:
+                                    // tap / hold opens the picture as before.
+                                    PersonPicture(
+                                        person = person,
+                                        size = face,
+                                        modifier = Modifier.combinedClickable(
+                                            indication = null,
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            onLongClick = { pictureOpen = true },
+                                            onClick = { if (!isLive) pictureOpen = true },
+                                        ),
+                                    )
+                                }
                             }
                             person?.status?.takeIf { it.isNotBlank() }?.let { status ->
                                 ReadOnlyStatus(
@@ -258,6 +286,7 @@ fun PersonProfileScreen(
                             color = ProfileTokens.Sub,
                             modifier = Modifier.padding(top = rdp(4)),
                         )
+                        ProfileRoleChips(titles = person?.roleTitles.orEmpty())
 
                         Row(
                             Modifier

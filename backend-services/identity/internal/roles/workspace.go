@@ -138,7 +138,10 @@ func (s *Service) workspaceActions(a Actor, m store.Membership) WorkspaceActions
 		Block:        held("memberships.block", store.ReachDirect),
 		Revoke:       held("memberships.revoke", store.ReachDirect),
 		Transfer:     held("memberships.transfer", store.ReachDirect),
-		ViewDownline: held("hierarchy.view_direct", store.ReachSelf) || held("hierarchy.view_descendants", store.ReachSelf),
+		// Workspace seats are always the caller's: they may always open their
+		// own team (Downline allows own direct without hierarchy.*). The grant
+		// still gates viewing someone else's seat elsewhere.
+		ViewDownline: true,
 		ViewUpline:   held("hierarchy.view_upline", store.ReachSelf) || held("memberships.view", store.ReachSelf),
 		// Policy switches of the seat's own role; the server re-checks on use.
 		LeaveUpline:    active && m.ParentID != 0 && pol.LeaveUpline,

@@ -263,6 +263,10 @@ fun ProfileScreen(
                 route = ProfileRoute.Exchange
             }
             "paid_contact" -> route = ProfileRoute.PaidContact
+            "commission" -> {
+                fromWallet = false
+                route = ProfileRoute.Commission
+            }
             "diamonds" -> route = ProfileRoute.Withdraw
             "help" -> {
                 helpTicketId = 0L
@@ -501,6 +505,11 @@ fun ProfileScreen(
                 onRecharge = { route = ProfileRoute.Recharge },
                 onWithdraw = { route = ProfileRoute.Withdraw },
                 onHistory = { route = ProfileRoute.Transactions },
+                onCommission = {
+                    fromWallet = true
+                    fromWithdraw = false
+                    route = ProfileRoute.Commission
+                },
                 onTransfer = {
                     fromWallet = true
                     fromWithdraw = false
@@ -562,6 +571,13 @@ fun ProfileScreen(
             ProfileRoute.PaidContact -> app.xani.feature.paid.PaidContactScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Commission -> app.xani.feature.commission.CommissionScreen(
+                copy = copy,
+                onBack = {
+                    route = if (fromWallet) ProfileRoute.Balance else ProfileRoute.Home
+                    fromWallet = false
+                },
             )
             ProfileRoute.CoinSellers -> CoinSellersScreen(
                 copy = copy,

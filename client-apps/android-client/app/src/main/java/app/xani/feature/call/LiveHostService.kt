@@ -76,15 +76,16 @@ class LiveHostService : Service() {
     }
 
     /**
-     * The user swiped the app away while on air. Co-hosts stand (they are not
-     * the room owner). The host's room stays open — sticky prefs keep the
-     * client_id so the next launch resumes as host. Ending is only End Live.
+     * The user swiped the app away while on air. Keep-open hosts park via
+     * leave(); other hosts keep sticky prefs so the next launch resumes.
+     * Co-hosts stand. Ending is only End Live.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         runFeature(Unit) {
             val ui = LiveSession.state.value
             when {
                 ui == null || ui.over -> Unit
+                ui.role == LiveRole.Host && ui.keepOpen && ui.keepOpenAllowed -> LiveSession.parkLeave()
                 ui.role == LiveRole.Host -> Unit // sticky host: do not endLive
                 ui.onStage -> LiveSession.leave()
             }
@@ -173,6 +174,7 @@ class LiveHostService : Service() {
         private const val NOTIFICATION_ID = 4202
         private const val PREFS = "xani.live"
         private const val KEY_HOSTING = "hosting_room"
+        private const val KEY_KEEP_OPEN = "hosting_keep_open"
         private const val KEY_CLIENT = "hosting_client"
         private const val KEY_KIND = "hosting_kind"
         private const val KEY_TITLE = "hosting_title"
@@ -207,6 +209,7 @@ class LiveHostService : Service() {
             val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             p.edit()
                 .remove(KEY_HOSTING)
+                .remove(KEY_KEEP_OPEN)
                 .remove(KEY_CLIENT)
                 .remove(KEY_KIND)
                 .remove(KEY_TITLE)
@@ -218,6 +221,17 @@ class LiveHostService : Service() {
                 .remove(KEY_REQUESTS)
                 .remove(KEY_PASSWORD)
                 .apply()
+        }
+
+        fun setKeepOpenFlag(context: Context, on: Boolean) = runFeature(Unit) {
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_KEEP_OPEN, on).apply()
+        }
+
+        /** Host walked out with leave-room-open: keep sticky client_id for resume. */
+        fun markKeepOpen(context: Context, roomId: Long) = runFeature(Unit) {
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_HOSTING, roomId).putBoolean(KEY_KEEP_OPEN, true).apply()
         }
 
         /** Peek without clearing — My / Recent and attach use this. */

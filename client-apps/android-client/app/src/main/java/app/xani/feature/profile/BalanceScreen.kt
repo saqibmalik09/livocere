@@ -59,6 +59,7 @@ internal fun BalanceScreen(
     onHistory: () -> Unit,
     onTransfer: () -> Unit = {},
     onExchange: () -> Unit = {},
+    onCommission: () -> Unit = {},
     onSeller: (SellerEntry) -> Unit = {},
 ) {
     var home by remember { mutableStateOf<RechargeHomeData?>(null) }
@@ -172,6 +173,25 @@ internal fun BalanceScreen(
                     }
                     ActionTile(copy.t(Copy.ExchangeTitle), Modifier.weight(1f), onExchange) {
                         ProfileIco.Path("M4 4v6h6M20 20v-6h-6M20 10A8 8 0 0 0 6.3 6.3M4 14a8 8 0 0 0 13.7 3.7", ProfileTokens.Text)
+                    }
+                }
+                // Role commission: same gate as the hamburger — only when this
+                // account matches at least one console program.
+                var commissionOn by remember {
+                    mutableStateOf(
+                        app.xani.feature.commission.CommissionGate.overview.value?.programs?.isNotEmpty() == true,
+                    )
+                }
+                LaunchedEffect(Unit) {
+                    commissionOn = app.xani.feature.commission.CommissionGate.visible()
+                }
+                if (commissionOn) {
+                    Spacer(Modifier.height(rdp(10)))
+                    ActionTile(copy.t(Copy.CommissionTitle), Modifier.fillMaxWidth(), onCommission) {
+                        ProfileIco.Path(
+                            "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z",
+                            ProfileTokens.Text,
+                        )
                     }
                 }
 

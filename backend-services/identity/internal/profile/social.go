@@ -52,10 +52,11 @@ type PersonView struct {
 	// RoleTitles: live membership titles (Host, Agency, …), newest first.
 	// Filled only on the single-profile read, never on list rows.
 	RoleTitles []string `json:"role_titles,omitempty"`
-	// LiveRoomID / LiveKind / LiveTitle: the host's open room, only on
-	// GET /v1/users/{id} for another account. Empty when they are not live,
-	// the host is away, the room is private, the caller is the host, or the
-	// caller may not see a friends-only room. List rows never set these.
+	// LiveRoomID / LiveKind / LiveTitle: the host's open room when the
+	// caller may see it (profile, search, followers/following). Empty when
+	// they are not live, the host is away, the room is private, the caller
+	// is the host, or the caller may not see a friends-only room. Stamped
+	// by the API layer from in-memory HostLive — never a DB probe per row.
 	LiveRoomID string `json:"live_room_id,omitempty"`
 	LiveKind   string `json:"live_kind,omitempty"`
 	LiveTitle  string `json:"live_title,omitempty"`

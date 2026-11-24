@@ -174,6 +174,9 @@ object Xani {
     /** Paid chat & calls: my policy card, own rates, earnings record and claims. */
     val paid: PaidContactApi get() = PaidContactApi(api)
 
+    /** Role commission: programs this account's roles qualify for, downline, claims. */
+    val commission: CommissionApi get() = CommissionApi(api)
+
     /** In-app moderation: capture grants, mic, warnings, block/unblock. */
     val mod: ModApi get() = ModApi(api)
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/push"
@@ -262,6 +263,51 @@ func (s *Service) unpark(r *room) {
 	s.persistKeepOpen(r)
 	s.pushKeepOpen(r)
 	s.pushStage(r)
+}
+
+// resumeParkedHost puts the host back on the host seat with live-time
+// counting. If they were parked, the gap is not counted and the room stays
+// open. If they were already on seat (same client_id retry), Open replays
+// and Beat refreshes the HUD. Used by Start, TakeSeat, and RequestStage so
+// returning never requires End + Start.
+func (s *Service) resumeParkedHost(ctx context.Context, r *room) error {
+	if r == nil || r.ended.Load() {
+		return errGone()
+	}
+	now := time.Now()
+	if r.parked() {
+		s.unpark(r)
+	}
+	if s.lt != nil {
+		if _, err := s.lt.Open(ctx, livetime.OpenInput{
+			UserID: r.host, RoomID: r.id, Role: livetime.RoleHost, Kind: r.kind, RoomStart: r.started, Now: now,
+		}, nil); err != nil {
+			slog.Error("live: resume open host time", "room", r.id, "host", r.host, "err", err)
+			return errUnavailable()
+		}
+		s.lt.Beat(r.host, r.id, now)
+	}
+	r.hostSeen.Store(now.UnixMilli())
+	if r.hidden.CompareAndSwap(true, false) && !r.ended.Load() {
+		s.directory("upsert", s.view(r))
+	}
+	s.rewardHint(r.host)
+	return nil
+}
+
+// hostSeatDoor mints the host publish token after a parked return-to-seat.
+func (s *Service) hostSeatDoor(r *room) (StageSeat, error) {
+	if s.rooms == nil {
+		return StageSeat{}, errUnavailable()
+	}
+	token, url, err := s.rooms.Token(call.RoomGrant{
+		Room: r.name, Identity: id64(r.host), Name: "host", Publish: true, Subscribe: true,
+	}, s.cfg.TokenTTL)
+	if err != nil {
+		slog.Error("live: parked host seat token", "room", r.id, "host", r.host, "err", err)
+		return StageSeat{}, errUnavailable()
+	}
+	return StageSeat{Seat: 0, SFU: call.RoomJoin{URL: url, Token: token, Room: r.name}}, nil
 }
 
 // nudgeParkedHost tells a keep-open host their room is still live but seat

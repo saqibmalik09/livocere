@@ -16,12 +16,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.MediaConfig
@@ -33,6 +35,7 @@ import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import kotlinx.coroutines.launch
 
 /** Palette used for every avatar fallback so a person looks the same on every surface. */
 private val Tints = listOf(
@@ -120,6 +123,14 @@ fun PersonRow(
     val ink = if (dark) Color.White else Color(0xFF111111)
     val sub = if (dark) Color(0xFFAAAAAA) else Color(0xFF888888)
     val display = person.fullName.ifBlank { person.username }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val liveRoomId = person.liveRoomId
+    val openLive: () -> Unit = {
+        if (liveRoomId > 0L) {
+            scope.launch { LiveJoin.open(context, liveRoomId, copy) }
+        }
+    }
 
     Row(
         Modifier
@@ -128,7 +139,16 @@ fun PersonRow(
             .padding(horizontal = rdp(18), vertical = rdp(10)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PersonAvatar(person.id, display, person.avatarUrl, rdp(46), frameUrl = person.frameUrl, frameMime = person.frameMime)
+        // LIVE waves on the avatar: tap joins that broad. The rest of the
+        // row still opens the profile so search/followers stay navigable.
+        LiveAvatarSlot(
+            live = person.isLive,
+            copy = copy,
+            avatarSize = rdp(46),
+            onLiveClick = if (person.isLive) openLive else null,
+        ) {
+            PersonAvatar(person.id, display, person.avatarUrl, rdp(46), frameUrl = person.frameUrl, frameMime = person.frameMime)
+        }
         Spacer(Modifier.width(rdp(12)))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

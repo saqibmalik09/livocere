@@ -236,6 +236,7 @@ fun HomeScreen(
     // directory misses rooms that are not on the first page (or when Live
     // tab is not watching). Join itself answers ended / locked / friends.
     val liveRequest by PushRouter.liveRequest.collectAsState()
+    val liveJoinContext = LocalContext.current
     LaunchedEffect(liveRequest) {
         val want = liveRequest ?: return@LaunchedEffect
         if (!canLive) {
@@ -251,8 +252,17 @@ fun HomeScreen(
         }
         // Peek so a locked room asks for the password before joining, and a
         // still-named host paints while Connecting — not a blank "Live" stub.
+        // Ended / gone → toast and stop (profile/search race), never hang.
         val room = runFeature(null as app.xani.core.net.LiveRoomData?) {
             Xani.calls.liveGet(want).value
+        }
+        if (room != null && !room.live) {
+            android.widget.Toast.makeText(
+                liveJoinContext,
+                copy.t(Copy.LiveWatchEndedTitle),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            return@LaunchedEffect
         }
         openLive(
             room?.toTile() ?: LiveTile(

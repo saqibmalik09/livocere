@@ -144,6 +144,23 @@ object CreateIco {
         Modifier.size(size),
     )
 
+    /** Speaker / Double Mute: distinct from [Mic] so local deafen is not confused with mic mute. */
+    @Composable
+    fun Speaker(tint: Color, size: Dp = rdp(18), off: Boolean = false) = VectorCanvas(
+        buildList {
+            add(VShape.D("M11 5L6 9H2v6h4l5 4V5z", stroke(tint, 1.6f)))
+            if (off) {
+                add(VShape.Line(16f, 9f, 22f, 15f, stroke(tint, 1.7f)))
+                add(VShape.Line(22f, 9f, 16f, 15f, stroke(tint, 1.7f)))
+            } else {
+                add(VShape.D("M15.5 8.5a5 5 0 0 1 0 7", stroke(tint, 1.5f)))
+                add(VShape.D("M19 5a9 9 0 0 1 0 14", stroke(tint, 1.5f)))
+            }
+        },
+        24f,
+        Modifier.size(size),
+    )
+
     @Composable
     fun Mirror(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         listOf(

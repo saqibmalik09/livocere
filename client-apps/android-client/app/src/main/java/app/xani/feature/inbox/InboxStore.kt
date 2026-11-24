@@ -137,6 +137,9 @@ class InboxController private constructor(seed: InboxSnapshot) {
     /** A notification tap for an account notice: the inbox opens the notices lane. */
     val noticesRequest = mutableStateOf(false)
 
+    /** Live bar / sheet: open the Inbox tab on the chat list (no thread yet). */
+    val inboxHomeRequest = mutableStateOf(false)
+
     /** Notices above the server's read boundary — the Notifications tab badge. */
     val noticesUnread = mutableStateOf(0)
 
@@ -645,6 +648,16 @@ class InboxController private constructor(seed: InboxSnapshot) {
     /** The inbox has taken the request and opened the thread. */
     fun openRequestHandled() {
         openRequest.value = null
+    }
+
+    /** Live action bar: switch to the Inbox tab without opening a person. */
+    fun requestInboxHome() {
+        if (!Xani.session.can(Perm.Chat)) return
+        inboxHomeRequest.value = true
+    }
+
+    fun inboxHomeHandled() {
+        inboxHomeRequest.value = false
     }
 
     /**

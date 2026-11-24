@@ -231,11 +231,38 @@ func ordinalN(n int64) string {
 	return fmt.Sprintf("%d%s", n, suffix)
 }
 
+// seatGatedLiveNotice is true for channels that must only fire while the
+// user currently holds a seat (in-live top toast + FCM push). Inbox notice
+// is durable history and is not gated.
+func seatGatedLiveNotice(channel string) bool {
+	return channel == ChanPush || channel == ChanToast
+}
+
+// userSeated is true when the user holds an open live_time_open row — they
+// are on a host/cohost seat with timing active. Parked keep-open hosts and
+// anyone who stood or left have no open row; the server is the source of
+// truth for seat occupancy at notify time.
+func (s *Service) userSeated(ctx context.Context, userID int64) bool {
+	if s.st == nil || userID == 0 {
+		return false
+	}
+	_, ok, err := s.st.LiveTimeOpenByUser(ctx, s.st.Pool(), userID)
+	return err == nil && ok
+}
+
 // notify delivers one outbox row.
+//
+// Live toast and push are seat-gated: a threshold can be reached (or paid by
+// the sweeper) after the user already left the seat, but the top timing
+// notice must only land while they still hold a seat. Inbox notice stays —
+// the wallet/history row is not a live surface.
 func (s *Service) notify(ctx context.Context, o store.RewardOutbox) error {
 	l, err := s.st.RewardLedgerByID(ctx, o.LedgerID)
 	if err != nil {
 		return err
+	}
+	if seatGatedLiveNotice(o.Channel) && !s.userSeated(ctx, l.UserID) {
+		return nil
 	}
 	camp, _ := s.campaign(l.CampaignID)
 	var repeatMs int64

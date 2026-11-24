@@ -70,6 +70,8 @@ import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.profile.genderMark
+import app.xani.feature.profile.isoFlag
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
@@ -408,7 +410,15 @@ internal fun StagePersonSheet(
         }
     }
     var tab by remember { mutableIntStateOf(0) }
-    val roomId = LiveSession.state.collectAsState().value?.roomId ?: 0L
+    var toast by remember { mutableStateOf("") }
+    LaunchedEffect(toast) {
+        if (toast.isBlank()) return@LaunchedEffect
+        delay(1_600)
+        toast = ""
+    }
+    val liveUi by LiveSession.state.collectAsState()
+    val roomId = liveUi?.roomId ?: 0L
+    val targetMod = p.mod || (liveUi?.mods?.contains(p.id) == true)
     LiveSheet(onClose = onClose) { close ->
         val name = person?.fullName?.takeIf { it.isNotBlank() } ?: p.fullName.ifBlank { p.username }
         val handle = (person?.username ?: p.username).takeIf { it.isNotBlank() }?.let { "@$it" } ?: ""
@@ -432,8 +442,31 @@ internal fun StagePersonSheet(
                 XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
                 LevelMark(if (member.user.role == "host") p.receiverLevel else p.senderLevel, rdp(18))
                 if (p.badgeUrl.isNotEmpty()) NameBadge(p.badgeUrl, p.badgeMime, rdp(18))
+                isoFlag((person?.country ?: p.country)).takeIf { it.isNotEmpty() }?.let { flag ->
+                    XaniText(flag, Type.Caption, fontSizeOverride = 14f)
+                }
+                genderMark(person?.gender ?: p.gender)?.let { mark ->
+                    XaniText(mark, Type.Caption, fontSizeOverride = 12f)
+                }
             }
-            if (handle.isNotBlank()) XaniText(handle, Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
+            LiveRoleChips(role = p.role, isMod = targetMod, copy = copy)
+            if (handle.isNotBlank()) {
+                LiveCopyChip(
+                    label = handle,
+                    clip = handle.trimStart('@').let { if (it.isBlank()) handle else "@$it" },
+                    modifier = Modifier.padding(top = rdp(6)),
+                ) { toast = copy.t(Copy.LiveUsernameCopied) }
+            }
+            if (p.id > 0L) {
+                LiveCopyChip(
+                    label = copy.t(Copy.ProfileUserId, "n" to p.id.toString()),
+                    clip = p.id.toString(),
+                    modifier = Modifier.padding(top = rdp(4)),
+                ) { toast = copy.t(Copy.LiveIdCopied) }
+            }
+            if (toast.isNotBlank()) {
+                XaniText(toast, Type.Caption, color = Color(0xFF34D399), fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(4)))
+            }
             person?.bio?.takeIf { it.isNotBlank() }?.let {
                 XaniText(it, Type.Caption, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 12f, maxLines = 2, align = TextAlign.Center, modifier = Modifier.padding(top = rdp(6)))
             }
@@ -488,8 +521,24 @@ internal fun StagePersonSheet(
                                 }),
                             contentAlignment = Alignment.Center,
                         ) {
-                            XaniText(copy.t(Copy.LiveHostMessage), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                            XaniText(copy.t(Copy.LiveInbox), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
                         }
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(rdp(44))
+                            .clip(RoundedCornerShape(rdp(22)))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(rdp(22)))
+                            .pressable(pressedScale = 0.95f, onClick = {
+                                val handle = LiveMentions.handleOf(p)
+                                if (handle.isNotBlank()) LiveSession.sendChat("@$handle", p)
+                                close()
+                            }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(copy.t(Copy.LiveMention), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
                     }
                 }
                 Box(
@@ -944,6 +993,17 @@ internal fun MessageMark(tint: Color, size: Dp) = VectorCanvas(
     modifier = Modifier.size(size),
 )
 
+/** Envelope: open Inbox from the live action bar. */
+@Composable
+internal fun LiveInboxMark(tint: Color, size: Dp) = VectorCanvas(
+    shapes = listOf(
+        VShape.D("M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z", stroke(tint, 1.6f)),
+        VShape.D("M22 6l-10 7L2 6", stroke(tint, 1.6f)),
+    ),
+    viewport = 24f,
+    modifier = Modifier.size(size),
+)
+
 /** Hamburger lines: the more / leave menu. Same tap as the old dots. */
 @Composable
 internal fun MoreMark(tint: Color, size: Dp) = VectorCanvas(
@@ -1121,6 +1181,9 @@ internal fun StageNotices(copy: Copy, modifier: Modifier = Modifier) {
                 "mod_removed" -> copy.t(Copy.LiveModRemoved)
                 "mod_mute", "mod_unmute", "mod_block", "mod_unblock", "mod_kick" -> copy.t(Copy.LiveModDone)
                 "music_failed" -> copy.t(Copy.LiveMusicFailed)
+                // Transport blips on seat leave / leave-open must not paint a
+                // top "network" pill — the room is still live for everyone else.
+                "failed", "timeout", "unavailable", "live_unavailable" -> ""
                 else -> n.message
             }
             if (text.isNotBlank()) {

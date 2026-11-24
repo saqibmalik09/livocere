@@ -224,6 +224,15 @@ fun MainShell() {
             go(MainTab.Inbox)
         }
     }
+    // Live bar Inbox: land on the chat list, no thread pre-selected.
+    val inboxHome by InboxController.shared.inboxHomeRequest
+    LaunchedEffect(inboxHome) {
+        if (inboxHome) {
+            PersonRouter.clear()
+            go(MainTab.Inbox)
+            InboxController.shared.inboxHomeHandled()
+        }
+    }
 
     // A tapped notification, from any app state: the router parsed and
     // validated it; the shell only decides which tab owns the screen.

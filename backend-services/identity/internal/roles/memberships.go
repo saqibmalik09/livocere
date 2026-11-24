@@ -231,8 +231,10 @@ type DownlineInput struct {
 }
 
 // Downline pages the tree under a membership. Direct children need
-// hierarchy.view_direct covering the node (or it is the actor's own node);
-// deeper levels need hierarchy.view_descendants.
+// hierarchy.view_direct covering the node — except the actor's own seat,
+// which always may list its direct reports (Hosts and custom family roles
+// often lack the hierarchy.* grant). Deeper levels need
+// hierarchy.view_descendants; without it we fall back to direct-only.
 func (s *Service) Downline(ctx context.Context, a Actor, id int64, in DownlineInput) ([]MembershipView, string, error) {
 	m, err := s.st.GetMembership(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -251,23 +253,30 @@ func (s *Service) Downline(ctx context.Context, a Actor, id int64, in DownlineIn
 		if err != nil {
 			return nil, "", wrap("authorize", err)
 		}
-		if !ok {
-			if own && a.Grants.HasAny("hierarchy.view_descendants") {
-				ok = true
-			}
+		if !ok && own && a.Grants != nil && a.Grants.HasAny("hierarchy.view_descendants") {
+			ok = true
 		}
 		if !ok {
-			// Fall back to direct-only if that is allowed, else forbid.
-			okDirect, err := s.covers(ctx, a, "hierarchy.view_direct", id)
-			if err != nil {
-				return nil, "", wrap("authorize", err)
-			}
-			if !okDirect && !(own && a.Grants.HasAny("hierarchy.view_direct")) {
-				return nil, "", errForbidden
+			// Fall back to direct-only. Own seat always may see direct children;
+			// anyone else still needs view_direct (or descendants) on the node.
+			if !own {
+				okDirect, err := s.covers(ctx, a, "hierarchy.view_direct", id)
+				if err != nil {
+					return nil, "", wrap("authorize", err)
+				}
+				if !okDirect {
+					okDesc, err := s.covers(ctx, a, "hierarchy.view_descendants", id)
+					if err != nil {
+						return nil, "", wrap("authorize", err)
+					}
+					if !okDesc {
+						return nil, "", errForbidden
+					}
+				}
 			}
 			depth = 1
 		}
-	} else {
+	} else if !own {
 		ok, err := s.covers(ctx, a, "hierarchy.view_direct", id)
 		if err != nil {
 			return nil, "", wrap("authorize", err)
@@ -278,7 +287,7 @@ func (s *Service) Downline(ctx context.Context, a Actor, id int64, in DownlineIn
 				return nil, "", wrap("authorize", err)
 			}
 		}
-		if !ok && !(own && (a.Grants.HasAny("hierarchy.view_direct") || a.Grants.HasAny("hierarchy.view_descendants"))) {
+		if !ok {
 			return nil, "", errForbidden
 		}
 	}
@@ -331,6 +340,7 @@ type SummaryRow struct {
 }
 
 // Summary counts the subtree by role and status in one query.
+// Own seats always get at least a direct-depth summary (same rule as Downline).
 func (s *Service) Summary(ctx context.Context, a Actor, id int64) ([]SummaryRow, error) {
 	m, err := s.st.GetMembership(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -340,20 +350,23 @@ func (s *Service) Summary(ctx context.Context, a Actor, id int64) ([]SummaryRow,
 		return nil, wrap("membership", err)
 	}
 	depth := wholeTree
+	own := m.UserID == a.UserID
 	ok, err := s.covers(ctx, a, "hierarchy.view_descendants", id)
 	if err != nil {
 		return nil, wrap("authorize", err)
 	}
-	if !ok && m.UserID == a.UserID && a.Grants.HasAny("hierarchy.view_descendants") {
+	if !ok && own && a.Grants != nil && a.Grants.HasAny("hierarchy.view_descendants") {
 		ok = true
 	}
 	if !ok {
-		okDirect, err := s.covers(ctx, a, "hierarchy.view_direct", id)
-		if err != nil {
-			return nil, wrap("authorize", err)
-		}
-		if !okDirect && !(m.UserID == a.UserID && a.Grants.HasAny("hierarchy.view_direct")) {
-			return nil, errForbidden
+		if !own {
+			okDirect, err := s.covers(ctx, a, "hierarchy.view_direct", id)
+			if err != nil {
+				return nil, wrap("authorize", err)
+			}
+			if !okDirect {
+				return nil, errForbidden
+			}
 		}
 		depth = 1
 	}

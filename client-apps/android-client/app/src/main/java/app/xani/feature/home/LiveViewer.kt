@@ -51,9 +51,13 @@ import app.xani.feature.call.LiveHudRound
 import app.xani.feature.call.MinimizeMark
 import app.xani.R
 import app.xani.ui.components.RoyalIcon
+import app.xani.feature.call.LiveInboxMark
 import app.xani.feature.call.MessageMark
 import app.xani.feature.call.MoreMark
 import app.xani.feature.call.PowerMark
+import app.xani.core.net.Perm
+import app.xani.core.net.can
+import app.xani.feature.inbox.InboxController
 import app.xani.feature.call.ViewerFaceStack
 import app.xani.feature.call.previewViewerFaces
 import app.xani.feature.call.CoHostSheet
@@ -67,6 +71,8 @@ import app.xani.feature.call.rememberLiveHearts
 import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
+import app.xani.feature.call.LiveCopyChip
+import app.xani.feature.call.LiveRoleChips
 import app.xani.feature.call.LiveUserSheet
 import app.xani.feature.call.LivePhotoBackdrop
 import app.xani.feature.call.RoyalCrystalBackdrop
@@ -75,6 +81,8 @@ import app.xani.feature.call.SeatLockSheet
 import app.xani.feature.call.SeatStickerLayer
 import app.xani.feature.call.rememberSeatStickers
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.profile.genderMark
+import app.xani.feature.profile.isoFlag
 import app.xani.feature.call.PkArena
 import app.xani.feature.call.RaiseHandMark
 import app.xani.feature.call.StageNotices
@@ -101,6 +109,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.IntOffset
@@ -438,7 +447,11 @@ internal fun LiveViewerScreen(
                             LayeredVideoSurface(live = host, frozen = frozenHost, modifier = Modifier.fillMaxSize())
                         }
                     }
-                    session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
+                    session.hlsUrl.isNotBlank() -> HlsPlayerView(
+                        session.hlsUrl,
+                        Modifier.fillMaxSize(),
+                        muted = session.deafened,
+                    )
                 }
                 // Suppressed while the frozen frame still covers the screen:
                 // the host's picture is right there, "Connecting…" would be
@@ -481,12 +494,15 @@ internal fun LiveViewerScreen(
             )
         }
 
-        // Swipe zone — right side, between top chrome and chat, hops streams
+        // Swipe zone — right side, between top chrome and chat, hops streams.
+        // Top-aligned (not vertically centered) so it stays above the chat
+        // filter row; a centered 50% band used to overlap All/Gift/Chat taps.
         Box(
             Modifier
-                .align(Alignment.CenterEnd)
+                .align(Alignment.TopEnd)
                 .fillMaxWidth(0.42f)
-                .fillMaxHeight(0.5f)
+                .fillMaxHeight(0.42f)
+                .padding(top = rdp(108))
                 .pointerInput(stream.id) {
                     detectVerticalDragGestures(
                         onDragEnd = {
@@ -680,7 +696,11 @@ internal fun LiveViewerScreen(
                                     }
                                     if (host != null) VideoSurface(host, Modifier.fillMaxSize())
                                 }
-                                session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
+                                session.hlsUrl.isNotBlank() -> HlsPlayerView(
+                                    session.hlsUrl,
+                                    Modifier.fillMaxSize(),
+                                    muted = session.deafened,
+                                )
                             }
                         },
                     )
@@ -758,7 +778,18 @@ internal fun LiveViewerScreen(
                     .fillMaxWidth(0.68f)
                     .align(Alignment.Start)
                     .padding(start = rdp(14), end = rdp(8))
-                    .padding(bottom = rdp(10)),
+                    .padding(bottom = rdp(10))
+                    // Opaque hit target: empty padding around the filter tabs
+                    // used to pass through to the stream-switch swipe zone
+                    // behind this Column (siblings without pointerInput do).
+                    // Final pass only — children (tabs, LazyColumn) keep Main.
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Final)
+                            }
+                        }
+                    },
             ) {
                 LiveChatTabs(
                     tab = chatTab,
@@ -799,9 +830,10 @@ internal fun LiveViewerScreen(
                 )
             }
             // Action bar. Resting: a comment bubble and the tools (gift box,
-            // games, heart, hamburger). Viewer playback mute is not shown.
-            // Composing: the field takes the row, Send beside it; the tools
-            // come back when the message is away.
+            // Double Mute, games, heart, hamburger). Composing: the field
+            // takes the row, Send beside it; the tools come back when the
+            // message is away.
+            val deafened = session?.deafened == true
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -875,6 +907,12 @@ internal fun LiveViewerScreen(
                             modifier = Modifier.size(rdp(19)),
                         )
                     }
+                    // Inbox sits beside comment (and before mic/camera when on stage).
+                    if (can(Perm.Chat)) {
+                        ActionCircle(onClick = { InboxController.shared.requestInboxHome() }) {
+                            LiveInboxMark(Color.White, rdp(18))
+                        }
+                    }
                     Spacer(Modifier.weight(1f))
                     // On stage: my mic and the way down. Off stage in a video
                     // room with the door open: a raised hand asks the host.
@@ -889,6 +927,18 @@ internal fun LiveViewerScreen(
                                 if (micOn) Color.White else Color.White.copy(alpha = 0.55f),
                                 rdp(18),
                                 off = !micOn,
+                            )
+                        }
+                        // Local deafen — beside mic so it is not confused with mic mute.
+                        ActionCircle(
+                            background = if (deafened) Color(0x33EF4444) else Color.Black.copy(alpha = 0.5f),
+                            border = if (deafened) Color(0x66EF4444) else Color.White.copy(alpha = 0.12f),
+                            onClick = { LiveSession.toggleDoubleMute() },
+                        ) {
+                            CreateIco.Speaker(
+                                if (deafened) Color.White else Color.White.copy(alpha = 0.9f),
+                                rdp(18),
+                                off = deafened,
                             )
                         }
                         // The camera button appears only while the host allows
@@ -931,6 +981,20 @@ internal fun LiveViewerScreen(
                     }
                     ActionCircle(onClick = { if (stream.roomId != 0L) stickerSheet = true }) {
                         StickerMark(size = rdp(20), tint = Color.White)
+                    }
+                    // Viewer Double Mute: local deafen only (not mic / moderation mute).
+                    if (myRole == LiveRole.Viewer) {
+                        ActionCircle(
+                            background = if (deafened) Color(0x33EF4444) else Color.Black.copy(alpha = 0.5f),
+                            border = if (deafened) Color(0x66EF4444) else Color.White.copy(alpha = 0.12f),
+                            onClick = { LiveSession.toggleDoubleMute() },
+                        ) {
+                            CreateIco.Speaker(
+                                if (deafened) Color.White else Color.White.copy(alpha = 0.9f),
+                                rdp(18),
+                                off = deafened,
+                            )
+                        }
                     }
                     // Gift box, not a diamond: the diamond is the host's counter.
                     Box(
@@ -1097,7 +1161,39 @@ internal fun LiveViewerScreen(
                 viewers = viewerCount,
                 copy = copy,
                 onFollowToggle = { if (hostUid != 0L) FollowStore.set(hostUid, !following) },
-                onMessage = { composing = true },
+                onInbox = {
+                    val p = hostPerson
+                    if (p != null) InboxController.shared.requestChat(p)
+                    else if (hostUid != 0L) {
+                        InboxController.shared.requestChat(
+                            PersonData(
+                                id = hostUid,
+                                username = stream.host.trimStart('@'),
+                                fullName = stream.name,
+                                avatarUrl = stream.avatarUrl,
+                                verified = false,
+                                followers = 0,
+                                following = following,
+                                followsYou = false,
+                            ),
+                        )
+                    }
+                },
+                onMention = mention@{
+                    if (hostUid == 0L) return@mention
+                    val handle = (hostPerson?.username ?: stream.host).trim().trimStart('@')
+                    if (handle.isBlank()) return@mention
+                    val target = LivePersonData(
+                        id = hostUid,
+                        username = handle,
+                        fullName = hostPerson?.fullName?.ifBlank { stream.name } ?: stream.name,
+                        avatarUrl = hostPerson?.avatarUrl ?: stream.avatarUrl,
+                        role = "host",
+                        country = hostPerson?.country.orEmpty(),
+                        gender = hostPerson?.gender.orEmpty(),
+                    )
+                    LiveSession.sendChat("@$handle", target)
+                },
                 onGift = { if (stream.roomId != 0L) giftSheet = true },
                 onClose = { hostSheet = false },
                 roomId = stream.roomId,
@@ -1424,7 +1520,8 @@ private fun LiveHostSheet(
     viewers: Long,
     copy: Copy,
     onFollowToggle: () -> Unit,
-    onMessage: () -> Unit,
+    onInbox: () -> Unit,
+    onMention: () -> Unit,
     onGift: () -> Unit,
     onClose: () -> Unit,
     /** The room, for the Gifting tab's "This LIVE" window. */
@@ -1433,9 +1530,17 @@ private fun LiveHostSheet(
     initialTab: Int = 0,
 ) {
     var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    var toast by remember { mutableStateOf("") }
+    LaunchedEffect(toast) {
+        if (toast.isBlank()) return@LaunchedEffect
+        kotlinx.coroutines.delay(1_600)
+        toast = ""
+    }
     LiveSheet(onClose = onClose) { close ->
         val name = person?.fullName?.takeIf { it.isNotBlank() } ?: stream.name
-        val handle = person?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: stream.host
+        val handle = person?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+            ?: stream.host.takeIf { it.isNotBlank() }?.let { if (it.startsWith("@")) it else "@$it" }
+            ?: ""
         CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
         if (tab == 1) {
             GiftingPanel(userId = stream.hostId, copy = copy, roomId = roomId, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
@@ -1455,9 +1560,38 @@ private fun LiveHostSheet(
             ) {
                 PersonAvatar(stream.hostId, name, person?.avatarUrl ?: stream.avatarUrl, rdp(72))
             }
-            XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 17f, modifier = Modifier.padding(top = rdp(10)))
+            Row(
+                Modifier.padding(top = rdp(10)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+            ) {
+                XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
+                person?.let { p ->
+                    isoFlag(p.country).takeIf { it.isNotEmpty() }?.let { flag ->
+                        XaniText(flag, Type.Caption, fontSizeOverride = 14f)
+                    }
+                    genderMark(p.gender)?.let { mark ->
+                        XaniText(mark, Type.Caption, fontSizeOverride = 12f)
+                    }
+                }
+            }
+            LiveRoleChips(role = "host", isMod = false, copy = copy)
             if (handle.isNotBlank()) {
-                XaniText(handle, Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
+                LiveCopyChip(
+                    label = handle,
+                    clip = handle,
+                    modifier = Modifier.padding(top = rdp(6)),
+                ) { toast = copy.t(Copy.LiveUsernameCopied) }
+            }
+            if (stream.hostId > 0L) {
+                LiveCopyChip(
+                    label = copy.t(Copy.ProfileUserId, "n" to stream.hostId.toString()),
+                    clip = stream.hostId.toString(),
+                    modifier = Modifier.padding(top = rdp(4)),
+                ) { toast = copy.t(Copy.LiveIdCopied) }
+            }
+            if (toast.isNotBlank()) {
+                XaniText(toast, Type.Caption, color = Color(0xFF34D399), fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(4)))
             }
             if (person != null && person.bio.isNotBlank()) {
                 XaniText(
@@ -1505,6 +1639,20 @@ private fun LiveHostSheet(
                         Type.LabelBold, color = Color.White, fontSizeOverride = 12f,
                     )
                 }
+                if (can(Perm.Chat)) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(rdp(44))
+                            .clip(RoundedCornerShape(rdp(22)))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(rdp(22)))
+                            .pressable(pressedScale = 0.95f, onClick = { onInbox(); close() }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(copy.t(Copy.LiveInbox), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                    }
+                }
                 Box(
                     Modifier
                         .weight(1f)
@@ -1512,10 +1660,10 @@ private fun LiveHostSheet(
                         .clip(RoundedCornerShape(rdp(22)))
                         .background(Color.White.copy(alpha = 0.08f))
                         .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(rdp(22)))
-                        .pressable(pressedScale = 0.95f, onClick = { onMessage(); close() }),
+                        .pressable(pressedScale = 0.95f, onClick = { onMention(); close() }),
                     contentAlignment = Alignment.Center,
                 ) {
-                    XaniText(copy.t(Copy.LiveHostMessage), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                    XaniText(copy.t(Copy.LiveMention), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
                 }
                 Box(
                     Modifier

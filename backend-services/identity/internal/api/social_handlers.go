@@ -2,10 +2,12 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/profile"
 	"xani.dev/pkg/httpx"
 )
 
@@ -105,6 +107,7 @@ func (h *handlers) userFollowers(w http.ResponseWriter, r *http.Request, p princ
 		httpx.WriteError(w, err)
 		return
 	}
+	attachPersonLive(h.live, p.UserID, items)
 	httpx.WriteList(w, "OK", items, next)
 }
 
@@ -119,6 +122,7 @@ func (h *handlers) userFollowing(w http.ResponseWriter, r *http.Request, p princ
 		httpx.WriteError(w, err)
 		return
 	}
+	attachPersonLive(h.live, p.UserID, items)
 	httpx.WriteList(w, "OK", items, next)
 }
 
@@ -164,7 +168,25 @@ func (h *handlers) userSearch(w http.ResponseWriter, r *http.Request, p principa
 		httpx.WriteError(w, err)
 		return
 	}
+	attachPersonLive(h.live, p.UserID, items)
 	httpx.WriteList(w, "OK", items, "")
+}
+
+// attachPersonLive stamps each row with the host's open room when the
+// caller may see it. HostLive is in-memory only — no Postgres per row.
+func attachPersonLive(live *broadcast.Service, viewer int64, items []profile.PersonView) {
+	if live == nil || len(items) == 0 {
+		return
+	}
+	for i := range items {
+		host, err := strconv.ParseInt(items[i].ID, 10, 64)
+		if err != nil || host == 0 {
+			continue
+		}
+		if roomID, kind, title := personLive(live, viewer, host, items[i].FollowsYou); roomID != "" {
+			items[i].LiveRoomID, items[i].LiveKind, items[i].LiveTitle = roomID, kind, title
+		}
+	}
 }
 
 // postStream is the per-post realtime channel: new comments and counter moves

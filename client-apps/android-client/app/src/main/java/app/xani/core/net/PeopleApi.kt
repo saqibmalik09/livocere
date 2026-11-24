@@ -38,7 +38,23 @@ data class PersonData(
     val country: String = "",
     /** "" | male | female | prefer_not — prefer_not / empty draw nothing. */
     val gender: String = "",
+    /**
+     * Open live room the caller may join (profile / search / people lists).
+     * 0 = not live, private, away, or not visible to this caller.
+     */
+    val liveRoomId: Long = 0L,
+    /** "video" | "audio" when [liveRoomId] is set. */
+    val liveKind: String = "",
+    val liveTitle: String = "",
+    /**
+     * Organisation role titles this person holds (Host, Agency, …), newest
+     * first. Filled only on the single-profile read; list rows leave it empty.
+     */
+    val roleTitles: List<String> = emptyList(),
 ) {
+    /** True when this person has a joinable open broadcast for the caller. */
+    val isLive: Boolean get() = liveRoomId > 0L
+
     companion object {
         fun from(json: JSONObject) = PersonData(
             id = json.id("id"),
@@ -62,6 +78,10 @@ data class PersonData(
             receivedCoins = json.long("received_coins"),
             country = json.str("country"),
             gender = json.str("gender"),
+            liveRoomId = json.id("live_room_id"),
+            liveKind = json.str("live_kind"),
+            liveTitle = json.str("live_title"),
+            roleTitles = json.strings("role_titles"),
         )
     }
 }

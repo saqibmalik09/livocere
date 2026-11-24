@@ -39,6 +39,16 @@ object PushRouter {
     /** Live room the Home tab should open when its directory lists it. */
     val liveRequest = MutableStateFlow<Long?>(null)
 
+    /**
+     * Open a live the same way a push / deep link does: clear any person
+     * overlay, land on Home, and join by [roomId]. Home peeks the room so a
+     * locked broadcast asks for the password and an ended one fails closed.
+     */
+    fun requestLive(roomId: Long) {
+        if (roomId <= 0L) return
+        _pending.value = PushRoute.Live(roomId)
+    }
+
     fun parse(get: (String) -> String?): PushRoute? {
         fun id(key: String): Long? = get(key)?.toLongOrNull()?.takeIf { it > 0L }
         return when (get(EXTRA_DEST)) {

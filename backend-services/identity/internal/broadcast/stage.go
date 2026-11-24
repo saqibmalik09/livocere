@@ -281,22 +281,16 @@ func (s *Service) RequestStage(ctx context.Context, user, roomID int64) error {
 		if !r.isInside(user) {
 			return httpx.E(http.StatusForbidden, "not_in_room", "Join the live first.")
 		}
-		n, err := s.sit(r, user, 0)
+		// Back on the host seat: reopen host live-time without End + Start.
+		if err := s.resumeParkedHost(ctx, r); err != nil {
+			return err
+		}
+		door, err := s.hostSeatDoor(r)
 		if err != nil {
 			return err
 		}
-		if s.rooms == nil {
-			s.stand(r, user, livetime.ReasonStand)
-			return errUnavailable()
-		}
-		token, url, err := s.rooms.Token(s.guestGrant(r, user), s.cfg.TokenTTL)
-		if err != nil {
-			slog.Error("live: parked host seat", "err", err)
-			s.stand(r, user, livetime.ReasonStand)
-			return errUnavailable()
-		}
 		s.hub.Publish(user, live.Event{Kind: KindGuest, Rev: time.Now().UnixMilli(), Data: map[string]any{
-			"room_id": id64(r.id), "seat": n, "sfu": call.RoomJoin{URL: url, Token: token, Room: r.name},
+			"room_id": id64(r.id), "seat": door.Seat, "sfu": door.SFU, "host_resume": true,
 		}})
 		return nil
 	}
@@ -473,14 +467,25 @@ func (s *Service) DropStage(host, roomID, user int64) error {
 // ─── seats (audio) and self-service ──────────────────────────────────────────
 
 // TakeSeat sits a viewer on an audio seat (want: 1..seats-1, or 0 for the
-// first free one). Open door: no request, no host tap.
+// first free one). Open door: no request, no host tap. A keep-open host who
+// left and taps a seat again is put back on the host seat with live-time
+// counting — no End + Start required.
 func (s *Service) TakeSeat(ctx context.Context, user, roomID int64, want int) (StageSeat, error) {
 	r := s.get(roomID)
 	if r == nil {
 		return StageSeat{}, errGone()
 	}
-	if user == r.host && !r.parked() {
-		return StageSeat{}, httpx.E(http.StatusBadRequest, "is_host", "You are the host.")
+	if user == r.host {
+		if !r.parked() {
+			return StageSeat{}, httpx.E(http.StatusBadRequest, "is_host", "You are the host.")
+		}
+		if !r.isInside(user) {
+			return StageSeat{}, httpx.E(http.StatusForbidden, "not_in_room", "Join the live first.")
+		}
+		if err := s.resumeParkedHost(ctx, r); err != nil {
+			return StageSeat{}, err
+		}
+		return s.hostSeatDoor(r)
 	}
 	if r.kind != "audio" {
 		return StageSeat{}, httpx.E(http.StatusBadRequest, "ask_host", "Ask the host to join as a co-host.")
@@ -712,12 +717,17 @@ func (s *Service) sit(r *room, user int64, want int) (int, error) {
 	delete(r.pending, user)
 	r.pmu.Unlock()
 
-	// The host of record already holds the host livetime row. Sitting as
-	// other after a keep-open leave is visual only — opening a co-host
-	// segment would refuse hosting_elsewhere or close host time.
+	// Keep-open host return-to-seat goes through TakeSeat/RequestStage →
+	// resumeParkedHost (host token + RoleHost time). Never open a co-host
+	// segment for the room owner — that would refuse hosting_elsewhere.
 	if user == r.host {
+		r.pmu.Lock()
+		if st, ok := r.guests[user]; ok && st.row == row {
+			delete(r.guests, user)
+		}
+		r.pmu.Unlock()
 		s.pushStage(r)
-		return n, nil
+		return 0, httpx.E(http.StatusBadRequest, "is_host", "Return to the host seat to resume live time.")
 	}
 
 	wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

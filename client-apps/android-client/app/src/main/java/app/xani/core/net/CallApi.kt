@@ -169,6 +169,10 @@ data class LiveRoomData(
     val pinned: Boolean = false,
     /** When it was pinned (epoch ms); newest pin sits highest. */
     val pinnedAtMs: Long = 0L,
+    /** Host may leave without ending; room stays live for others. */
+    val keepOpen: Boolean = false,
+    /** Host has left with [keepOpen]; others may still join. */
+    val hostParked: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
@@ -184,6 +188,8 @@ data class LiveRoomData(
             seats = json.int("seats"), requests = json.bool("requests", true),
             pk = json.obj("pk")?.let(PkData::from),
             pinned = json.bool("pinned"), pinnedAtMs = json.long("pinned_at_ms"),
+            keepOpen = json.bool("keep_open"),
+            hostParked = json.bool("host_parked"),
         )
     }
 }
@@ -619,6 +625,9 @@ data class LiveStartData(
     val time: LiveTimeView? = null,
     /** The same go-live (client_id) was already open; this is that room, not a new one. */
     val resumed: Boolean = false,
+    /** This host's roles include a dashboard keep-open role. */
+    val keepOpenAllowed: Boolean = false,
+    val keepOpenRoleIds: List<Int> = emptyList(),
 )
 
 @Immutable
@@ -643,6 +652,7 @@ data class LiveHeartbeatData(
     val live: Boolean,
     /** Host / co-host: the ledger's running figure. Null for viewers. */
     val time: LiveTimeView? = null,
+    val keepOpenRoleIds: List<Int> = emptyList(),
 )
 
 /** One call or live frame off the stream, already typed. */
@@ -671,6 +681,14 @@ sealed class CallEvent {
         val seat: Int = 0,
         val regrant: Boolean = false,
         val guestCam: Boolean = false,
+        /** Keep-open host returned to the host seat; live-time is counting again. */
+        val hostResume: Boolean = false,
+    ) : CallEvent()
+    data class LiveKeepOpen(
+        val roomId: Long,
+        val keepOpen: Boolean,
+        val hostParked: Boolean,
+        val keepOpenRoleIds: List<Int> = emptyList(),
     ) : CallEvent()
     data class LiveEnded(val roomId: Long, val reason: String, val summary: LiveSummaryData?) : CallEvent()
     /** Host only: someone asked to co-host (`add`) or is no longer asking (`remove`). */
@@ -721,7 +739,20 @@ sealed class CallEvent {
             "call_participant" -> Participant(data.id("call_id"), data.id("user_id"), data.str("state"))
             "call_room" -> Room(RoomJoinData.from(data))
             "live_viewers" -> LiveViewers(data.id("room_id"), data.long("viewers"))
-            "live_guest" -> LiveGuest(data.id("room_id"), RoomJoinData.from(data.obj("sfu") ?: JSONObject()), data.int("seat"), data.bool("regrant"), data.bool("guest_cam"))
+            "live_guest" -> LiveGuest(
+                data.id("room_id"),
+                RoomJoinData.from(data.obj("sfu") ?: JSONObject()),
+                data.int("seat"),
+                data.bool("regrant"),
+                data.bool("guest_cam"),
+                data.bool("host_resume"),
+            )
+            "live_keep_open" -> LiveKeepOpen(
+                data.id("room_id"),
+                data.bool("keep_open"),
+                data.bool("host_parked"),
+                data.ints("keep_open_role_ids").filter { it > 0 },
+            )
             "live_stage_request" -> LiveStageRequest(
                 data.id("room_id"), data.str("op", "add"),
                 LivePersonData.from(data.obj("user") ?: JSONObject()), data.long("at_ms"),
@@ -858,6 +889,8 @@ class CallApi internal constructor(private val api: ApiClient) {
                 stage = StageData.from(d.obj("stage")),
                 time = LiveTimeView.from(d.obj("time")),
                 resumed = d.bool("resumed"),
+                keepOpenAllowed = d.bool("keep_open_allowed"),
+                keepOpenRoleIds = d.ints("keep_open_role_ids").filter { it > 0 },
             )
         }
 
@@ -1067,6 +1100,7 @@ class CallApi internal constructor(private val api: ApiClient) {
                 room = LiveRoomData.from(d.obj("room") ?: JSONObject()),
                 live = d.bool("live", false),
                 time = LiveTimeView.from(d.obj("time")),
+                keepOpenRoleIds = d.ints("keep_open_role_ids").filter { it > 0 },
             )
         }
 
@@ -1100,6 +1134,10 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     suspend fun liveLeave(roomId: Long, mode: String): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/leave", jsonOf("mode" to mode), authenticated = true)
+
+    /** Host three-dot: leave the room open without ending it. */
+    suspend fun liveKeepOpen(roomId: Long, enabled: Boolean): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/keep-open", jsonOf("enabled" to enabled), authenticated = true)
 
     suspend fun liveEnd(roomId: Long, reason: String = "host_ended"): ApiResponse<LiveSummaryData> =
         api.post("/v1/live/rooms/$roomId/end", jsonOf("reason" to reason), authenticated = true) { d ->

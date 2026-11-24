@@ -905,6 +905,9 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 
 // resumeStart answers a retried go-live with the room already open.
 func (s *Service) resumeStart(ctx context.Context, r *room) (StartResult, error) {
+	if err := s.resumeParkedHost(ctx, r); err != nil {
+		return StartResult{}, err
+	}
 	token, url, err := s.rooms.Token(call.RoomGrant{
 		Room: r.name, Identity: id64(r.host), Name: "host", Publish: true, Subscribe: true,
 	}, s.cfg.TokenTTL)
@@ -912,21 +915,6 @@ func (s *Service) resumeStart(ctx context.Context, r *room) (StartResult, error)
 		return StartResult{}, errUnavailable()
 	}
 	now := time.Now()
-	s.unpark(r)
-	// Park closed the host ledger; open a fresh seat segment so minutes
-	// count again only after they are back on the host seat.
-	if _, err := s.lt.Open(ctx, livetime.OpenInput{
-		UserID: r.host, RoomID: r.id, Role: livetime.RoleHost, Kind: r.kind, RoomStart: r.started, Now: now,
-	}, nil); err != nil {
-		slog.Error("live: resume open host time", "room", r.id, "host", r.host, "err", err)
-		return StartResult{}, errUnavailable()
-	}
-	s.lt.Beat(r.host, r.id, now)
-	r.hostSeen.Store(now.UnixMilli())
-	if r.hidden.CompareAndSwap(true, false) && !r.ended.Load() {
-		s.directory("upsert", s.view(r))
-	}
-	s.rewardHint(r.host)
 	return StartResult{
 		Room:                  StartRoom{RoomView: s.view(r)},
 		SFU:                   call.RoomJoin{URL: url, Token: token, Room: r.name},

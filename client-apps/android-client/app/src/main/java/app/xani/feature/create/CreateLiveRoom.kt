@@ -46,8 +46,10 @@ import app.xani.core.lens.snap.SnapAttribution
 import app.xani.core.lens.snap.SnapTermsDialog
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LivePersonData
+import app.xani.core.net.Perm
 import app.xani.core.net.StageData
 import app.xani.core.net.StageMemberData
+import app.xani.core.net.can
 import app.xani.feature.call.AudioStage
 import app.xani.feature.call.CoHostRail
 import app.xani.feature.call.LiveHudRound
@@ -60,6 +62,7 @@ import app.xani.feature.call.GiftBoxMark
 import app.xani.feature.call.HangUpMark
 import app.xani.feature.call.RaiseHandMark
 import app.xani.feature.inbox.ChatIco
+import app.xani.feature.inbox.InboxController
 import app.xani.feature.call.LiveChatLine
 import app.xani.feature.call.LiveChatList
 import app.xani.feature.call.LiveChatReactOverlay
@@ -68,6 +71,7 @@ import app.xani.feature.call.LiveChatTabs
 import app.xani.feature.call.RoomTitleChip
 import app.xani.feature.call.forTab
 import app.xani.feature.call.LiveHeartsLayer
+import app.xani.feature.call.LiveInboxMark
 import app.xani.feature.call.LiveMentions
 import app.xani.feature.call.LiveModeratorsSheet
 import app.xani.feature.call.MentionStrip
@@ -205,6 +209,7 @@ internal fun CreateLiveRoom(
     }
     val viewers = live?.viewers?.toInt() ?: 0
     val micOn = live?.muted != true
+    val deafened = live?.deafened == true
     val camOn = live?.cameraOff != true
     val over = live?.over == true
     val stage = live?.stage ?: StageData.Empty
@@ -927,6 +932,11 @@ internal fun CreateLiveRoom(
                     LiveTool(active = true, onClick = { composing = true }) {
                         RoyalIcon(R.drawable.royal_icon_chat, rdp(24))
                     }
+                    if (can(Perm.Chat)) {
+                        LiveTool(active = true, onClick = { InboxController.shared.requestInboxHome() }) {
+                            LiveInboxMark(Color.White, rdp(18))
+                        }
+                    }
                     Spacer(Modifier.weight(1f))
                     run {
                         // Video has more controls than fit the bar, so only the
@@ -965,6 +975,11 @@ internal fun CreateLiveRoom(
                                 .padding(horizontal = rdp(14), vertical = rdp(8)),
                         ) {
                             XaniText("Chat", Type.Caption, color = Color.White.copy(alpha = 0.85f), fontSizeOverride = 14f, maxLines = 1)
+                        }
+                        if (can(Perm.Chat)) {
+                            LiveTool(active = true, circled = false, onClick = { InboxController.shared.requestInboxHome() }) {
+                                LiveInboxMark(Color.White, rdp(20))
+                            }
                         }
                         Spacer(Modifier.weight(1f))
                         LiveTool(active = true, circled = false, onClick = { if ((live?.roomId ?: 0L) != 0L) { giftTo = 0L; giftSheet = true } }) {
@@ -1186,7 +1201,10 @@ internal fun CreateLiveRoom(
         if (exitSheet) {
             LiveHostExitSheet(
                 copy = copy,
+                keepOpen = live?.keepOpen == true && live?.keepOpenAllowed == true,
                 onMinimize = { exitSheet = false; onMinimize() },
+                // Park on the server first, then leave Create (dispose leave is a no-op for host).
+                onLeaveKeep = { exitSheet = false; LiveSession.parkLeave(); onEnd() },
                 onEndLive = { exitSheet = false; LiveSession.endLive() },
                 onClose = { exitSheet = false },
             )
@@ -1217,6 +1235,12 @@ internal fun CreateLiveRoom(
                     toolsMenu = false
                     if ((live?.roomId ?: 0L) != 0L) musicSheet = true
                 }) { CreateIco.Music(Color.White, rdp(18)) }
+                // Local deafen only — next to Music, clearly not the mic mute on the bar.
+                LiveToolMenuItem(
+                    label = copy.t(if (deafened) Copy.LiveDoubleMuteOn else Copy.LiveDoubleMuteOff),
+                    on = deafened,
+                    onClick = { LiveSession.toggleDoubleMute() },
+                ) { CreateIco.Speaker(Color.White, rdp(18), off = deafened) }
                 LiveToolMenuItem(label = copy.t(Copy.LiveClearChat), onClick = {
                     toolsMenu = false
                     LiveSession.clearChat()
@@ -1251,6 +1275,14 @@ internal fun CreateLiveRoom(
                         modifier = Modifier.size(rdp(20)),
                     )
                 }
+                if (live?.keepOpenAllowed == true) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
+                    LiveToolMenuItem(
+                        label = copy.t(if (live?.keepOpen == true) Copy.LiveKeepOpenOn else Copy.LiveKeepOpenOff),
+                        on = live?.keepOpen == true,
+                        onClick = { LiveSession.setKeepOpen(live?.keepOpen != true) },
+                    ) { KeepOpenMark(Color.White, rdp(20)) }
+                }
             }
         }
 
@@ -1279,6 +1311,12 @@ internal fun CreateLiveRoom(
                     toolsMenu = false
                     if ((live?.roomId ?: 0L) != 0L) musicSheet = true
                 }) { CreateIco.Music(Color.White, rdp(18)) }
+                // Local deafen only — distinct from the mic LiveTool on the bar.
+                LiveToolMenuItem(
+                    label = copy.t(if (deafened) Copy.LiveDoubleMuteOn else Copy.LiveDoubleMuteOff),
+                    on = deafened,
+                    onClick = { LiveSession.toggleDoubleMute() },
+                ) { CreateIco.Speaker(Color.White, rdp(18), off = deafened) }
                 LiveToolMenuItem(label = copy.t(Copy.LiveClearChat), onClick = {
                     toolsMenu = false
                     LiveSession.clearChat()
@@ -1354,6 +1392,14 @@ internal fun CreateLiveRoom(
                         viewport = 24f,
                         modifier = Modifier.size(rdp(20)),
                     )
+                }
+                if (live?.keepOpenAllowed == true) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
+                    LiveToolMenuItem(
+                        label = copy.t(if (live?.keepOpen == true) Copy.LiveKeepOpenOn else Copy.LiveKeepOpenOff),
+                        on = live?.keepOpen == true,
+                        onClick = { LiveSession.setKeepOpen(live?.keepOpen != true) },
+                    ) { KeepOpenMark(Color.White, rdp(20)) }
                 }
             }
         }
@@ -1701,9 +1747,23 @@ private fun LiveToolMenuItem(
  * owns capture, so the broadcast carries on while the host uses the phone.
  */
 @Composable
+private fun KeepOpenMark(tint: Color, size: Dp) = VectorCanvas(
+    shapes = listOf(
+        VShape.D(
+            "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3",
+            stroke(tint, 1.8f),
+        ),
+    ),
+    viewport = 24f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
 private fun LiveHostExitSheet(
     copy: Copy,
+    keepOpen: Boolean,
     onMinimize: () -> Unit,
+    onLeaveKeep: () -> Unit,
     onEndLive: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -1742,6 +1802,17 @@ private fun LiveHostExitSheet(
                     viewport = 24f,
                     modifier = Modifier.size(rdp(20)),
                 )
+            }
+            if (keepOpen) {
+                Spacer(Modifier.height(rdp(10)))
+                HostExitOption(
+                    title = copy.t(Copy.LiveLeaveOpen),
+                    sub = copy.t(Copy.LiveLeaveOpenSub),
+                    tint = Color(0xFF34D399),
+                    onClick = onLeaveKeep,
+                ) {
+                    KeepOpenMark(Color(0xFF34D399), rdp(20))
+                }
             }
             Spacer(Modifier.height(rdp(10)))
             HostExitOption(

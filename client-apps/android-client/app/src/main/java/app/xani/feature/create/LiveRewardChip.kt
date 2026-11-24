@@ -28,6 +28,8 @@ import app.xani.core.net.RewardCondition
 import app.xani.core.net.RewardEligibility
 import app.xani.core.net.RewardToast
 import app.xani.core.net.Xani
+import app.xani.feature.call.LiveRole
+import app.xani.feature.call.LiveSession
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
@@ -136,6 +138,10 @@ internal fun rewardHudText(
  * The in-live toast: one reward landed. Dedupes on ledger id across
  * reconnect replays; a second toast within the display window queues behind
  * the first rather than replacing it mid-read.
+ *
+ * Only while this device still holds a seat (on stage, host not parked).
+ * The server already seat-gates delivery; this drops a stale hub frame if
+ * the user stood between issue and the toast paint.
  */
 @Composable
 internal fun rememberRewardToasts(live: Boolean): RewardToast? {
@@ -145,6 +151,11 @@ internal fun rememberRewardToasts(live: Boolean): RewardToast? {
     LaunchedEffect(live) {
         if (!live) return@LaunchedEffect
         LiveFeed.rewards.collect { t ->
+            val ui = LiveSession.state.value
+            // Host timing toast only while this device still holds the host
+            // seat; a parked keep-open host must not paint the top banner.
+            val hostOffSeat = ui?.role == LiveRole.Host && ui.room.hostParked
+            if (ui == null || ui.over || !ui.onStage || hostOffSeat) return@collect
             if (!seen.add(t.ledgerId)) return@collect
             if (seen.size > 512) {
                 seen.clear()

@@ -117,6 +117,11 @@ object MediaConfig {
     var appName: String = ""
         private set
 
+    /** Dashboard role ids that may leave a live open; empty = nobody. */
+    @Volatile
+    var keepOpenRoleIds: List<Int> = emptyList()
+        private set
+
     @Volatile
     private var tagline: String = ""
 
@@ -313,6 +318,7 @@ object MediaConfig {
         defaultAvatarKey = cfg.defaultAvatarKey
         tagline = cfg.tagline
         if (cfg.appName.isNotBlank()) appName = cfg.appName
+        keepOpenRoleIds = cfg.keepOpenRoleIds
         dashboardGoogleClientId = cfg.googleWebClientId.trim()
         val beautyChanged = cfg.beautyLicenseUrl.trim() != dashboardBeautyUrl ||
             cfg.beautyLicenseKey.trim() != dashboardBeautyKey
