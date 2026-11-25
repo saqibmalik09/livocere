@@ -1580,6 +1580,12 @@ class Copy(private val lang: String) {
         const val FaceHintFront = "face.hint_front"
         const val FaceTurnLeft = "face.turn_left"
         const val FaceTurnRight = "face.turn_right"
+        /** Short L/R label next to the challenge direction cue. */
+        const val FaceDirLeft = "face.dir_left"
+        const val FaceDirRight = "face.dir_right"
+        /** Preview-only selfie mirror toggle (does not flip ML frames). */
+        const val FaceMirrorOn = "face.mirror_on"
+        const val FaceMirrorOff = "face.mirror_off"
         const val FaceCapture = "face.capture"
         const val FaceChecking = "face.checking"
         const val FaceOkVerified = "face.ok_verified"
@@ -3221,6 +3227,10 @@ private val En = mapOf(
     Copy.FaceHintFront to "Look straight at the camera",
     Copy.FaceTurnLeft to "Slowly turn your head to the left",
     Copy.FaceTurnRight to "Slowly turn your head to the right",
+    Copy.FaceDirLeft to "Left",
+    Copy.FaceDirRight to "Right",
+    Copy.FaceMirrorOn to "Mirror on",
+    Copy.FaceMirrorOff to "Mirror off",
     Copy.FaceCapture to "Capture",
     Copy.FaceChecking to "Verifying…",
     Copy.FaceOkVerified to "Face verified",
@@ -4326,6 +4336,9 @@ private val Ar = mapOf(
     Copy.NobelSlotCard to "بطاقة العمل",
     Copy.LiveClearChat to "مسح الدردشة",
     Copy.LiveClearChatSub to "إخفاء التعليقات على هذا الجهاز",
+    Copy.LiveDoubleMute to "كتم مزدوج",
+    Copy.LiveDoubleMuteOn to "الكتم المزدوج قيد التشغيل",
+    Copy.LiveDoubleMuteOff to "كتم مزدوج",
     Copy.LiveMusic to "موسيقى",
     Copy.LiveMusicPick to "اختر أغنية من هذا الهاتف",
     Copy.LiveMusicPlaying to "قيد التشغيل",
@@ -4349,6 +4362,10 @@ private val Ar = mapOf(
     Copy.FaceHintFront to "انظر مباشرة إلى الكاميرا",
     Copy.FaceTurnLeft to "أدر رأسك ببطء إلى اليسار",
     Copy.FaceTurnRight to "أدر رأسك ببطء إلى اليمين",
+    Copy.FaceDirLeft to "يسار",
+    Copy.FaceDirRight to "يمين",
+    Copy.FaceMirrorOn to "المرآة تشغيل",
+    Copy.FaceMirrorOff to "المرآة إيقاف",
     Copy.FaceCapture to "التقاط",
     Copy.FaceChecking to "جارٍ التحقق…",
     Copy.FaceOkVerified to "تم التحقق من الوجه",
@@ -5065,6 +5082,9 @@ private val Bn = mapOf(
     Copy.NobelSlotCard to "বিজনেস কার্ড",
     Copy.LiveClearChat to "চ্যাট মুছুন",
     Copy.LiveClearChatSub to "শুধু এই ডিভাইসে মন্তব্য লুকান",
+    Copy.LiveDoubleMute to "ডাবল মিউট",
+    Copy.LiveDoubleMuteOn to "ডাবল মিউট চালু",
+    Copy.LiveDoubleMuteOff to "ডাবল মিউট",
     Copy.LiveMusic to "গান",
     Copy.LiveMusicPick to "ফোন থেকে একটি গান বেছে নিন",
     Copy.LiveMusicPlaying to "বাজছে",
@@ -5088,6 +5108,10 @@ private val Bn = mapOf(
     Copy.FaceHintFront to "সরাসরি ক্যামেরার দিকে তাকান",
     Copy.FaceTurnLeft to "ধীরে মাথা বাঁ দিকে ঘোরান",
     Copy.FaceTurnRight to "ধীরে মাথা ডান দিকে ঘোরান",
+    Copy.FaceDirLeft to "বাঁদিকে",
+    Copy.FaceDirRight to "ডানদিকে",
+    Copy.FaceMirrorOn to "মিরর চালু",
+    Copy.FaceMirrorOff to "মিরর বন্ধ",
     Copy.FaceCapture to "ছবি তুলুন",
     Copy.FaceChecking to "যাচাই হচ্ছে…",
     Copy.FaceOkVerified to "মুখ যাচাই সম্পন্ন",
@@ -5805,6 +5829,9 @@ private val Fil = mapOf(
     Copy.NobelSlotCard to "BusinessCard",
     Copy.LiveClearChat to "I-clear ang chat",
     Copy.LiveClearChatSub to "Itago ang mga komento sa device na ito",
+    Copy.LiveDoubleMute to "Double Mute",
+    Copy.LiveDoubleMuteOn to "Naka-on ang Double Mute",
+    Copy.LiveDoubleMuteOff to "Double Mute",
     Copy.LiveMusic to "Musika",
     Copy.LiveMusicPick to "Pumili ng kanta mula sa phone na ito",
     Copy.LiveMusicPlaying to "Tumutugtog",
@@ -5828,6 +5855,10 @@ private val Fil = mapOf(
     Copy.FaceHintFront to "Tumingin nang diretso sa camera",
     Copy.FaceTurnLeft to "Dahan-dahang ilingon ang ulo pakaliwa",
     Copy.FaceTurnRight to "Dahan-dahang ilingon ang ulo pakanan",
+    Copy.FaceDirLeft to "Kaliwa",
+    Copy.FaceDirRight to "Kanan",
+    Copy.FaceMirrorOn to "Mirror on",
+    Copy.FaceMirrorOff to "Mirror off",
     Copy.FaceCapture to "Kunan",
     Copy.FaceChecking to "Bine-verify…",
     Copy.FaceOkVerified to "Na-verify ang mukha",

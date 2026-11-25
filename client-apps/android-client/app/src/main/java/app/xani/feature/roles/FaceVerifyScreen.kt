@@ -6,17 +6,27 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,13 +36,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
 import app.xani.core.isolate.runFeature
@@ -49,6 +65,9 @@ import app.xani.ui.components.pressable
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import app.xani.ui.vector.VShape
+import app.xani.ui.vector.VectorCanvas
+import app.xani.ui.vector.stroke
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
@@ -114,6 +133,11 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
     val shots = remember { FaceShots() }
     var challenge by remember { mutableStateOf<FaceChallengeData?>(null) }
     val idem = remember { UUID.randomUUID().toString() }
+    // Preview-only selfie flip (Compose graphicsLayer). Snapshots stay on the
+    // TextureView path — true-view frames for ML / upload. Default ON so the
+    // viewfinder matches every other front-camera surface and left/right cues
+    // can XOR against it.
+    var mirrorPreview by remember { mutableStateOf(true) }
 
     // Denied once (or "don't ask again"): stay on the permission screen and
     // explain, instead of vanishing. The settings path covers permanent denial.
@@ -126,6 +150,13 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     }
     LaunchedEffect(Unit) { if (!hasCamera) perm.launch(Manifest.permission.CAMERA) }
+
+    // Challenge must be known before the turn hint / L-R icons render —
+    // previously it was only fetched at upload time, so the UI always said left.
+    LaunchedEffect(phase) {
+        if (phase != FacePhase.Challenge || challenge != null) return@LaunchedEffect
+        challenge = runFeature(null) { Xani.face.challenge().value }
+    }
 
     // The sampling loop: viewfinder grab → small copy → ML Kit gates. One
     // in-flight analysis at a time; the loop is the backpressure.
@@ -239,21 +270,55 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
         phase = FacePhase.Done
     }
 
+    val turnLeft = challengeTurnLeft(challenge)
+    // Screen side the face should move toward: selfie mirror flips motion.
+    val cueOnLeft = turnLeft xor mirrorPreview
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (hasCamera && phase != FacePhase.Done) {
             // lens stays null so this never starts the live beauty pipeline.
-            // Front HAL is unmirrored (true view) so the upload matches what the server expects.
-            CameraPreview(Modifier.fillMaxSize(), front = true, holder = holder)
+            // TextureView stays true-view for snapshots; Compose may selfie-flip.
+            CameraPreview(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { scaleX = if (mirrorPreview) -1f else 1f },
+                front = true,
+                holder = holder,
+            )
         }
         // Scrim with an oval window; the stroke turns green when every gate holds.
         if (phase == FacePhase.Capture || phase == FacePhase.Challenge) {
             FaceOvalOverlay(pass = framePass || phase == FacePhase.Challenge)
         }
+        if (phase == FacePhase.Challenge) {
+            FaceTurnCues(
+                copy = copy,
+                turnLeft = turnLeft,
+                cueOnLeft = cueOnLeft,
+                modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+            )
+        }
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(rdp(20)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            XaniText(copy.t(Copy.FaceTitle), Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
+            Box(Modifier.fillMaxWidth()) {
+                XaniText(
+                    copy.t(Copy.FaceTitle),
+                    Type.LabelBold,
+                    color = Color.White,
+                    fontSizeOverride = 17f,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                if (hasCamera && phase != FacePhase.Done && phase != FacePhase.Permission) {
+                    FaceMirrorToggle(
+                        copy = copy,
+                        mirrorOn = mirrorPreview,
+                        onToggle = { mirrorPreview = !mirrorPreview },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
+            }
             Spacer(Modifier.height(rdp(6)))
             when (phase) {
                 FacePhase.Permission -> XaniText(
@@ -380,11 +445,131 @@ private fun captureHint(copy: Copy, r: FaceRead, jitter: Float): String? = when 
     else -> null
 }
 
-private fun challengeHint(copy: Copy, ch: FaceChallengeData?): String {
+private fun challengeTurnLeft(ch: FaceChallengeData?): Boolean {
     val step = ch?.sequence?.firstOrNull() ?: ""
-    return when (step) {
-        "turn_right" -> copy.t(Copy.FaceTurnRight)
-        else -> copy.t(Copy.FaceTurnLeft)
+    return step != "turn_right"
+}
+
+private fun challengeHint(copy: Copy, ch: FaceChallengeData?): String =
+    if (challengeTurnLeft(ch)) copy.t(Copy.FaceTurnLeft) else copy.t(Copy.FaceTurnRight)
+
+/**
+ * Large Left/Right affordance during the head-turn challenge. [cueOnLeft] is
+ * the screen side the face should move toward (already XOR'd with mirror);
+ * the label stays the body's left/right from the challenge text.
+ */
+@Composable
+private fun FaceTurnCues(
+    copy: Copy,
+    turnLeft: Boolean,
+    cueOnLeft: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val pulse = rememberInfiniteTransition(label = "faceTurnCue")
+    val alpha by pulse.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "faceTurnCueAlpha",
+    )
+    val label = copy.t(if (turnLeft) Copy.FaceDirLeft else Copy.FaceDirRight)
+    Row(
+        modifier
+            .padding(horizontal = rdp(12))
+            .padding(top = rdp(120)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        FaceTurnCueSide(
+            active = cueOnLeft,
+            pointLeft = true,
+            label = label,
+            alpha = alpha,
+        )
+        Spacer(Modifier.weight(1f))
+        FaceTurnCueSide(
+            active = !cueOnLeft,
+            pointLeft = false,
+            label = label,
+            alpha = alpha,
+        )
+    }
+}
+
+@Composable
+private fun FaceTurnCueSide(
+    active: Boolean,
+    pointLeft: Boolean,
+    label: String,
+    alpha: Float,
+) {
+    val color = if (active) Color(0xFF93C5FD).copy(alpha = alpha) else Color.White.copy(alpha = 0.18f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(rdp(64))
+            .semantics { contentDescription = if (active) label else "" },
+    ) {
+        FaceTurnArrow(pointLeft = pointLeft, color = color, size = rdp(44))
+        if (active) {
+            Spacer(Modifier.height(rdp(6)))
+            XaniText(label, Type.LabelBold, color = color, fontSizeOverride = 13f, align = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun FaceTurnArrow(pointLeft: Boolean, color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(
+        Modifier
+            .size(size)
+            .graphicsLayer { scaleX = if (pointLeft) 1f else -1f },
+    ) {
+        val stroke = Stroke(width = 3.2f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.72f, h * 0.22f)
+            lineTo(w * 0.28f, h * 0.5f)
+            lineTo(w * 0.72f, h * 0.78f)
+        }
+        drawPath(path, color, style = stroke)
+        drawLine(
+            color = color,
+            start = Offset(w * 0.28f, h * 0.5f),
+            end = Offset(w * 0.82f, h * 0.5f),
+            strokeWidth = 3.2f * density,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
+private fun FaceMirrorToggle(
+    copy: Copy,
+    mirrorOn: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = copy.t(if (mirrorOn) Copy.FaceMirrorOn else Copy.FaceMirrorOff)
+    Box(
+        modifier
+            .size(rdp(36))
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = if (mirrorOn) 0.22f else 0.12f))
+            .semantics { contentDescription = label }
+            .pressable(onClick = onToggle),
+        contentAlignment = Alignment.Center,
+    ) {
+        VectorCanvas(
+            listOf(
+                VShape.D("M12 3v18", stroke(Color.White, 1.6f)),
+                VShape.D("M8 8L4 12l4 4", stroke(Color.White, 1.7f)),
+                VShape.D("M16 8l4 4-4 4", stroke(Color.White, 1.7f)),
+            ),
+            24f,
+            Modifier.size(rdp(18)),
+        )
     }
 }
 
