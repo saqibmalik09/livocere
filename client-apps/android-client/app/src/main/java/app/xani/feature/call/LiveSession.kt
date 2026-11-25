@@ -42,6 +42,7 @@ import app.xani.core.net.Xani
 import app.xani.feature.call.rtc.RtcEngineFactory
 import app.xani.feature.home.LiveJoinHistory
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.profile.wire
 import app.xani.feature.social.FrameStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -2057,6 +2058,7 @@ object LiveSession {
                 frameMime = myFrame?.mime.orEmpty(),
                 badgeUrl = myBadge?.url.orEmpty(),
                 badgeMime = myBadge?.mime.orEmpty(),
+                gender = me.gender.wire(),
             ),
             text = body,
             atMs = System.currentTimeMillis(),
@@ -2131,6 +2133,7 @@ object LiveSession {
                 frameMime = myFrame?.mime.orEmpty(),
                 badgeUrl = myBadge?.url.orEmpty(),
                 badgeMime = myBadge?.mime.orEmpty(),
+                gender = me.gender.wire(),
             ),
             text = "",
             atMs = System.currentTimeMillis(),

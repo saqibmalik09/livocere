@@ -326,7 +326,9 @@ object CallController {
             is CallEvent.LiveStageRequest, is CallEvent.LiveStageDenied, is CallEvent.LiveStageOff,
             is CallEvent.LivePkInvite, is CallEvent.LivePkStart,
             is CallEvent.LiveKicked, is CallEvent.LiveMuted, is CallEvent.LiveMods,
-            is CallEvent.LiveEnter -> Unit // owned by the live feature
+            is CallEvent.LiveEnter, is CallEvent.LiveKeepOpen -> Unit // owned by LiveSession
+            // Future live frames: ignore here so CallController stays exhaustive.
+            else -> Unit
         }
     }
 

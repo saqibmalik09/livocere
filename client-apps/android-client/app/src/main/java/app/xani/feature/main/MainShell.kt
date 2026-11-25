@@ -374,6 +374,15 @@ fun MainShell() {
                             device = device,
                             onImmersive = { inboxImmersive = it },
                             onUnread = {},
+                            onReturnToLive = { roomId ->
+                                go(MainTab.Home)
+                                val live = LiveSession.state.value
+                                // Still watching under Home: tab switch is enough.
+                                // Otherwise re-open the room (Low devices dispose Home).
+                                if (live == null || live.roomId != roomId || live.over) {
+                                    PushRouter.requestLive(roomId)
+                                }
+                            },
                         )
                     }
                 }

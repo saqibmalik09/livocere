@@ -69,8 +69,8 @@ import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.inbox.InboxController
+import app.xani.feature.profile.GenderBadge
 import app.xani.feature.profile.ProfileStore
-import app.xani.feature.profile.genderMark
 import app.xani.feature.profile.isoFlag
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
@@ -445,24 +445,16 @@ internal fun StagePersonSheet(
                 isoFlag((person?.country ?: p.country)).takeIf { it.isNotEmpty() }?.let { flag ->
                     XaniText(flag, Type.Caption, fontSizeOverride = 14f)
                 }
-                genderMark(person?.gender ?: p.gender)?.let { mark ->
-                    XaniText(mark, Type.Caption, fontSizeOverride = 12f)
-                }
+                GenderBadge(person?.gender ?: p.gender, size = rdp(24))
             }
             LiveRoleChips(role = p.role, isMod = targetMod, copy = copy)
-            if (handle.isNotBlank()) {
-                LiveCopyChip(
-                    label = handle,
-                    clip = handle.trimStart('@').let { if (it.isBlank()) handle else "@$it" },
-                    modifier = Modifier.padding(top = rdp(6)),
-                ) { toast = copy.t(Copy.LiveUsernameCopied) }
-            }
-            if (p.id > 0L) {
-                LiveCopyChip(
-                    label = copy.t(Copy.ProfileUserId, "n" to p.id.toString()),
-                    clip = p.id.toString(),
-                    modifier = Modifier.padding(top = rdp(4)),
-                ) { toast = copy.t(Copy.LiveIdCopied) }
+            if (handle.isNotBlank() || p.id > 0L) {
+                LiveIdentityRow(
+                    username = person?.username ?: p.username,
+                    userId = p.id,
+                    copy = copy,
+                    onToast = { toast = it },
+                )
             }
             if (toast.isNotBlank()) {
                 XaniText(toast, Type.Caption, color = Color(0xFF34D399), fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(4)))

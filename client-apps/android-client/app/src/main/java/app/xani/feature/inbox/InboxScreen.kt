@@ -86,6 +86,8 @@ fun InboxScreen(
     device: DeviceClass,
     onImmersive: (Boolean) -> Unit,
     onUnread: (Int) -> Unit,
+    /** Chat opened from a live: back should restore that broad, not only close the thread. */
+    onReturnToLive: (roomId: Long) -> Unit = {},
 ) {
     val host = LocalFeatureHost.current
     val brand = LocalBrand.current
@@ -173,8 +175,10 @@ fun InboxScreen(
     BackHandler(enabled = immersive) {
         when {
             openId != null -> {
+                val roomId = app.xani.feature.social.LiveWatchReturn.take()
                 openId = null
                 if (overlay == InboxOverlay.None && storyGroup == null) onImmersive(false)
+                if (roomId > 0L) onReturnToLive(roomId)
             }
             // The composer, the player and the post viewer own their own Back.
             overlay == InboxOverlay.StoryCreate || storyGroup != null || viewingPost != null -> Unit
@@ -286,6 +290,8 @@ fun InboxScreen(
                             if (chat == null) {
                                 chatError = true
                             } else {
+                                // List open is not from a live — don't steal Back to LIVE.
+                                app.xani.feature.social.LiveWatchReturn.clear()
                                 onImmersive(true)
                                 inbox.markRead(id)
                                 heldChat = chat
@@ -398,8 +404,10 @@ fun InboxScreen(
                     copy = copy,
                     device = device,
                     onBack = {
+                        val roomId = app.xani.feature.social.LiveWatchReturn.take()
                         openId = null
                         if (overlay == InboxOverlay.None && storyGroup == null) onImmersive(false)
+                        if (roomId > 0L) onReturnToLive(roomId)
                     },
                     onOpenContact = { name ->
                         val next = inbox.openDirect(name)

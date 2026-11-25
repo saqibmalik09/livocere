@@ -58,7 +58,7 @@ internal fun LiveChatTabs(
     onTab: (LiveChatTab) -> Unit,
 ) {
     Row(
-        modifier,
+        modifier.padding(top = rdp(4), bottom = rdp(4), end = rdp(8)),
         horizontalArrangement = Arrangement.spacedBy(rdp(14)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -69,8 +69,12 @@ internal fun LiveChatTabs(
                 LiveChatTab.Chat -> copy.t(Copy.LiveChatTab)
                 LiveChatTab.Gift -> copy.t(Copy.LiveGiftTab)
             }
+            // Extra padding so Gift (rightmost) keeps a fat hit target and
+            // does not leak vertical drags into the stream-switch zone.
             Column(
-                Modifier.pressable(pressedScale = 0.96f, onClick = { onTab(t) }),
+                Modifier
+                    .pressable(pressedScale = 0.96f, onClick = { onTab(t) })
+                    .padding(horizontal = rdp(6), vertical = rdp(4)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 XaniText(

@@ -341,7 +341,20 @@ fun ChatThread(
                 .padding(horizontal = rdp(8), vertical = rdp(8)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val liveReturnRoom by app.xani.feature.social.LiveWatchReturn.roomId
             BackChevron(onBack)
+            if (liveReturnRoom > 0L) {
+                XaniText(
+                    copy.t(Copy.LiveBackToBroad),
+                    Type.Caption,
+                    color = Color(0xFFEC4899),
+                    fontSizeOverride = 11f,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .pressable(onClick = onBack)
+                        .padding(end = rdp(6)),
+                )
+            }
             Row(
                 Modifier
                     .weight(1f)

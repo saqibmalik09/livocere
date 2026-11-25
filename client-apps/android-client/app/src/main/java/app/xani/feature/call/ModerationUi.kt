@@ -44,23 +44,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.xani.core.isolate.runFeature
 import app.xani.core.net.LiveBannedData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveModeratorData
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
+import app.xani.core.net.Xani
 import app.xani.core.net.can
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.inbox.EmojiPickSheet
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.inbox.QuickReactions
+import app.xani.feature.profile.GenderBadge
 import app.xani.feature.profile.ProfileIco
 import app.xani.feature.profile.ProfileStore
-import app.xani.feature.profile.genderMark
 import app.xani.feature.profile.isoFlag
 import app.xani.feature.social.FollowStore
+import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonAvatar
@@ -74,6 +77,8 @@ import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /*
  * Room moderation and chat reactions, drawn. Everything reads the live
@@ -107,10 +112,23 @@ internal fun LiveUserSheet(
     val canMod = ui != null && ui.canModerate && user.id != me && user.id != hostId && (isHost || !targetMod)
     val relations by FollowStore.relations.collectAsState()
     val following = relations[user.id]?.following ?: false
+    var person by remember(user.id) { mutableStateOf<PersonData?>(null) }
     var pick by remember { mutableStateOf<String?>(null) } // mute | block | mod
     var tab by remember { mutableIntStateOf(0) }
     var toast by remember { mutableStateOf("") }
-    val name = user.fullName.ifBlank { user.username }.ifBlank { "…" }
+    LaunchedEffect(user.id) {
+        val r = withContext(Dispatchers.IO) { runFeature(null) { Xani.people.get(user.id) } }
+        r?.value?.let {
+            person = it
+            FollowStore.learn(listOf(it))
+            FrameStore.learn(it.id, it.frameUrl, it.frameMime)
+            FrameStore.learnBadge(it.id, it.badgeUrl, it.badgeMime)
+        }
+    }
+    val name = person?.fullName?.takeIf { it.isNotBlank() }
+        ?: user.fullName.ifBlank { user.username }.ifBlank { "…" }
+    val gender = person?.gender?.takeIf { it.isNotBlank() } ?: user.gender
+    val country = person?.country?.takeIf { it.isNotBlank() } ?: user.country
     LaunchedEffect(toast) {
         if (toast.isBlank()) return@LaunchedEffect
         kotlinx.coroutines.delay(1_600)
@@ -133,7 +151,14 @@ internal fun LiveUserSheet(
                     .padding(rdp(3))
                     .pressable(pressedScale = 0.94f, onClick = { close(); PersonRouter.open(user.id) }),
             ) {
-                PersonAvatar(user.id, name, user.avatarUrl, rdp(64), frameUrl = user.frameUrl, frameMime = user.frameMime)
+                PersonAvatar(
+                    user.id,
+                    name,
+                    person?.avatarUrl?.takeIf { it.isNotBlank() } ?: user.avatarUrl,
+                    rdp(64),
+                    frameUrl = user.frameUrl,
+                    frameMime = user.frameMime,
+                )
             }
             Row(
                 Modifier.padding(top = rdp(10)),
@@ -141,30 +166,21 @@ internal fun LiveUserSheet(
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
-                isoFlag(user.country).takeIf { it.isNotEmpty() }?.let { flag ->
+                isoFlag(country).takeIf { it.isNotEmpty() }?.let { flag ->
                     XaniText(flag, Type.Label, fontSizeOverride = 15f)
                 }
-                genderMark(user.gender)?.let { mark ->
-                    XaniText(mark, Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
-                }
+                GenderBadge(gender, size = rdp(24))
                 LevelMark(user.senderLevel, rdp(18))
                 if (user.badgeUrl.isNotEmpty()) NameBadge(user.badgeUrl, user.badgeMime, rdp(18))
             }
             LiveRoleChips(role = user.role, isMod = targetMod, copy = copy)
-            // @username + ID, each with its own copy control.
-            if (user.username.isNotBlank()) {
-                LiveCopyChip(
-                    label = "@${user.username.trim().trimStart('@')}",
-                    clip = "@${user.username.trim().trimStart('@')}",
-                    modifier = Modifier.padding(top = rdp(8)),
-                ) { toast = copy.t(Copy.LiveUsernameCopied) }
-            }
-            if (user.id > 0L) {
-                LiveCopyChip(
-                    label = copy.t(Copy.ProfileUserId, "n" to user.id.toString()),
-                    clip = user.id.toString(),
-                    modifier = Modifier.padding(top = rdp(4)),
-                ) { toast = copy.t(Copy.LiveIdCopied) }
+            if (user.username.isNotBlank() || user.id > 0L) {
+                LiveIdentityRow(
+                    username = person?.username?.takeIf { it.isNotBlank() } ?: user.username,
+                    userId = user.id,
+                    copy = copy,
+                    onToast = { toast = it },
+                )
             }
             if (toast.isNotBlank()) {
                 XaniText(toast, Type.Caption, color = Color(0xFF34D399), fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(4)))
@@ -666,6 +682,39 @@ internal fun LiveCopyChip(
         XaniText(label, Type.Caption, color = Color.White.copy(alpha = 0.75f), fontSizeOverride = 12f, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (flash) ProfileIco.Check(Color(0xFF34D399), rdp(13))
         else ProfileIco.CopyLink(Color.White.copy(alpha = 0.7f), rdp(13))
+    }
+}
+
+/**
+ * @username + ID copy chips under the name. Gender sits beside the name,
+ * not here — the copy row stays for handles / ids only.
+ */
+@Composable
+internal fun LiveIdentityRow(
+    username: String,
+    userId: Long,
+    copy: Copy,
+    onToast: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val handle = username.trim().trimStart('@')
+    Row(
+        modifier.padding(top = rdp(8)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+    ) {
+        if (handle.isNotBlank()) {
+            LiveCopyChip(
+                label = "@$handle",
+                clip = "@$handle",
+            ) { onToast(copy.t(Copy.LiveUsernameCopied)) }
+        }
+        if (userId > 0L) {
+            LiveCopyChip(
+                label = copy.t(Copy.ProfileUserId, "n" to userId.toString()),
+                clip = userId.toString(),
+            ) { onToast(copy.t(Copy.LiveIdCopied)) }
+        }
     }
 }
 

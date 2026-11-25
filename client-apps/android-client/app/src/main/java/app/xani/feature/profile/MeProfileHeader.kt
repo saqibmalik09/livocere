@@ -2,6 +2,7 @@ package app.xani.feature.profile
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.xani.R
@@ -139,9 +142,7 @@ internal fun ProfileHeader(
                             if (flag.isNotEmpty()) {
                                 XaniText(flag, Type.Label, fontSizeOverride = 16f)
                             }
-                            genderMark(snapshot.gender)?.let { mark ->
-                                XaniText(mark, Type.LabelBold, color = MeProfile.Ink, fontSizeOverride = 14f)
-                            }
+                            GenderBadge(snapshot.gender, size = rdp(22))
                             if (snapshot.verified) ProfileIco.Verified(rdp(16))
                             val wornBadges by FrameStore.badges.collectAsState()
                             wornBadges[ProfileStore.currentUserId]?.takeIf { it.url.isNotEmpty() }?.let { b ->
@@ -706,7 +707,47 @@ internal fun genderMark(gender: ProfileGender): String? = when (gender) {
 
 /** Wire gender string → glyph. Unknown / prefer_not → null. */
 internal fun genderMark(wire: String): String? = when (wire.trim().lowercase()) {
-    "male" -> "♂"
-    "female" -> "♀"
+    "male", "m", "1", "man", "boy" -> "♂"
+    "female", "f", "2", "woman", "girl" -> "♀"
     else -> null
+}
+
+/**
+ * Readable gender badge (tinted disc + glyph). Plain ♂/♀ text was easy to
+ * miss on light and dark profile chrome.
+ */
+@Composable
+internal fun GenderBadge(
+    gender: String,
+    modifier: Modifier = Modifier,
+    size: Dp = rdp(22),
+) {
+    val mark = genderMark(gender) ?: return
+    val tint = when (mark) {
+        "♂" -> Color(0xFF3B82F6)
+        else -> Color(0xFFEC4899)
+    }
+    Box(
+        modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(tint.copy(alpha = 0.22f))
+            .border(1.dp, tint.copy(alpha = 0.55f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        XaniText(mark, Type.LabelBold, color = tint, fontSizeOverride = (size.value * 0.78f).coerceAtLeast(16f))
+    }
+}
+
+@Composable
+internal fun GenderBadge(
+    gender: ProfileGender,
+    modifier: Modifier = Modifier,
+    size: Dp = rdp(22),
+) {
+    when (gender) {
+        ProfileGender.Male -> GenderBadge("male", modifier, size)
+        ProfileGender.Female -> GenderBadge("female", modifier, size)
+        ProfileGender.PreferNot -> Unit
+    }
 }

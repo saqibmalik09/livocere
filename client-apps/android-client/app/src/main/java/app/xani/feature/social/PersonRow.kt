@@ -135,12 +135,12 @@ fun PersonRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .pressable(onClick = { onOpen(person) })
+            // Live host in search / lists: row tap joins their broad (waves
+            // already advertise it). Offline: open profile as before.
+            .pressable(onClick = { if (person.isLive) openLive() else onOpen(person) })
             .padding(horizontal = rdp(18), vertical = rdp(10)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // LIVE waves on the avatar: tap joins that broad. The rest of the
-        // row still opens the profile so search/followers stay navigable.
         LiveAvatarSlot(
             live = person.isLive,
             copy = copy,

@@ -139,7 +139,6 @@ import app.xani.feature.gift.formatCoins
 import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.home.LiveShare
 import app.xani.feature.inbox.CameraPreview
-import app.xani.feature.main.GamesMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
@@ -960,6 +959,9 @@ internal fun CreateLiveRoom(
                         LiveTool(active = camOn, onClick = { if (camOn) LiveSession.switchCamera() }) {
                             CreateIco.FlipCam(if (camOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18))
                         }
+                        LiveTool(active = true, onClick = { gamesState.showSheet = true }) {
+                            RoyalIcon(R.drawable.royal_icon_game, rdp(22))
+                        }
                         LiveTool(active = toolsMenu, onClick = { toolsMenu = !toolsMenu }) {
                             RoyalIcon(R.drawable.royal_icon_menu, rdp(22))
                         }
@@ -1325,10 +1327,6 @@ internal fun CreateLiveRoom(
                     toolsMenu = false
                     if ((live?.roomId ?: 0L) != 0L) stickerSheet = true
                 }) { StickerMark(size = rdp(20), tint = Color.White) }
-                LiveToolMenuItem(label = copy.t(Copy.TabGames), onClick = {
-                    toolsMenu = false
-                    gamesState.showSheet = true
-                }) { GamesMark(size = rdp(20), tint = Color.White) }
                 LiveToolMenuItem(label = copy.t(Copy.CreateBeauty), active = lensOpen, onClick = {
                     toolsMenu = false
                     lensOpen = !lensOpen

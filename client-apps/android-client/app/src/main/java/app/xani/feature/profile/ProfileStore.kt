@@ -684,7 +684,7 @@ object ProfileStore {
     }
 }
 
-private fun ProfileGender.wire(): String = when (this) {
+internal fun ProfileGender.wire(): String = when (this) {
     ProfileGender.Male -> "male"
     ProfileGender.Female -> "female"
     ProfileGender.PreferNot -> "prefer_not"

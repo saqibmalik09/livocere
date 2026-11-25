@@ -87,8 +87,7 @@ import kotlinx.coroutines.launch
  * do: no edit, no settings drawer, no wallet, no private tab, no camera badge
  * on the picture. What stays is what makes a profile worth opening — the
  * picture, the status card, the name and handle, the follow counts, the about
- * text and the public grid — plus the two things only a visitor needs: Follow
- * and Message.
+ * text and the public grid — plus Follow for visitors.
  *
  * Opening it is what records a profile visit (see `?visit=1` on the read), so
  * the owner's visit counter and their "who viewed me" list are fed by the same
@@ -163,6 +162,17 @@ fun PersonProfileScreen(
     val context = LocalContext.current
     val liveRoomId = person?.liveRoomId ?: 0L
     val isLive = liveRoomId > 0L
+    val openLive: () -> Unit = {
+        if (liveRoomId > 0L) {
+            scope.launch {
+                if (!LiveJoin.open(context, liveRoomId, copy)) {
+                    // Race: host ended — drop the waves so the next tap does
+                    // not re-try a dead room id.
+                    person = person?.copy(liveRoomId = 0L, liveKind = "", liveTitle = "")
+                }
+            }
+        }
+    }
 
     Box(
         Modifier
@@ -210,19 +220,7 @@ fun PersonProfileScreen(
                                 live = isLive,
                                 copy = copy,
                                 avatarSize = slot,
-                                onLiveClick = if (isLive) {
-                                    {
-                                        scope.launch {
-                                            if (!LiveJoin.open(context, liveRoomId, copy)) {
-                                                // Race: host ended — drop the waves so the
-                                                // next tap does not re-try a dead room id.
-                                                person = person?.copy(liveRoomId = 0L, liveKind = "", liveTitle = "")
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    null
-                                },
+                                onLiveClick = if (isLive) openLive else null,
                             ) {
                                 Box(
                                     Modifier
@@ -233,9 +231,10 @@ fun PersonProfileScreen(
                                         ),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    // Live: outer slot joins the broad on tap;
-                                    // long-press still opens the picture. Offline:
-                                    // tap / hold opens the picture as before.
+                                    // Live: face tap joins the broad (inner
+                                    // combinedClickable would otherwise eat the
+                                    // slot's pressable). Long-press still opens
+                                    // the picture. Offline: tap opens picture.
                                     PersonPicture(
                                         person = person,
                                         size = face,
@@ -243,7 +242,7 @@ fun PersonProfileScreen(
                                             indication = null,
                                             interactionSource = remember { MutableInteractionSource() },
                                             onLongClick = { pictureOpen = true },
-                                            onClick = { if (!isLive) pictureOpen = true },
+                                            onClick = { if (isLive) openLive() else pictureOpen = true },
                                         ),
                                     )
                                 }
@@ -273,9 +272,7 @@ fun PersonProfileScreen(
                             person?.country?.let { isoFlag(it) }?.takeIf { it.isNotEmpty() }?.let { flag ->
                                 XaniText(flag, Type.Label, fontSizeOverride = 16f)
                             }
-                            genderMark(person?.gender.orEmpty())?.let { mark ->
-                                XaniText(mark, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
-                            }
+                            GenderBadge(person?.gender.orEmpty(), size = rdp(22))
                             if (person?.verified == true) ProfileIco.Verified(rdp(16))
                             LevelMark(person?.senderLevel, rdp(20))
                             LevelMark(person?.receiverLevel, rdp(20))
@@ -344,7 +341,6 @@ fun PersonProfileScreen(
                             ) { ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(18)) }
                         }
 
-                        // Follow and Message: one height, one shape, half the row each.
                         Row(
                             Modifier.fillMaxWidth().padding(top = rdp(12), bottom = rdp(4)),
                             horizontalArrangement = Arrangement.spacedBy(rdp(10)),
@@ -377,10 +373,9 @@ fun PersonProfileScreen(
                                     fontSizeOverride = 14f,
                                 )
                             }
-                            // Messaging is a permission: no chat, no button —
-                            // Follow then takes the whole row.
+                            // Text-only Message — no icon. Hidden without Chat.
                             if (can(Perm.Chat)) {
-                                Row(
+                                Box(
                                     Modifier
                                         .weight(1f)
                                         .height(rdp(42))
@@ -393,11 +388,8 @@ fun PersonProfileScreen(
                                                 PersonRouter.clear()
                                             }
                                         }),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    ProfileIco.Message(ProfileTokens.Text, rdp(16))
-                                    Spacer(Modifier.width(rdp(6)))
                                     XaniText(
                                         copy.t(Copy.ProfileMessage),
                                         Type.LabelBold,

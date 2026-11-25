@@ -758,6 +758,8 @@ class Copy(private val lang: String) {
         const val LiveDoubleMute = "live.double_mute"
         const val LiveDoubleMuteOn = "live.double_mute_on"
         const val LiveDoubleMuteOff = "live.double_mute_off"
+        /** ChatThread back after opening host DM from a live. */
+        const val LiveBackToBroad = "live.back_to_broad"
         const val LiveBlock = "live.block"
         const val LiveBlockFor = "live.block_for"
         const val LiveBlockLive = "live.block_live"
@@ -2509,6 +2511,7 @@ private val En = mapOf(
     Copy.LiveDoubleMute to "Double Mute",
     Copy.LiveDoubleMuteOn to "Double Mute on",
     Copy.LiveDoubleMuteOff to "Double Mute",
+    Copy.LiveBackToBroad to "Back to LIVE",
     Copy.LiveBlock to "Block from room",
     Copy.LiveBlockFor to "Block from joining for",
     Copy.LiveBlockLive to "Block for this live",

@@ -645,6 +645,15 @@ class InboxController private constructor(seed: InboxSnapshot) {
         openRequest.value = (existing ?: openDirect(rowFor(person, id = 0))).id
     }
 
+    /**
+     * Live bar / host sheet Inbox: open that host's DM and remember [roomId]
+     * so ChatThread back returns to the broad (not the Inbox list alone).
+     */
+    fun requestLiveHostChat(person: PersonData, roomId: Long) {
+        if (roomId > 0L) app.xani.feature.social.LiveWatchReturn.arm(roomId)
+        requestChat(person)
+    }
+
     /** The inbox has taken the request and opened the thread. */
     fun openRequestHandled() {
         openRequest.value = null

@@ -55,19 +55,22 @@ internal fun ProfileRoleChips(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         chips.forEachIndexed { i, title ->
-            val (ink, fill) = palette[i % palette.size]
+            val tone = palette[i % palette.size]
+            val ink = tone.ink
+            val fill = tone.fill
+            val border = tone.border
             XaniText(
                 title,
                 Type.LabelBold,
                 color = ink,
-                fontSizeOverride = 10f,
+                fontSizeOverride = 11f,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .clip(RoundedCornerShape(rdp(8)))
                     .background(fill)
-                    .border(1.dp, ink.copy(alpha = 0.4f), RoundedCornerShape(rdp(8)))
-                    .padding(horizontal = rdp(8), vertical = rdp(3)),
+                    .border(1.dp, border.copy(alpha = 0.55f), RoundedCornerShape(rdp(8)))
+                    .padding(horizontal = rdp(9), vertical = rdp(4)),
             )
         }
     }
@@ -76,16 +79,20 @@ internal fun ProfileRoleChips(
 /** Caps the header so a many-role account never wraps the jewel band. */
 private const val MaxProfileRoleChips = 6
 
+/** ink / fill / border — solid fills so chips stay readable on any header. */
+private data class RoleChipTone(val ink: Color, val fill: Color, val border: Color)
+
 private val LightRolePalette = listOf(
-    Color(0xFF7C3AED) to Color(0x1A7C3AED),
-    Color(0xFFDB2777) to Color(0x1ADB2777),
-    Color(0xFF059669) to Color(0x1A059669),
-    Color(0xFFD97706) to Color(0x1AD97706),
+    RoleChipTone(Color.White, Color(0xFF7C3AED), Color(0xFF5B21B6)),
+    RoleChipTone(Color.White, Color(0xFFDB2777), Color(0xFF9D174D)),
+    RoleChipTone(Color.White, Color(0xFF059669), Color(0xFF047857)),
+    RoleChipTone(Color(0xFF1A1208), Color(0xFFFBBF24), Color(0xFFD97706)),
 )
 
+/** Me header (dark / gold chrome): opaque chips, dark ink on gold / white on jewel. */
 private val DarkRolePalette = listOf(
-    Color(0xFFE8C36A) to Color(0x33E8C36A),
-    Color(0xFFA78BFA) to Color(0x33A78BFA),
-    Color(0xFF34D399) to Color(0x3334D399),
-    Color(0xFFF472B6) to Color(0x33F472B6),
+    RoleChipTone(Color(0xFF1A1208), Color(0xFFE8C36A), Color(0xFFC9A227)),
+    RoleChipTone(Color.White, Color(0xFF6D28D9), Color(0xFFA78BFA)),
+    RoleChipTone(Color(0xFF052E1C), Color(0xFF34D399), Color(0xFF10B981)),
+    RoleChipTone(Color.White, Color(0xFFDB2777), Color(0xFFF472B6)),
 )
