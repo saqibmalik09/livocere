@@ -1146,6 +1146,15 @@ func (h *handlers) authed(next authedHandler) http.HandlerFunc {
 			httpx.WriteError(w, err)
 			return
 		}
+		// Session cutoff: a password change/reset stamps an instant before which
+		// every access token is void, except the one device that made the change.
+		// Verified at the edge from the cached grants (no extra query).
+		if va := grants.SessionsValidAfter; !va.IsZero() &&
+			claims.IssuedAt.Before(va) && claims.DeviceID != grants.SessionsValidExceptDevice {
+			httpx.WriteError(w, httpx.E(http.StatusUnauthorized, "session_ended",
+				"You were signed out because the account password changed. Please sign in again."))
+			return
+		}
 		next(w, r, principal{UserID: claims.UserID, DeviceID: claims.DeviceID, Grants: grants})
 	}
 }

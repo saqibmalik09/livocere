@@ -180,6 +180,15 @@ func (s *Service) ResetPassword(ctx context.Context, identifier, code, newPasswo
 	if err := s.store.RevokeAllSessions(ctx, user.ID); err != nil {
 		return fmt.Errorf("revoke sessions: %w", err)
 	}
+	// Stamp a cutoff with no exempt device so every active access token is also
+	// rejected at the edge: a reset done because an account was compromised must
+	// not leave the attacker's stateless token valid for the access TTL.
+	if err := s.store.StampSessionCutoff(ctx, user.ID, time.Now(), 0); err != nil {
+		return fmt.Errorf("session cutoff: %w", err)
+	}
+	if s.grants != nil {
+		s.grants.Invalidate(user.ID)
+	}
 	log(store.OutcomeOK, "password reset; all sessions revoked")
 	return nil
 }

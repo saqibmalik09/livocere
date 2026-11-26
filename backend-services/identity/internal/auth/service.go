@@ -573,7 +573,7 @@ func (s *Service) ActivatePassword(ctx context.Context, userID int64, newPasswor
 
 // ChangePassword updates the password for an account that already has one.
 // Requires the current password so a stolen session alone cannot rotate it.
-func (s *Service) ChangePassword(ctx context.Context, userID int64, current, newPassword, confirm, ip string) error {
+func (s *Service) ChangePassword(ctx context.Context, userID, deviceID int64, current, newPassword, confirm, ip string) error {
 	log := func(outcome int16, msg string) {
 		s.attempts.Log(store.Attempt{Kind: store.KindPasswordChange, UserID: userID, IP: ip, Outcome: outcome, Message: msg})
 	}
@@ -605,14 +605,23 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, current, new
 	if err := s.store.SetPassword(ctx, userID, newHash); err != nil {
 		return fmt.Errorf("set password: %w", err)
 	}
-	// Changing the password signs out every device: a password change must not
-	// leave an old login (on another phone/browser) active. Mirrors the reset
-	// and admin-set flows. The device that just changed the password re-logs in
-	// on its next token refresh.
-	if err := s.store.RevokeAllSessions(ctx, userID); err != nil {
+	// Changing the password signs out every OTHER device at once: an old login
+	// on another phone/browser must not stay active. The cutoff voids every
+	// access token issued before now (checked at the edge within the grants
+	// cache TTL), exempting this device so the admin who just changed the
+	// password keeps their current session; the refresh revoke drops the other
+	// devices' families so they cannot silently renew.
+	now := time.Now()
+	if err := s.store.StampSessionCutoff(ctx, userID, now, deviceID); err != nil {
+		return fmt.Errorf("session cutoff: %w", err)
+	}
+	if s.grants != nil {
+		s.grants.Invalidate(userID)
+	}
+	if err := s.store.RevokeSessionsExceptDevice(ctx, userID, deviceID); err != nil {
 		return fmt.Errorf("revoke sessions: %w", err)
 	}
-	log(store.OutcomeOK, "password changed; all sessions revoked")
+	log(store.OutcomeOK, "password changed; other devices signed out")
 	return nil
 }
 
@@ -653,8 +662,18 @@ func (s *Service) AdminSetPassword(ctx context.Context, actorID, userID int64, n
 	if err := s.store.SetPassword(ctx, userID, hash); err != nil {
 		return false, fmt.Errorf("set password: %w", err)
 	}
+	// Revoke refresh families AND stamp a cutoff with no exempt device, so every
+	// active access token on the target account is rejected at the edge within
+	// the grants cache TTL — a compromised login cannot linger for the access
+	// token's lifetime.
 	if err := s.store.RevokeAllSessions(ctx, userID); err != nil {
 		return false, fmt.Errorf("revoke sessions: %w", err)
+	}
+	if err := s.store.StampSessionCutoff(ctx, userID, time.Now(), 0); err != nil {
+		return false, fmt.Errorf("session cutoff: %w", err)
+	}
+	if s.grants != nil {
+		s.grants.Invalidate(userID)
 	}
 	verb := "set"
 	if hadPassword {

@@ -25,6 +25,7 @@ package authz
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -62,6 +63,13 @@ type Grants struct {
 	UserID      int64
 	Roles       []store.Grant
 	Memberships []MembershipGrant
+
+	// Session cutoff (carried here so the auth edge checks it without an extra
+	// per-request query). An access token whose issued-at is before
+	// SessionsValidAfter is rejected, unless it comes from
+	// SessionsValidExceptDevice. A zero SessionsValidAfter means no cutoff.
+	SessionsValidAfter        time.Time
+	SessionsValidExceptDevice int64
 
 	globalAllow map[int16]struct{}
 	globalDeny  map[int16]struct{}
@@ -477,10 +485,19 @@ func (e *Engine) resolve(ctx context.Context, userID int64) (*Grants, error) {
 		return nil, err
 	}
 
+	// Session cutoff after a password change/reset. Missing row (ErrNotFound)
+	// means no cutoff; any other error is fatal to the resolve.
+	validAfter, exceptDevice, err := e.store.SessionCutoff(ctx, userID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+
 	g := &Grants{
-		UserID:      userID,
-		Roles:       roleGrants,
-		Memberships: make([]MembershipGrant, 0, 2),
+		UserID:                    userID,
+		Roles:                     roleGrants,
+		Memberships:               make([]MembershipGrant, 0, 2),
+		SessionsValidAfter:        validAfter,
+		SessionsValidExceptDevice: exceptDevice,
 		globalAllow: make(map[int16]struct{}, 32),
 		globalDeny:  make(map[int16]struct{}),
 		scopeAllow:  make(map[scopeKey]map[int16]struct{}),

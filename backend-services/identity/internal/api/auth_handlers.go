@@ -288,7 +288,7 @@ func (h *handlers) changePassword(w http.ResponseWriter, r *http.Request, p prin
 		httpx.WriteError(w, err)
 		return
 	}
-	if err := h.svc.ChangePassword(r.Context(), p.UserID,
+	if err := h.svc.ChangePassword(r.Context(), p.UserID, p.DeviceID,
 		req.CurrentPassword, req.NewPassword, req.ConfirmPassword, httpx.ClientIP(r)); err != nil {
 		httpx.WriteError(w, err)
 		return

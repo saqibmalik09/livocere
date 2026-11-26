@@ -263,6 +263,54 @@ func (s *Store) RevokeAllSessions(ctx context.Context, userID int64) error {
 	return err
 }
 
+// RevokeSessionsExceptDevice kills every refresh family for an account except
+// the given device's. A self-service password change uses this so the device
+// that performed the change keeps its session while every other device is
+// signed out.
+func (s *Store) RevokeSessionsExceptDevice(ctx context.Context, userID, keepDeviceID int64) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE refresh_tokens SET revoked_at = now()
+		 WHERE user_id = $1 AND device_id <> $2 AND revoked_at IS NULL`,
+		userID, keepDeviceID)
+	return err
+}
+
+// SessionCutoff returns the "tokens issued before this instant are invalid"
+// stamp plus the one device exempt from it (0 = none). A zero time means no
+// cutoff is in force. Read on the auth hot path through the cached grants
+// engine, never per request directly.
+func (s *Store) SessionCutoff(ctx context.Context, userID int64) (time.Time, int64, error) {
+	var after *time.Time
+	var exceptDevice int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT sessions_valid_after, sessions_valid_except_device FROM users WHERE id = $1`,
+		userID,
+	).Scan(&after, &exceptDevice)
+	if noRows(err) {
+		return time.Time{}, 0, ErrNotFound
+	}
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	if after == nil {
+		return time.Time{}, exceptDevice, nil
+	}
+	return *after, exceptDevice, nil
+}
+
+// StampSessionCutoff invalidates every access token for the account issued
+// before `after`, except ones from `exceptDevice` (0 = no exemption). Paired
+// with a refresh revoke, this is how a password change signs out other devices
+// within the grants cache TTL instead of waiting out the access-token lifetime.
+func (s *Store) StampSessionCutoff(ctx context.Context, userID int64, after time.Time, exceptDevice int64) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE users
+		 SET sessions_valid_after = $2, sessions_valid_except_device = $3, updated_at = now()
+		 WHERE id = $1`,
+		userID, after, exceptDevice)
+	return err
+}
+
 // GetPasswordHash returns the credential hash; ErrNotFound means password
 // login is not activated for this account.
 func (s *Store) GetPasswordHash(ctx context.Context, userID int64) (string, error) {
