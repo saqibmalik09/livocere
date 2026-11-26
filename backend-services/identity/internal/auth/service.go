@@ -605,7 +605,14 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, current, new
 	if err := s.store.SetPassword(ctx, userID, newHash); err != nil {
 		return fmt.Errorf("set password: %w", err)
 	}
-	log(store.OutcomeOK, "password changed")
+	// Changing the password signs out every device: a password change must not
+	// leave an old login (on another phone/browser) active. Mirrors the reset
+	// and admin-set flows. The device that just changed the password re-logs in
+	// on its next token refresh.
+	if err := s.store.RevokeAllSessions(ctx, userID); err != nil {
+		return fmt.Errorf("revoke sessions: %w", err)
+	}
+	log(store.OutcomeOK, "password changed; all sessions revoked")
 	return nil
 }
 
