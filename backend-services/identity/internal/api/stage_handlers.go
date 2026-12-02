@@ -222,8 +222,10 @@ func (h *handlers) liveStageMute(w http.ResponseWriter, r *http.Request, p princ
 	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
 }
 
-// liveStageCam: my own camera state for my co-host tile. Body: {"on": bool}.
-// Mine only — the host allows cameras, it never turns one on.
+// liveStageCam: my own camera state for my tile. Body: {"on": bool}.
+// Hosts use this so video live-time can freeze while the camera is off;
+// co-hosts use it for their seat box. The host's guest-cam rule is the door
+// for co-hosts, not a switch the host flips for them.
 func (h *handlers) liveStageCam(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {

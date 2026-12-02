@@ -115,7 +115,7 @@ type Segment = {
   beats: number
   max_gap_ms: number
   gap_before_ms: number
-  gap_cause: '' | 'client' | 'platform'
+  gap_cause: '' | 'client' | 'platform' | 'media'
   allowance_ms: number
   calc_version: number
   instance_id: string

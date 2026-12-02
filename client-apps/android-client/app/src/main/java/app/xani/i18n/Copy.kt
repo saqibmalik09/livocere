@@ -88,6 +88,7 @@ class Copy(private val lang: String) {
         const val FramesShop = "frames.shop"
         const val FramesBuy = "frames.buy"
         const val FramesActivate = "frames.activate"
+        const val FramesDeactivate = "frames.deactivate"
         const val FramesActive = "frames.active"
         const val FramesExpired = "frames.expired"
         const val FramesPermanent = "frames.permanent"
@@ -579,6 +580,7 @@ class Copy(private val lang: String) {
         const val LiveOk = "live.ok"
         const val LiveSummaryTitle = "live.summary_title"
         const val LiveSummaryLost = "live.summary_lost"
+        const val LiveSummaryCameraOff = "live.summary_camera_off"
         const val LiveSummaryDuration = "live.summary_duration"
         const val LiveSummaryPeak = "live.summary_peak"
         const val LiveSummaryJoins = "live.summary_joins"
@@ -588,6 +590,8 @@ class Copy(private val lang: String) {
         const val LiveSummaryToday = "live.summary_today"
         const val LiveSummaryWall = "live.summary_wall"
         const val LiveTimeNotCounting = "live.time_not_counting"
+        const val LiveTimeNotCountingMic = "live.time_not_counting_mic"
+        const val LiveTimeNotCountingCamera = "live.time_not_counting_camera"
         const val LiveTimeCountingNote = "live.time_counting_note"
         const val LiveChannel = "live.channel"
         const val LiveNotifHosting = "live.notif_hosting"
@@ -618,6 +622,7 @@ class Copy(private val lang: String) {
         const val MyLiveReasonLost = "mylive.reason_lost"
         const val MyLiveReasonAppClosed = "mylive.reason_app_closed"
         const val MyLiveReasonMax = "mylive.reason_max"
+        const val MyLiveReasonCameraOff = "mylive.reason_camera_off"
         const val MyLiveReasonStand = "mylive.reason_stand"
         const val MyLiveReasonMod = "mylive.reason_mod"
         const val MyLiveReasonOther = "mylive.reason_other"
@@ -1870,6 +1875,7 @@ private val En = mapOf(
     Copy.FramesShop to "Frame shop",
     Copy.FramesBuy to "Buy · {n} coins",
     Copy.FramesActivate to "Activate",
+    Copy.FramesDeactivate to "Deactivate",
     Copy.FramesActive to "Active",
     Copy.FramesExpired to "Expired",
     Copy.FramesPermanent to "Permanent",
@@ -2335,6 +2341,7 @@ private val En = mapOf(
     Copy.LiveOk to "OK",
     Copy.LiveSummaryTitle to "Your live has ended",
     Copy.LiveSummaryLost to "Your connection dropped for too long, so the live was ended for everyone.",
+    Copy.LiveSummaryCameraOff to "The live ended because the camera was off for 2 minutes.",
     Copy.LiveSummaryDuration to "Duration",
     Copy.LiveSummaryPeak to "Peak viewers",
     Copy.LiveSummaryJoins to "Joins",
@@ -2344,6 +2351,8 @@ private val En = mapOf(
     Copy.LiveSummaryToday to "Today so far: {t}",
     Copy.LiveSummaryWall to "On air {t}",
     Copy.LiveTimeNotCounting to "Not counting — reconnecting",
+    Copy.LiveTimeNotCountingMic to "Not counting — mic muted",
+    Copy.LiveTimeNotCountingCamera to "Not counting — camera off. Live ends after 2 minutes.",
     Copy.LiveTimeCountingNote to "counted",
     Copy.LiveChannel to "Live",
     Copy.LiveNotifHosting to "You're live",
@@ -2374,6 +2383,7 @@ private val En = mapOf(
     Copy.MyLiveReasonLost to "connection lost",
     Copy.MyLiveReasonAppClosed to "app closed",
     Copy.MyLiveReasonMax to "maximum length",
+    Copy.MyLiveReasonCameraOff to "camera was off",
     Copy.MyLiveReasonStand to "left the stage",
     Copy.MyLiveReasonMod to "ended by moderators",
     Copy.MyLiveReasonOther to "{r}",
@@ -3895,6 +3905,7 @@ private val Ar = mapOf(
     Copy.LiveNoneMySub to "تابع صنّاع المحتوى لتظهر بثوثهم هنا.",
     Copy.FramesBuy to "شراء · {n} عملة",
     Copy.FramesActivate to "تفعيل",
+    Copy.FramesDeactivate to "إلغاء التفعيل",
     Copy.FramesActive to "مفعّل",
     Copy.FramesExpired to "منتهٍ",
     Copy.FramesPermanent to "دائم",
@@ -4150,6 +4161,9 @@ private val Ar = mapOf(
     Copy.MyLiveLiveNow to "مباشر الآن",
     Copy.MyLiveCounting to "يُحتسب",
     Copy.MyLivePaused to "متوقف — يعيد الاتصال",
+    Copy.LiveTimeNotCountingMic to "لا يُحتسب — الميكروفون مكتوم",
+    Copy.LiveTimeNotCountingCamera to "لا يُحتسب — الكاميرا مغلقة. ينتهي البث بعد دقيقتين.",
+    Copy.LiveSummaryCameraOff to "انتهى البث لأن الكاميرا كانت مغلقة لدقيقتين.",
     Copy.MyLiveWeek to "هذا الأسبوع",
     Copy.MyLiveMonth to "هذا الشهر",
     Copy.MyLiveLifetime to "كل الوقت",
@@ -4168,6 +4182,7 @@ private val Ar = mapOf(
     Copy.MyLiveReasonLost to "انقطع الاتصال",
     Copy.MyLiveReasonAppClosed to "أُغلق التطبيق",
     Copy.MyLiveReasonMax to "بلغ الحد الأقصى",
+    Copy.MyLiveReasonCameraOff to "الكاميرا كانت مغلقة",
     Copy.MyLiveReasonStand to "غادر المنصة",
     Copy.MyLiveReasonMod to "أنهاه المشرفون",
     Copy.MyLiveReasonOther to "{r}",
@@ -4664,6 +4679,7 @@ private val Bn = mapOf(
     Copy.LiveNoneMySub to "ক্রিয়েটরদের ফলো করলে তাদের লাইভ এখানে আসবে।",
     Copy.FramesBuy to "কিনুন · {n} কয়েন",
     Copy.FramesActivate to "চালু করুন",
+    Copy.FramesDeactivate to "বন্ধ করুন",
     Copy.FramesActive to "চালু",
     Copy.FramesExpired to "মেয়াদ শেষ",
     Copy.FramesPermanent to "স্থায়ী",
@@ -4896,6 +4912,9 @@ private val Bn = mapOf(
     Copy.MyLiveLiveNow to "এখন লাইভ",
     Copy.MyLiveCounting to "গণনা হচ্ছে",
     Copy.MyLivePaused to "থামানো — আবার যুক্ত হচ্ছে",
+    Copy.LiveTimeNotCountingMic to "গণনা হচ্ছে না — মাইক বন্ধ",
+    Copy.LiveTimeNotCountingCamera to "গণনা হচ্ছে না — ক্যামেরা বন্ধ। ২ মিনিট পর লাইভ শেষ হবে।",
+    Copy.LiveSummaryCameraOff to "ক্যামেরা ২ মিনিট বন্ধ থাকায় লাইভ শেষ হয়েছে।",
     Copy.MyLiveWeek to "এই সপ্তাহ",
     Copy.MyLiveMonth to "এই মাস",
     Copy.MyLiveLifetime to "সব সময়",
@@ -4914,6 +4933,7 @@ private val Bn = mapOf(
     Copy.MyLiveReasonLost to "সংযোগ বিচ্ছিন্ন",
     Copy.MyLiveReasonAppClosed to "অ্যাপ বন্ধ",
     Copy.MyLiveReasonMax to "সর্বোচ্চ সময়",
+    Copy.MyLiveReasonCameraOff to "ক্যামেরা বন্ধ ছিল",
     Copy.MyLiveReasonStand to "মঞ্চ ছেড়েছেন",
     Copy.MyLiveReasonMod to "মডারেটর শেষ করেছেন",
     Copy.MyLiveReasonOther to "{r}",
@@ -5411,6 +5431,7 @@ private val Fil = mapOf(
     Copy.LiveNoneMySub to "I-follow ang mga creator para makita ang live nila dito.",
     Copy.FramesBuy to "Bumili · {n} coin",
     Copy.FramesActivate to "I-activate",
+    Copy.FramesDeactivate to "I-deactivate",
     Copy.FramesActive to "Aktibo",
     Copy.FramesExpired to "Nag-expire",
     Copy.FramesPermanent to "Permanente",
@@ -5643,6 +5664,9 @@ private val Fil = mapOf(
     Copy.MyLiveLiveNow to "Live ngayon",
     Copy.MyLiveCounting to "Binibilang",
     Copy.MyLivePaused to "Naka-pause — kumokonekta ulit",
+    Copy.LiveTimeNotCountingMic to "Hindi binibilang — naka-mute ang mic",
+    Copy.LiveTimeNotCountingCamera to "Hindi binibilang — naka-off ang camera. Matatapos ang live pagkatapos ng 2 minuto.",
+    Copy.LiveSummaryCameraOff to "Natapos ang live dahil naka-off ang camera nang 2 minuto.",
     Copy.MyLiveWeek to "Ngayong linggo",
     Copy.MyLiveMonth to "Ngayong buwan",
     Copy.MyLiveLifetime to "Lahat ng oras",
@@ -5661,6 +5685,7 @@ private val Fil = mapOf(
     Copy.MyLiveReasonLost to "nawala ang koneksyon",
     Copy.MyLiveReasonAppClosed to "nagsara ang app",
     Copy.MyLiveReasonMax to "maximum na haba",
+    Copy.MyLiveReasonCameraOff to "naka-off ang camera",
     Copy.MyLiveReasonStand to "umalis sa stage",
     Copy.MyLiveReasonMod to "tinapos ng mga moderator",
     Copy.MyLiveReasonOther to "{r}",

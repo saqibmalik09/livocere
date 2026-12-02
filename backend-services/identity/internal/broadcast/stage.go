@@ -549,17 +549,20 @@ func (s *Service) SetStageMuted(user, roomID int64, muted bool) error {
 	r.pmu.Unlock()
 	if changed {
 		s.pushStage(r)
+		if user == r.host {
+			s.syncHostMediaTime(r)
+		}
 	}
 	return nil
 }
 
-// SetStageCam records a co-host's own camera state so every device draws
+// SetStageCam records a publisher's own camera state so every device draws
 // their tile right: their profile picture while it is off, their stream once
 // they turn it on. The camera itself is published by their device.
 //
-// Only the co-host may report their own camera. The host's rule is a door,
-// not a switch: it decides whether the button exists, and this is the button
-// being pressed. Turning one on while the room keeps guest cameras closed is
+// The host reports their own camera so live-time can freeze while it is off.
+// A co-host's camera is their own button; the host's guest-cam rule is only
+// the door. Turning one on while the room keeps guest cameras closed is
 // refused — the SFU would drop the track anyway, and every other device would
 // be left drawing a black tile for someone who is not publishing.
 func (s *Service) SetStageCam(user, roomID int64, on bool) error {
@@ -568,7 +571,18 @@ func (s *Service) SetStageCam(user, roomID int64, on bool) error {
 		return errGone()
 	}
 	if user == r.host {
-		// The host's camera is the broadcast itself, not a stage seat state.
+		if r.kind != "video" {
+			return nil
+		}
+		r.pmu.Lock()
+		off := !on
+		changed := r.hostCamOff != off
+		r.applyHostCam(off, time.Now().UnixMilli())
+		r.pmu.Unlock()
+		if changed {
+			s.pushStage(r)
+			s.syncHostMediaTime(r)
+		}
 		return nil
 	}
 	r.pmu.Lock()
@@ -888,7 +902,7 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 		ids = append(ids, u)
 		seats[u] = *st
 	}
-	total, req, hostMuted, guestCam := r.seats, r.stageReq, r.hostMuted, r.guestCam
+	total, req, hostMuted, hostCamOff, guestCam := r.seats, r.stageReq, r.hostMuted, r.hostCamOff, r.guestCam
 	lockMask := r.lockedSeats
 	r.pmu.Unlock()
 	if r.kind != "audio" {
@@ -913,7 +927,7 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 	hp := hostPerson(r.hostBrief())
 	hp.Role = "host"
 	members = append(members, StageMember{
-		User: hp, Seat: 0, Muted: hostMuted, Cam: r.kind == "video" && !parked,
+		User: hp, Seat: 0, Muted: hostMuted, Cam: r.kind == "video" && !parked && !hostCamOff,
 		SatAtMs: r.started.UnixMilli(), Coins: r.hostCoins.Load(), Diamonds: r.hostDiamonds.Load(),
 	})
 	for _, u := range ids {

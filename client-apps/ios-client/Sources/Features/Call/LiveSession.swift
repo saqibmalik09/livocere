@@ -285,14 +285,37 @@ final class LiveSession: ObservableObject {
 
     func toggleMute() {
         guard let ui = state, ui.role != .viewer else { return }
-        update { $0.muted = !ui.muted }
-        room?.setMuted(!ui.muted)
+        let muted = !ui.muted
+        update { $0.muted = muted }
+        room?.setMuted(muted)
+        guard ui.roomId != 0 else { return }
+        let mine = session
+        Task {
+            let r = await Xani.calls.stageMute(ui.roomId, muted: muted)
+            guard mine == session else { return }
+            if !r.ok && !muted {
+                update { $0.muted = true }
+                room?.setMuted(true)
+            }
+        }
     }
 
     func toggleCamera() {
         guard let ui = state, ui.role != .viewer else { return }
-        update { $0.cameraOff = !ui.cameraOff }
-        room?.setVideoEnabled(ui.cameraOff)
+        let on = ui.cameraOff
+        update { $0.cameraOff = !on }
+        room?.setVideoEnabled(on)
+        guard ui.roomId != 0 else { return }
+        let mine = session
+        Task {
+            let r = await Xani.calls.stageCam(ui.roomId, on: on)
+            guard mine == session else { return }
+            if r.statusCode == 404 { return }
+            if !r.ok && on {
+                update { $0.cameraOff = true }
+                room?.setVideoEnabled(false)
+            }
+        }
     }
 
     func switchCamera() { room?.switchCamera() }
@@ -548,7 +571,12 @@ final class LiveSession: ObservableObject {
             while !Task.isCancelled, mine == self.session {
                 try? await Task.sleep(nanoseconds: UInt64(max(1, wait)) * 1_000_000)
                 guard !Task.isCancelled, mine == self.session, let ui = self.state, !ui.over, ui.roomId != 0 else { return }
-                let r = await Xani.calls.liveHeartbeat(ui.roomId, mode: ui.role == .viewer ? mode : "sfu")
+                let r = await Xani.calls.liveHeartbeat(
+                    ui.roomId,
+                    mode: ui.role == .viewer ? mode : "sfu",
+                    muted: ui.role == .viewer ? nil : ui.muted,
+                    cameraOff: ui.role == .viewer ? nil : ui.cameraOff
+                )
                 guard mine == self.session else { return }
                 if r.ok || !r.isTransport {
                     misses = 0
@@ -561,7 +589,8 @@ final class LiveSession: ObservableObject {
                     if !data.live {
                         self.stopMedia()
                         self.update {
-                            let reason = $0.role == .host ? "lost" : "host_ended"
+                            if $0.over { return }
+                            let reason = data.reason.isEmpty ? ($0.role == .host ? "lost" : "host_ended") : data.reason
                             $0.phase = .ended; $0.endReason = reason
                             if $0.role == .host, $0.summary == nil {
                                 var s = LiveSummaryData(); s.roomId = $0.roomId; s.reason = reason

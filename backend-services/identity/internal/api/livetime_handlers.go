@@ -205,6 +205,8 @@ func gapName(g int16) string {
 		return "client"
 	case livetime.GapPlatform:
 		return "platform"
+	case livetime.GapMedia:
+		return "media"
 	}
 	return ""
 }

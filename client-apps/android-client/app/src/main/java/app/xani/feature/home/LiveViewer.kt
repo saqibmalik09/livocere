@@ -1482,6 +1482,7 @@ internal fun LiveEndedDialog(
         reason == "lost" -> copy.t(Copy.LiveConnectionLost)
         reason == "live_ended" || reason == "host_ended" || reason == "host_lost" || reason == "max_length" ->
             copy.t(Copy.LiveHostEnded)
+        reason == "camera_off" -> copy.t(Copy.LiveSummaryCameraOff)
         // Ended by a platform role, not by the host: say so rather than
         // leaving the host and the room thinking the stream just dropped.
         reason == "mod_ended" || reason == "admin_ended" || reason == "live_restricted" ->

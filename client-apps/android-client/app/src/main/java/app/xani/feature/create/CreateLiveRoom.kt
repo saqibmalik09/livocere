@@ -368,6 +368,11 @@ internal fun CreateLiveRoom(
     val rewardEl = rememberRewardEligibility(isVideo = config.isVideo, live = onAir)
     val rewardLine = if (onAir) rewardHudText(copy, rewardEl, elapsed * 1000L) else null
     val rewardToast = rememberRewardToasts(live = onAir)
+    val notCountingLabel = when (live?.time?.pauseReason) {
+        "mic" -> copy.t(Copy.LiveTimeNotCountingMic)
+        "camera" -> copy.t(Copy.LiveTimeNotCountingCamera)
+        else -> copy.t(Copy.LiveTimeNotCounting)
+    }
 
     BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || styleSheet || lockSeat >= 0 || exitSheet || stagePerson != null || composing || lensOpen || musicSheet) {
         if (toolsMenu) toolsMenu = false
@@ -530,7 +535,7 @@ internal fun CreateLiveRoom(
                             if (!counting && !audioId) {
                                 Spacer(Modifier.width(rdp(4)))
                                 XaniText(
-                                    copy.t(Copy.LiveTimeNotCounting),
+                                    notCountingLabel,
                                     Type.Micro,
                                     color = Color(0xFFF59E0B),
                                     fontSizeOverride = 10f,
@@ -1455,7 +1460,7 @@ internal fun CreateLiveRoom(
                     .padding(horizontal = rdp(14), vertical = rdp(6)),
             ) {
                 XaniText(
-                    if (counting) copy.t(Copy.CallReconnecting) else copy.t(Copy.LiveTimeNotCounting),
+                    if (counting) copy.t(Copy.CallReconnecting) else notCountingLabel,
                     Type.LabelBold,
                     color = Color.White,
                     fontSizeOverride = 12f,
@@ -1532,6 +1537,7 @@ private fun LiveEndCard(copy: Copy, isVideo: Boolean, ui: LiveUi, onOk: () -> Un
                 // live elsewhere…); the connection line only for a real transport gap.
                 failed -> ui.error.ifBlank { copy.t(Copy.LiveSummaryFailed) }
                 (summary?.reason ?: ui.endReason) == "lost" || (summary?.reason ?: ui.endReason) == "host_lost" -> copy.t(Copy.LiveSummaryLost)
+                (summary?.reason ?: ui.endReason) == "camera_off" -> copy.t(Copy.LiveSummaryCameraOff)
                 // A platform role closed it: the reason itself arrives as a
                 // notice, so the card only has to say who ended the stream.
                 (summary?.reason ?: ui.endReason) in setOf("mod_ended", "admin_ended", "live_restricted") ->

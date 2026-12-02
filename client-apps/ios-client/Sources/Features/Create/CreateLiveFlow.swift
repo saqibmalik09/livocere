@@ -485,6 +485,13 @@ private struct LiveRoomView: View {
     private var micOn: Bool { live.state?.muted != true }
     private var camOn: Bool { live.state?.cameraOff != true }
     private var publishing: Bool { live.state?.phase == .live || live.state?.phase == .reconnecting }
+    private var notCountingKey: CopyKey {
+        switch live.state?.time?.pauseReason {
+        case "mic": return .liveTimeNotCountingMic
+        case "camera": return .liveTimeNotCountingCamera
+        default: return .liveTimeNotCounting
+        }
+    }
     @State private var draft = ""
     /// The room's real lines — what every viewer sees too.
     private var messages: [LiveChatData] { live.state?.chat ?? [] }
@@ -549,7 +556,7 @@ private struct LiveRoomView: View {
                                 }
                                 AppText(clock(elapsed), style: Type.micro, color: counting ? sub : Color(rgb: 0xF59E0B), sizeOverride: 10)
                                 if !counting {
-                                    AppText(Copy.t(.liveTimeNotCounting), style: Type.micro, color: Color(rgb: 0xF59E0B), lineLimit: 1, sizeOverride: 10)
+                                    AppText(Copy.t(notCountingKey), style: Type.micro, color: Color(rgb: 0xF59E0B), lineLimit: 1, sizeOverride: 10)
                                 }
                             }
                             if (live.state?.roomId ?? 0) != 0, let line = rewardHudText(rewards.eligibility, verifiedMs: Int64(elapsed) * 1000) {
@@ -765,7 +772,7 @@ private struct LiveRoomView: View {
             // is still being credited — not an ending.
             if live.state?.phase == .reconnecting {
                 VStack {
-                    AppText(Copy.t(counting ? .callReconnecting : .liveTimeNotCounting), style: Type.labelBold, color: .white, sizeOverride: 12)
+                    AppText(Copy.t(counting ? .callReconnecting : notCountingKey), style: Type.labelBold, color: .white, sizeOverride: 12)
                         .padding(.horizontal, 14 * scale)
                         .padding(.vertical, 6 * scale)
                         .background(Color(rgb: 0xF59E0B).opacity(0.9))
@@ -940,6 +947,11 @@ private struct LiveEndCard: View {
                     .padding(.top, 14 * scale)
                 if !failed, reason == "lost" || reason == "host_lost" {
                     AppText(Copy.t(.liveSummaryLost), style: Type.caption, color: Color.white.opacity(0.6), alignment: .center, sizeOverride: 12)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 6 * scale)
+                }
+                if !failed, reason == "camera_off" {
+                    AppText(Copy.t(.liveSummaryCameraOff), style: Type.caption, color: Color.white.opacity(0.6), alignment: .center, sizeOverride: 12)
                         .multilineTextAlignment(.center)
                         .padding(.top, 6 * scale)
                 }

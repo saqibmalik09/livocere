@@ -595,6 +595,8 @@ data class LiveTimeView(
     val segmentNo: Int,
     val serverNowMs: Long,
     val allowanceSeconds: Int,
+    /** Why counting is false: "mic", "camera", or empty (reconnect / parked). */
+    val pauseReason: String = "",
 ) {
     companion object {
         fun from(json: JSONObject?): LiveTimeView? {
@@ -606,6 +608,7 @@ data class LiveTimeView(
                 segmentNo = json.int("segment_no"),
                 serverNowMs = json.long("server_now_ms"),
                 allowanceSeconds = json.int("allowance_seconds", 30).coerceAtLeast(1),
+                pauseReason = json.str("pause_reason"),
             )
         }
     }
@@ -653,6 +656,8 @@ data class LiveHeartbeatData(
     /** Host / co-host: the ledger's running figure. Null for viewers. */
     val time: LiveTimeView? = null,
     val keepOpenRoleIds: List<Int> = emptyList(),
+    /** Why live is false when this beat closed the room (camera_off). */
+    val reason: String = "",
 )
 
 /** One call or live frame off the stream, already typed. */
@@ -1094,13 +1099,23 @@ class CallApi internal constructor(private val api: ApiClient) {
             authenticated = true,
         )
 
-    suspend fun liveHeartbeat(roomId: Long, mode: String): ApiResponse<LiveHeartbeatData> =
-        api.post("/v1/live/rooms/$roomId/heartbeat", jsonOf("mode" to mode), authenticated = true) { d ->
+    suspend fun liveHeartbeat(
+        roomId: Long,
+        mode: String,
+        muted: Boolean? = null,
+        cameraOff: Boolean? = null,
+    ): ApiResponse<LiveHeartbeatData> =
+        api.post(
+            "/v1/live/rooms/$roomId/heartbeat",
+            jsonOf("mode" to mode, "muted" to muted, "camera_off" to cameraOff),
+            authenticated = true,
+        ) { d ->
             LiveHeartbeatData(
                 room = LiveRoomData.from(d.obj("room") ?: JSONObject()),
                 live = d.bool("live", false),
                 time = LiveTimeView.from(d.obj("time")),
                 keepOpenRoleIds = d.ints("keep_open_role_ids").filter { it > 0 },
+                reason = d.str("reason"),
             )
         }
 

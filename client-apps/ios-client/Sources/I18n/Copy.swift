@@ -78,8 +78,8 @@ enum CopyKey: String {
     case callRinging, callReconnecting, callIncomingAudio, callIncomingVideo, callAccept, callDecline
     case callBusy, callNoAnswer, callDeclined, callMissed, callLost, callFailed, callUnavailable, callEnded
     case callOngoing, callAddPerson, callNobodyToAdd, callInCall, callYou
-    case liveTimeNotCounting, liveSummaryTitle, liveSummaryVerified, liveSummaryWall, liveSummaryPaused, liveSummaryToday
-    case liveSummaryLost, liveSummaryPeak, liveSummaryJoins, liveOk
+    case liveTimeNotCounting, liveTimeNotCountingMic, liveTimeNotCountingCamera, liveSummaryTitle, liveSummaryVerified, liveSummaryWall, liveSummaryPaused, liveSummaryToday
+    case liveSummaryLost, liveSummaryCameraOff, liveSummaryPeak, liveSummaryJoins, liveOk
     case inboxVideo, inboxEncrypted, inboxFollow, inboxNewFollowers, inboxSystem, inboxVideoRestrictedTitle, inboxVideoRestrictedBody, inboxSupportRepliedTitle
     case inboxTypeSearch, inboxNoResults, inboxSeen, inboxDelivered, inboxRecents, inboxSeeAll
     case inboxPause, inboxResume, inboxShare, inboxReadReceipts, inboxMedia, inboxMarkRead
@@ -327,10 +327,14 @@ private let En: [CopyKey: String] = [
     .callFailed: "Couldn't connect", .callUnavailable: "Calling isn't available on this build", .callEnded: "Call ended",
     .callOngoing: "Ongoing call", .callAddPerson: "Add person", .callNobodyToAdd: "Nobody else to add right now",
     .callInCall: "{n} in call", .callYou: "You",
-    .liveTimeNotCounting: "Not counting — reconnecting", .liveSummaryTitle: "Your live has ended",
+    .liveTimeNotCounting: "Not counting — reconnecting",
+    .liveTimeNotCountingMic: "Not counting — mic muted",
+    .liveTimeNotCountingCamera: "Not counting — camera off. Live ends after 2 minutes.",
+    .liveSummaryTitle: "Your live has ended",
     .liveSummaryVerified: "Time counted", .liveSummaryWall: "On air {t}",
     .liveSummaryPaused: "{t} not counted while you were offline", .liveSummaryToday: "Today so far: {t}",
     .liveSummaryLost: "Your connection dropped for too long, so the live was ended for everyone.",
+    .liveSummaryCameraOff: "The live ended because the camera was off for 2 minutes.",
     .liveSummaryPeak: "Peak viewers", .liveSummaryJoins: "Joins", .liveOk: "OK",
     .inboxFollow: "Follow", .inboxNewFollowers: "NEW FOLLOWERS", .inboxSystem: "SYSTEM",
     .inboxVideoRestrictedTitle: "Video restricted",

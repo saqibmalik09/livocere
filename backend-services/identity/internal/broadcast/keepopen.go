@@ -278,7 +278,12 @@ func (s *Service) resumeParkedHost(ctx context.Context, r *room) error {
 	if r.parked() {
 		s.unpark(r)
 	}
-	if s.lt != nil {
+	r.pmu.Lock()
+	blocked := hostTimeBlocked(r.kind, r.hostMuted, r.hostCamOff)
+	r.pmu.Unlock()
+	if blocked {
+		s.pauseHostTime(r)
+	} else if s.lt != nil {
 		if _, err := s.lt.Open(ctx, livetime.OpenInput{
 			UserID: r.host, RoomID: r.id, Role: livetime.RoleHost, Kind: r.kind, RoomStart: r.started, Now: now,
 		}, nil); err != nil {

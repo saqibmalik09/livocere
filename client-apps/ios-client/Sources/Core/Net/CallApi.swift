@@ -173,13 +173,16 @@ struct LiveTimeView: Decodable, Equatable {
     var segmentNo = 0
     var serverNowMs: Int64 = 0
     var allowanceSeconds = 30
-    private enum CodingKeys: String, CodingKey { case verifiedMs, counting, pausedMs, segmentNo, serverNowMs, allowanceSeconds }
+    /// Why counting is false: "mic", "camera", or empty (reconnect / parked).
+    var pauseReason = ""
+    private enum CodingKeys: String, CodingKey { case verifiedMs, counting, pausedMs, segmentNo, serverNowMs, allowanceSeconds, pauseReason }
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         verifiedMs = c.int64(.verifiedMs); counting = c.bool(.counting); pausedMs = c.int64(.pausedMs)
         segmentNo = Int(c.int64(.segmentNo)); serverNowMs = c.int64(.serverNowMs)
         let a = Int(c.int64(.allowanceSeconds)); allowanceSeconds = a > 0 ? a : 30
+        pauseReason = c.str(.pauseReason)
     }
 }
 
@@ -250,13 +253,16 @@ struct LiveHeartbeatData: Decodable {
     /// Host / co-host: the ledger's running figure. Nil for viewers.
     var time: LiveTimeView?
     var keepOpenRoleIds: [Int] = []
-    private enum CodingKeys: String, CodingKey { case room, live, time, keepOpenRoleIds }
+    /// Why live is false when this beat closed the room (camera_off).
+    var reason = ""
+    private enum CodingKeys: String, CodingKey { case room, live, time, keepOpenRoleIds, reason }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         room = (try? c.decodeIfPresent(LiveRoomData.self, forKey: .room)) ?? LiveRoomData()
         live = c.bool(.live)
         time = try? c.decodeIfPresent(LiveTimeView.self, forKey: .time)
         keepOpenRoleIds = ((try? c.decodeIfPresent([Int].self, forKey: .keepOpenRoleIds)) ?? []).filter { $0 > 0 }
+        reason = c.str(.reason)
     }
 }
 
@@ -447,8 +453,11 @@ struct CallApi {
 
     /// Presence + clock sync. The reply carries `live=false` once the server
     /// ended the room, and the verified-time figure for hosts and co-hosts.
-    func liveHeartbeat(_ roomId: Int64, mode: String) async -> ApiResponse<LiveHeartbeatData> {
-        await api.post("/v1/live/rooms/\(roomId)/heartbeat", body: ["mode": mode], authenticated: true, as: LiveHeartbeatData.self)
+    func liveHeartbeat(_ roomId: Int64, mode: String, muted: Bool? = nil, cameraOff: Bool? = nil) async -> ApiResponse<LiveHeartbeatData> {
+        var body: [String: Any] = ["mode": mode]
+        if let muted { body["muted"] = muted }
+        if let cameraOff { body["camera_off"] = cameraOff }
+        return await api.post("/v1/live/rooms/\(roomId)/heartbeat", body: body, authenticated: true, as: LiveHeartbeatData.self)
     }
 
     func liveOpen(limit: Int = 50) async -> ApiResponse<[LiveRoomData]> {
@@ -498,6 +507,16 @@ struct CallApi {
     /// Posts one chat line into the room. `clientId` is echoed on the reply
     /// so the sender's optimistic bubble settles; everyone else gets the line
     /// on their stream.
+    @discardableResult
+    func stageMute(_ roomId: Int64, muted: Bool) async -> ApiResponse<EmptyPayload> {
+        await api.post("/v1/live/rooms/\(roomId)/stage/mute", body: ["muted": muted], authenticated: true)
+    }
+
+    @discardableResult
+    func stageCam(_ roomId: Int64, on: Bool) async -> ApiResponse<EmptyPayload> {
+        await api.post("/v1/live/rooms/\(roomId)/stage/cam", body: ["on": on], authenticated: true)
+    }
+
     func liveChat(_ roomId: Int64, text: String, clientId: String) async -> ApiResponse<LiveChatData> {
         struct Envelope: Decodable { let message: LiveChatData }
         let r: ApiResponse<Envelope> = await api.post(

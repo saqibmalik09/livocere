@@ -444,6 +444,7 @@ private fun reasonLabel(copy: Copy, reason: String): String = when (reason) {
     "lost", "host_lost", "dropped", "lost_grace" -> copy.t(Copy.MyLiveReasonLost)
     "app_closed", "background", "battery" -> copy.t(Copy.MyLiveReasonAppClosed)
     "max_length" -> copy.t(Copy.MyLiveReasonMax)
+    "camera_off" -> copy.t(Copy.MyLiveReasonCameraOff)
     "stand", "kicked", "left", "room_ended", "moved" -> copy.t(Copy.MyLiveReasonStand)
     "mod_ended", "admin_ended", "live_restricted" -> copy.t(Copy.MyLiveReasonMod)
     else -> copy.t(Copy.MyLiveReasonOther, "r" to reason.replace('_', ' '))

@@ -292,24 +292,34 @@ internal fun FramesScreen(
         }
         val have = selectedOwned ?: return
         if (have.expired) return
-        if (have.active) {
-            catalog.items.firstOrNull { it.id == have.itemId }?.let { buying = it }
-            return
-        }
+        wearOwned(have, on = !have.active)
+    }
+
+    /** Wear [have] or take it off. Activating parks other owned items of the same slot. */
+    fun wearOwned(have: OwnedFrameData, on: Boolean) {
+        if (busy || have.expired || have.id <= 0L) return
         busy = true
-        val activatingEntrance = isOwnedEntrance(have, catalog)
-        ownedNow(owned.map { row ->
-            val sameSlot = if (activatingEntrance) {
-                isOwnedEntrance(row, catalog)
-            } else {
-                row.kind == have.kind && !isOwnedEntrance(row, catalog)
-            }
-            if (sameSlot) row.copy(active = row.id == have.id && !row.expired) else row
-        })
+        if (on) {
+            val activatingEntrance = isOwnedEntrance(have, catalog)
+            ownedNow(owned.map { row ->
+                val sameSlot = if (activatingEntrance) {
+                    isOwnedEntrance(row, catalog)
+                } else {
+                    row.kind == have.kind && !isOwnedEntrance(row, catalog)
+                }
+                if (sameSlot) row.copy(active = row.id == have.id && !row.expired) else row
+            })
+        } else {
+            ownedNow(owned.map { row -> if (row.id == have.id) row.copy(active = false) else row })
+        }
+        selectedOwned = have.copy(active = on)
         co.launch {
-            val r = Xani.frames.activate(have.id)
+            val r = if (on) Xani.frames.activate(have.id) else Xani.frames.deactivate(have.id)
             if (r.value == null) toast = r.message
-            Xani.frames.mine().value?.let { ownedNow(it) }
+            Xani.frames.mine().value?.let { list ->
+                ownedNow(list)
+                selectedOwned = list.firstOrNull { it.id == have.id } ?: selectedOwned
+            }
             StoreShelfStore.invalidate()
             busy = false
         }
@@ -532,7 +542,12 @@ internal fun FramesScreen(
                         .padding(vertical = rdp(12)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    XaniText(copy.t(Copy.StoreBuy), Type.LabelBold, color = Color(0xFF3A1218), fontSizeOverride = 15f)
+                    val cta = when {
+                        shopPick != null || ownedPick == null || ownedPick.expired -> Copy.StoreBuy
+                        ownedPick.active -> Copy.FramesDeactivate
+                        else -> Copy.FramesActivate
+                    }
+                    XaniText(copy.t(cta), Type.LabelBold, color = Color(0xFF3A1218), fontSizeOverride = 15f)
                 }
             }
         }
@@ -798,6 +813,24 @@ private fun MallOwnedCell(
             contentAlignment = Alignment.Center,
         ) {
             FramePreview(frame.kind, frame.previewKey, if (frame.expired) "" else frame.assetKey, frame.assetMime, rdp(72))
+            if (!frame.expired) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(rdp(6))
+                        .clip(RoundedCornerShape(rdp(6)))
+                        .background(if (frame.active) MallGold.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = rdp(6), vertical = rdp(2)),
+                ) {
+                    XaniText(
+                        copy.t(if (frame.active) Copy.FramesActive else Copy.StoreOwned),
+                        Type.Micro,
+                        color = if (frame.active) Color(0xFF3A1218) else Color.White.copy(alpha = 0.85f),
+                        fontSizeOverride = 8.5f,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
         XaniText(
             frame.title,

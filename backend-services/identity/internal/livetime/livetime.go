@@ -48,6 +48,7 @@ const (
 	GapNone     int16 = 0
 	GapClient   int16 = 1
 	GapPlatform int16 = 2
+	GapMedia    int16 = 3 // host mic muted (audio) or camera off (video)
 
 	// maxPendingSplits bounds the chain of gaps waiting for a tick; a client
 	// flapping faster than checkpoints land is noise past this.
@@ -73,6 +74,7 @@ const (
 	EvClockStep     int16 = 15
 	EvBackfill      int16 = 16
 	EvRoomEnded     int16 = 17
+	EvMediaOff      int16 = 18
 )
 
 // EventName is the dashboard label of an audit event.
@@ -112,6 +114,8 @@ func EventName(ev int16) string {
 		return "BACKFILL"
 	case EvRoomEnded:
 		return "ROOM_ENDED"
+	case EvMediaOff:
+		return "MEDIA_OFF"
 	}
 	return "EVENT_" + strconv.Itoa(int(ev))
 }
@@ -133,6 +137,8 @@ const (
 	ReasonDropped       = "cohost_lost"
 	ReasonRoomEnded     = "room_ended"
 	ReasonAppClosed     = "app_closed"
+	ReasonMediaOff      = "media_off"  // host mic muted (audio) or camera off (video)
+	ReasonCameraOff     = "camera_off" // video host camera off longer than the room cap
 )
 
 // ModeOf maps a room kind to the ledger mode.
@@ -203,12 +209,12 @@ type Service struct {
 
 // Metrics are process counters exposed on /metrics.
 type Metrics struct {
-	Opened, Closed, Splits, Checkpoints, CheckpointRows               atomic.Int64
-	DupRefused, ClockSteps, AggBatches, AggSegments, AggFailures      atomic.Int64
-	Findings, CloseErrors, StaleBeats                                 atomic.Int64
-	ByReason                                                          sync.Map // reason → *atomic.Int64
-	LastCheckpointInterval                                            atomic.Int64 // ms
-	AggHalted                                                         atomic.Bool
+	Opened, Closed, Splits, Checkpoints, CheckpointRows          atomic.Int64
+	DupRefused, ClockSteps, AggBatches, AggSegments, AggFailures atomic.Int64
+	Findings, CloseErrors, StaleBeats                            atomic.Int64
+	ByReason                                                     sync.Map     // reason → *atomic.Int64
+	LastCheckpointInterval                                       atomic.Int64 // ms
+	AggHalted                                                    atomic.Bool
 }
 
 func (m *Metrics) reason(r string) {
@@ -372,6 +378,10 @@ type OpenInput struct {
 	Now       time.Time
 	RequestID string
 	SeatRow   int64 // live_seat_sessions id for co-hosts
+	// GapBeforeMs / GapCause: silence before this segment that must not
+	// count (mic mute, camera off). Zero on a fresh go-live.
+	GapBeforeMs int
+	GapCause    int16
 }
 
 // Opened is the result of an open.
@@ -450,6 +460,7 @@ func (s *Service) Open(ctx context.Context, in OpenInput, also func(ctx context.
 	row := store.LiveTimeOpen{
 		UserID: in.UserID, SegmentID: s.ids(), RoomID: in.RoomID, Role: in.Role, Mode: ModeOf(in.Kind),
 		SegmentNo: 1, Ref: refOf(in.RoomID, in.Role, in.SeatRow, 1), StartedAt: in.Now, LastSeenAt: in.Now,
+		GapBeforeMs: in.GapBeforeMs, GapCause: in.GapCause,
 		AllowanceMs: int(s.Allowance(in.Role) / time.Millisecond), CalcVersion: CalcVersion,
 		InstanceID: s.instanceID, OwnerSeenAt: in.Now, RequestID: in.RequestID, SeatRow: in.SeatRow,
 	}
@@ -469,6 +480,10 @@ func (s *Service) Open(ctx context.Context, in OpenInput, also func(ctx context.
 	if moved != nil {
 		detail["from_room_id"] = moved.RoomID
 	}
+	if in.GapBeforeMs > 0 {
+		detail["gap_before_ms"] = in.GapBeforeMs
+		detail["gap_cause"] = in.GapCause
+	}
 	if err := s.audit(ctx, tx, in.RoomID, in.UserID, row.SegmentID, in.Now, ev, in.RequestID, detail); err != nil {
 		return Opened{}, err
 	}
@@ -484,6 +499,7 @@ func (s *Service) Open(ctx context.Context, in OpenInput, also func(ctx context.
 	s.dropTrackLocked(in.UserID)
 	s.putTrackLocked(&track{open: row, roomStart: in.RoomStart, roomKind: in.Kind, proof: proof{lastSeenMs: in.Now.UnixMilli()}})
 	s.mu.Unlock()
+	s.loadClosed(ctx, in.RoomID, in.UserID, in.RoomStart, in.Now)
 	s.metrics.Opened.Add(1)
 	out.SegmentID, out.SegmentNo = row.SegmentID, 1
 	return out, nil
@@ -597,8 +613,8 @@ func (s *Service) OpenInRoom(roomID int64) []store.LiveTimeOpen {
 
 // OpenView is one open segment with its running figure (admin "live now").
 type OpenView struct {
-	Open    store.LiveTimeOpen
-	Running Running
+	Open     store.LiveTimeOpen
+	Running  Running
 	LastSeen time.Time
 	Pending  int
 }
@@ -726,6 +742,13 @@ func eventFor(reason string, role int16) int16 {
 		return EvHostLost
 	case ReasonHostParked:
 		// Keep-open leave: host minutes stop; room stays open for others.
+		return EvStop
+	case ReasonMediaOff:
+		return EvMediaOff
+	case ReasonCameraOff:
+		if role == RoleCohost {
+			return EvRoomEnded
+		}
 		return EvStop
 	case ReasonMaxLength:
 		return EvMaxLength
@@ -1214,6 +1237,26 @@ func (s *Service) CloseOrphans(ctx context.Context, isOpenRoom func(roomID int64
 
 // ─── registry helpers ────────────────────────────────────────────────────────
 
+// loadClosed fills the running HUD totals from closed segments in this room
+// so a resume (unmute, camera on, unpark) does not restart the clock at 0.
+func (s *Service) loadClosed(ctx context.Context, roomID, userID int64, since, now time.Time) {
+	if s.st == nil {
+		return
+	}
+	if since.IsZero() {
+		since = now
+	}
+	ms, paused, _, err := s.st.LiveTimeClosedInRoom(ctx, roomID, userID, since)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	if t := s.byUser[userID]; t != nil && t.open.RoomID == roomID {
+		t.closedMs, t.pausedMs = ms, paused
+	}
+	s.mu.Unlock()
+}
+
 func (s *Service) putTrackLocked(t *track) {
 	s.byUser[t.open.UserID] = t
 	m := s.byRoom[t.open.RoomID]
@@ -1238,9 +1281,11 @@ func (s *Service) dropTrackLocked(userID int64) {
 	}
 }
 
-func (s *Service) stripe(userID int64) *sync.Mutex { return &s.stripes[uint64(userID)%uint64(len(s.stripes))] }
-func (s *Service) lockUser(userID int64)           { s.stripe(userID).Lock() }
-func (s *Service) unlockUser(userID int64)         { s.stripe(userID).Unlock() }
+func (s *Service) stripe(userID int64) *sync.Mutex {
+	return &s.stripes[uint64(userID)%uint64(len(s.stripes))]
+}
+func (s *Service) lockUser(userID int64)   { s.stripe(userID).Lock() }
+func (s *Service) unlockUser(userID int64) { s.stripe(userID).Unlock() }
 
 // lockUsers takes the distinct stripes of a user set in a fixed order.
 func (s *Service) lockUsers(users []int64) {

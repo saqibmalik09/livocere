@@ -243,4 +243,10 @@ class FramesApi internal constructor(private val api: ApiClient) {
         api.post("/v1/me/frames/$frameId/activate", JSONObject(), authenticated = true) {
             OwnedFrameData.from(it)
         }
+
+    /** Take an owned item off without giving it up. Still owned until expiry. */
+    suspend fun deactivate(frameId: Long): ApiResponse<OwnedFrameData> =
+        api.post("/v1/me/frames/$frameId/deactivate", JSONObject(), authenticated = true) {
+            OwnedFrameData.from(it)
+        }
 }

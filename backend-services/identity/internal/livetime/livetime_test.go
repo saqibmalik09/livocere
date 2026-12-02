@@ -277,6 +277,12 @@ func TestPresenceEndNeverInFuture(t *testing.T) {
 	}
 }
 
+func TestMediaOffEventNamed(t *testing.T) {
+	if EventName(EvMediaOff) != "MEDIA_OFF" {
+		t.Fatalf("got %q", EventName(EvMediaOff))
+	}
+}
+
 func TestCohostReasonMapping(t *testing.T) {
 	if eventFor(ReasonHostEnded, RoleCohost) != EvRoomEnded || eventFor(ReasonHostEnded, RoleHost) != EvStop {
 		t.Fatal("host_ended mapping")
@@ -287,7 +293,10 @@ func TestCohostReasonMapping(t *testing.T) {
 	if eventFor(ReasonSplit, RoleHost) != EvSplit || eventFor(ReasonMoved, RoleCohost) != EvMoved {
 		t.Fatal("split/moved mapping")
 	}
-	for ev := int16(1); ev <= EvRoomEnded; ev++ {
+	if eventFor(ReasonMediaOff, RoleHost) != EvMediaOff {
+		t.Fatal("media_off mapping")
+	}
+	for ev := int16(1); ev <= EvMediaOff; ev++ {
 		if EventName(ev) == "" || strings.HasPrefix(EventName(ev), "EVENT_") {
 			t.Fatalf("event %d unnamed", ev)
 		}

@@ -1965,10 +1965,10 @@ object LiveSession {
         } else {
             room?.setVideoEnabled(on)
         }
-        if (ui.role != LiveRole.Guest || ui.roomId == 0L) return
-        // Tell the room whose camera is on. Without this every device has to
-        // guess from the host's rule, and the guess is "all of them" — six
-        // co-hosts appear to go live the moment the host opens the door.
+        if (ui.roomId == 0L) return
+        // Tell the room whose camera is on. Hosts need this so video live-time
+        // can freeze while the camera is off. Co-hosts need it so every
+        // device draws their tile instead of guessing from the host's rule.
         val mine = session
         scope.launch {
             val r = Xani.calls.stageCam(ui.roomId, on)
@@ -2700,7 +2700,12 @@ object LiveSession {
                 delay(wait)
                 val ui = _state.value ?: return@launch
                 if (mine != session || ui.over || ui.roomId == 0L) return@launch
-                val r = Xani.calls.liveHeartbeat(ui.roomId, if (ui.role == LiveRole.Viewer) mode else "sfu")
+                val r = Xani.calls.liveHeartbeat(
+                    ui.roomId,
+                    if (ui.role == LiveRole.Viewer) mode else "sfu",
+                    muted = if (ui.role == LiveRole.Viewer) null else ui.muted,
+                    cameraOff = if (ui.role == LiveRole.Viewer) null else ui.cameraOff,
+                )
                 if (mine != session) return@launch
                 val data = r.value
                 if (r.ok || !r.isTransport) {
@@ -2717,21 +2722,26 @@ object LiveSession {
                         // otherwise keep the clock we already synced so the end card
                         // still shows how long the live ran.
                         update {
-                            it.copy(
-                                phase = LivePhase.Ended,
-                                endReason = if (it.role == LiveRole.Host) "lost" else "host_ended",
-                                summary = it.summary ?: LiveSummaryData(
-                                    roomId = it.roomId,
-                                    durationSeconds = it.elapsedSeconds().toInt(),
-                                    peakViewers = it.peakViewers.toInt(),
-                                    totalJoins = 0,
-                                    uniqueViewers = 0,
-                                    reason = if (it.role == LiveRole.Host) "lost" else "host_ended",
-                                    verifiedMs = it.verifiedMs(),
-                                    pausedMs = it.pausedMs,
-                                ),
-                                hostAway = false,
-                            )
+                            if (it.over) it else {
+                                val reason = data.reason.ifBlank {
+                                    if (it.role == LiveRole.Host) "lost" else "host_ended"
+                                }
+                                it.copy(
+                                    phase = LivePhase.Ended,
+                                    endReason = reason,
+                                    summary = it.summary ?: LiveSummaryData(
+                                        roomId = it.roomId,
+                                        durationSeconds = it.elapsedSeconds().toInt(),
+                                        peakViewers = it.peakViewers.toInt(),
+                                        totalJoins = 0,
+                                        uniqueViewers = 0,
+                                        reason = reason,
+                                        verifiedMs = it.verifiedMs(),
+                                        pausedMs = it.pausedMs,
+                                    ),
+                                    hostAway = false,
+                                )
+                            }
                         }
                         return@launch
                     }

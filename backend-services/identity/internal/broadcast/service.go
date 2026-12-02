@@ -9,7 +9,7 @@
 // number honest.
 //
 // Truth model
-//   - A room is open from Start until End / host_lost / max_length. Open rooms
+//   - A room is open from Start until End / host_lost / max_length / camera_off. Open rooms
 //     are persisted at start and reloaded at boot, so a deploy never ends a
 //     broadcast and never loses a host's listing slot.
 //   - Presence is a keepalive: hosts and viewers heartbeat; a viewer whose
@@ -70,7 +70,10 @@ const (
 	// hostAway: three missed host beats. The room stays open for the host to
 	// come back, but a card nobody can watch leaves the listing now — a
 	// killed app must not sit "live" on the front page for three minutes.
-	hostAway      = 45 * time.Second
+	hostAway = 45 * time.Second
+	// camOffMax: video host camera off this long ends the room for everyone.
+	// Audio mute does not; keep-open parked hosts are already off the seat.
+	camOffMax     = 2 * time.Minute
 	watcherTTL    = 90 * time.Second // directory subscription per list read
 	sweepEvery    = 10 * time.Second
 	flushEvery    = 20 * time.Second
@@ -310,6 +313,18 @@ type room struct {
 	// after a restart (fail closed): the host turns it on per room.
 	guestCam  bool
 	hostMuted bool
+	// hostCamOff: video host turned their own camera off. Audio ignores it.
+	// Guarded by pmu like hostMuted.
+	hostCamOff bool
+	// hostCamOffAt: unix ms when the host camera went off; 0 = on. Used to
+	// end the room after camOffMax. Independent of livetime freeze stamps.
+	hostCamOffAt atomic.Int64
+	// hostMediaOff: verified time is frozen (audio mute / video camera off).
+	// Atomic so Heartbeat can read it without pmu.
+	hostMediaOff   atomic.Bool
+	hostMediaOffAt atomic.Int64 // unix ms when media went off; 0 = not off
+	frozenVerified atomic.Int64 // HUD verified_ms while media is off
+	frozenPaused   atomic.Int64 // HUD paused_ms at the freeze (mute gap added live)
 	// likeLines: when each user last put a "sent a like" line in chat, so a
 	// burst of hearts is one line per likeLineGap, not a flood. Bounded.
 	likeLines map[int64]int64
@@ -620,6 +635,9 @@ type TimeView struct {
 	// trusting its own clock for the number.
 	ServerNowMs      int64 `json:"server_now_ms"`
 	AllowanceSeconds int   `json:"allowance_seconds"`
+	// PauseReason: why counting is false — "mic" (audio muted), "camera"
+	// (video camera off). Empty when counting, reconnecting, or parked.
+	PauseReason string `json:"pause_reason,omitempty"`
 }
 
 // StartResult is the host's publish door.
@@ -678,6 +696,9 @@ type Heartbeat struct {
 	// KeepOpenRoleIDs rides on the host's heartbeat so a dashboard role-list
 	// change shows or hides the three-dot toggle without a client restart.
 	KeepOpenRoleIDs []int16 `json:"keep_open_role_ids,omitempty"`
+	// Reason: why Live is false when this beat closed the room (camera_off).
+	// Empty when the room is live, or when it was already gone.
+	Reason string `json:"reason,omitempty"`
 }
 
 // StartInput is the host's go-live form.
@@ -931,14 +952,33 @@ func (s *Service) resumeStart(ctx context.Context, r *room) (StartResult, error)
 
 // timeView is the HUD figure for one participant in one room.
 func (s *Service) timeView(user, roomID int64, now time.Time) TimeView {
-	run := s.lt.Running(user, roomID, now)
+	r := s.get(roomID)
 	role := livetime.RoleHost
-	if r := s.get(roomID); r != nil && r.host != user {
+	if r != nil && r.host != user {
 		role = livetime.RoleCohost
 	}
+	allow := int(s.lt.Allowance(role) / time.Second)
+	if r != nil && user == r.host && r.hostMediaOff.Load() {
+		extra := int64(0)
+		if offAt := r.hostMediaOffAt.Load(); offAt > 0 {
+			extra = now.UnixMilli() - offAt
+			if extra < 0 {
+				extra = 0
+			}
+		}
+		reason := "mic"
+		if r.kind == "video" {
+			reason = "camera"
+		}
+		return TimeView{
+			VerifiedMs: r.frozenVerified.Load(), Counting: false, PausedMs: r.frozenPaused.Load() + extra,
+			ServerNowMs: now.UnixMilli(), AllowanceSeconds: allow, PauseReason: reason,
+		}
+	}
+	run := s.lt.Running(user, roomID, now)
 	return TimeView{
 		VerifiedMs: run.VerifiedMs, Counting: run.Counting, PausedMs: run.PausedMs, SegmentNo: run.SegmentNo,
-		ServerNowMs: now.UnixMilli(), AllowanceSeconds: int(s.lt.Allowance(role) / time.Second),
+		ServerNowMs: now.UnixMilli(), AllowanceSeconds: allow,
 	}
 }
 
@@ -1002,7 +1042,7 @@ func (s *Service) EvictViewerEverywhere(user int64, reason string) {
 // Heartbeat is the host's or a viewer's keepalive. It answers with the live
 // room state, so the viewer count and "still live?" ride on a request the
 // client must make anyway — no separate polling.
-func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
+func (s *Service) Heartbeat(user, roomID int64, mode string, muted, cameraOff *bool) Heartbeat {
 	r := s.get(roomID)
 	if r == nil {
 		return Heartbeat{Room: RoomView{ID: id64(roomID), Live: false}, Live: false}
@@ -1014,13 +1054,29 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 	if hosting {
 		r.hostSeen.Store(now)
 		r.dirty.Store(true)
-		// The ledger stamps the server receipt time; the HUD gets its number
-		// from the same call so the two can never drift.
-		run := s.lt.Beat(user, r.id, at)
-		tv = &TimeView{
-			VerifiedMs: run.VerifiedMs, Counting: run.Counting, PausedMs: run.PausedMs, SegmentNo: run.SegmentNo,
-			ServerNowMs: now, AllowanceSeconds: int(s.lt.Allowance(livetime.RoleHost) / time.Second),
+		if muted != nil || cameraOff != nil {
+			r.pmu.Lock()
+			if muted != nil {
+				r.hostMuted = *muted
+			}
+			if cameraOff != nil && r.kind == "video" {
+				r.applyHostCam(*cameraOff, now)
+			}
+			r.pmu.Unlock()
+			s.syncHostMediaTime(r)
 		}
+		if s.endIfCameraOffTooLong(r, now) {
+			return Heartbeat{Room: s.view(r), Live: false, Reason: livetime.ReasonCameraOff}
+		}
+		if !r.hostMediaOff.Load() {
+			run := s.lt.Beat(user, r.id, at)
+			if !run.Known {
+				s.ensureHostTimeOpen(r, at)
+				s.lt.Beat(user, r.id, at)
+			}
+		}
+		view := s.timeView(user, r.id, at)
+		tv = &view
 		// Back from a gap: tell the room the picture is coming back before
 		// anything else, then relist if the gap was long enough to delist.
 		if r.quiet.CompareAndSwap(true, false) && !r.ended.Load() {
@@ -1597,6 +1653,9 @@ func (s *Service) sweep() {
 					}
 				}
 			}
+		}
+		if s.endIfCameraOffTooLong(r, nowMs) {
+			continue
 		}
 		if nowMs-r.hostSeen.Load() > hostGrace.Milliseconds() {
 			if r.keepOpen.Load() {

@@ -278,7 +278,9 @@ func (h *handlers) liveOpen(w http.ResponseWriter, r *http.Request, p principal)
 	httpx.WriteList(w, "OK", h.live.Open(r.Context(), p.UserID, queryLimit(r, 50, 500)), "")
 }
 
-// liveHeartbeat: host or viewer keepalive. Body {"mode": "sfu"|"hls"} (viewers).
+// liveHeartbeat: host or viewer keepalive. Body {"mode": "sfu"|"hls"} (viewers);
+// hosts also send {"muted","camera_off"} so mute / camera-off can freeze
+// verified time without waiting for a separate stage call.
 // Answers with the room as it is now, so the count and "still live" ride here.
 func (h *handlers) liveHeartbeat(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
@@ -287,7 +289,9 @@ func (h *handlers) liveHeartbeat(w http.ResponseWriter, r *http.Request, p princ
 		return
 	}
 	var req struct {
-		Mode string `json:"mode"`
+		Mode      string `json:"mode"`
+		Muted     *bool  `json:"muted"`
+		CameraOff *bool  `json:"camera_off"`
 	}
 	if r.ContentLength > 0 {
 		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
@@ -295,7 +299,7 @@ func (h *handlers) liveHeartbeat(w http.ResponseWriter, r *http.Request, p princ
 			return
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", h.live.Heartbeat(p.UserID, id, req.Mode))
+	httpx.WriteJSON(w, http.StatusOK, "OK", h.live.Heartbeat(p.UserID, id, req.Mode, req.Muted, req.CameraOff))
 }
 
 func (h *handlers) liveGet(w http.ResponseWriter, r *http.Request, p principal) {
