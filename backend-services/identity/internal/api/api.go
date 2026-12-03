@@ -29,6 +29,7 @@ import (
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/paidcontact"
+	"xani.dev/identity/internal/pkrank"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/rewards"
@@ -62,6 +63,7 @@ type handlers struct {
 	creator  *creator.Service     // nil: creator-rewards routes answer 503
 	comm     *commission.Service  // nil: commission routes answer 503
 	grank    *gamerank.Service    // nil: game-ranking routes answer 503
+	pkrank   *pkrank.Service      // nil: pk-ranking routes answer 503
 	paid     *paidcontact.Service // nil: paid chat & calls routes answer 503
 	gstore   *gstore.Store
 	store    *store.Store
@@ -108,6 +110,7 @@ type Deps struct {
 	Creator     *creator.Service
 	Commission  *commission.Service
 	GameRank    *gamerank.Service
+	PkRank      *pkrank.Service
 	PaidContact *paidcontact.Service
 	Store       *store.Store
 	Hub         *live.Hub
@@ -133,6 +136,7 @@ func New(d Deps) http.Handler {
 		push:     d.Push,
 		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, creator: d.Creator, comm: d.Commission, paid: d.PaidContact,
 		grank:    d.GameRank,
+		pkrank:   d.PkRank,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
 	}
@@ -405,6 +409,10 @@ func New(d Deps) http.Handler {
 	post("/v1/live/rooms/{id}/pk/seat", typeLimit, h.authed(h.livePkSeat))
 	post("/v1/live/rooms/{id}/pk/end", typeLimit, h.authed(h.livePkEnd))
 	post("/v1/live/rooms/{id}/pk/rematch", typeLimit, h.authed(h.livePkRematch))
+	// Random PK: server-paired, fixed 5 min. Only Random PK counts for the
+	// ranking (see /v1/me/pk/rank and internal/pkrank).
+	post("/v1/live/rooms/{id}/pk/random", typeLimit, h.authed(h.livePkRandom))
+	post("/v1/live/rooms/{id}/pk/random/cancel", typeLimit, h.authed(h.livePkRandomCancel))
 	post("/v1/live/rooms/{id}/chat", typeLimit, h.authed(h.liveChat))
 	post("/v1/live/rooms/{id}/chat/react", typeLimit, h.authed(h.liveChatReact))
 	post("/v1/live/rooms/{id}/like", typeLimit, h.authed(h.liveLike))
@@ -929,6 +937,20 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/game-rank/progress", readLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankProgress)))
 	get("/v1/admin/game-rank/rewards", readLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankRewards)))
 	post("/v1/admin/game-rank/grants", loginLimit, h.authed(h.requireAnyPerm(gameRankAdmin, h.adminGameRankGrant)))
+
+	// ─── PK winning ranking (ladder on eligible Random-PK wins) ───────────────
+	get("/v1/me/pk/rank", readLimit, h.authed(h.myPkRank))
+	get("/v1/me/pk/rank/rewards", readLimit, h.authed(h.myPkRankRewards))
+	post("/v1/me/pk/rank/claim", loginLimit, h.authed(h.myPkRankClaim))
+	get("/v1/users/{id}/pk/rank/badge", readLimit, h.authed(h.userPkRankBadge))
+	pkRankAdmin := []string{permPkRank, permPkRankView, permWithdrawals, "admin.manage_settings"}
+	get("/v1/admin/pk-rank/levels", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankLevels)))
+	post("/v1/admin/pk-rank/levels", loginLimit, h.authed(h.requirePerm(permPkRank, h.adminPkRankLevelCreate)))
+	put("/v1/admin/pk-rank/levels/{id}", loginLimit, h.authed(h.requirePerm(permPkRank, h.adminPkRankLevelUpdate)))
+	del("/v1/admin/pk-rank/levels/{id}", loginLimit, h.authed(h.requirePerm(permPkRank, h.adminPkRankLevelDelete)))
+	get("/v1/admin/pk-rank/progress", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankProgress)))
+	get("/v1/admin/pk-rank/rewards", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankRewards)))
+	post("/v1/admin/pk-rank/grants", loginLimit, h.authed(h.requirePerm(permPkRank, h.adminPkRankGrant)))
 
 	// ─── paid chat & calls (sender pays receiver per message / call / minute) ──
 	get("/v1/me/paid-contact", readLimit, h.authed(h.myPaidContact))

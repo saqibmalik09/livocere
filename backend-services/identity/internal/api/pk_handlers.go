@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"xani.dev/identity/internal/broadcast"
 	"xani.dev/pkg/httpx"
 )
 
@@ -149,4 +151,45 @@ func (h *handlers) livePkRematch(w http.ResponseWriter, r *http.Request, p princ
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
+}
+
+// livePkRandom: host asks the server to pair them with a random opponent for
+// a fixed-duration PK (5 min by default). Returns the inviter's PkStart —
+// the host whose room is `left` in the resulting PkView.
+//
+// Unlike /pk/invite, there is no body: duration, pool and timeout come from
+// the dashboard (pk.random.*). The pk-rank engine is the only reader of those
+// knobs, so this handler asks it when wired, and falls back to defaults
+// otherwise.
+func (h *handlers) livePkRandom(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	deps := broadcast.PkRandomDeps{
+		DurationSec:     300,
+		PoolSize:        20,
+		CandidateTTLSec: 3,
+		PairTimeout:     60 * time.Second,
+	}
+	if h.pkrank != nil {
+		deps.DurationSec = h.pkrank.RandomDurationSec()
+		deps.PoolSize = h.pkrank.RandomPoolSize()
+		deps.CandidateTTLSec = h.pkrank.RandomCandidateTTLSec()
+		deps.PairTimeout = time.Duration(h.pkrank.RandomPairTimeoutSec()) * time.Second
+	}
+	res, err := h.live.PairRandomPk(r.Context(), p.UserID, id, deps)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Random PK matched.", res)
+}
+
+// livePkRandomCancel: the caller changed their mind; expire any pending
+// random invites they own so a candidate's "Accept" no longer binds them.
+func (h *handlers) livePkRandomCancel(w http.ResponseWriter, r *http.Request, p principal) {
+	h.live.CancelRandomPk(p.UserID)
+	httpx.WriteJSON(w, http.StatusOK, "Cancelled.", nil)
 }

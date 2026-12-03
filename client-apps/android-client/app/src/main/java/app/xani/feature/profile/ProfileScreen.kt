@@ -267,6 +267,7 @@ fun ProfileScreen(
                 fromWallet = false
                 route = ProfileRoute.Commission
             }
+            "pk_rank" -> route = ProfileRoute.PkRank
             "diamonds" -> route = ProfileRoute.Withdraw
             "help" -> {
                 helpTicketId = 0L
@@ -578,6 +579,10 @@ fun ProfileScreen(
                     route = if (fromWallet) ProfileRoute.Balance else ProfileRoute.Home
                     fromWallet = false
                 },
+            )
+            ProfileRoute.PkRank -> app.xani.feature.pkrank.PkRankScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.CoinSellers -> CoinSellersScreen(
                 copy = copy,

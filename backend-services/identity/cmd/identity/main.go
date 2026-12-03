@@ -43,6 +43,7 @@ import (
 	"xani.dev/identity/internal/migrations"
 	"xani.dev/identity/internal/notify"
 	"xani.dev/identity/internal/paidcontact"
+	"xani.dev/identity/internal/pkrank"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/refdata"
@@ -466,6 +467,18 @@ func serve() error {
 	})
 	go gameRankSvc.Run(workersCtx)
 
+	// PK winning ranking: eligible Random-PK wins → admin-configured ladder
+	// + snap-style daily streak + monthly profile badge. The engine listens
+	// for PkFinished from broadcast; wire the sink here so no PK that lands
+	// before now is counted (worker ctx + broadcast are already up).
+	pkRankSvc := pkrank.New(pkrank.Deps{
+		Store: st, IDs: ids.Next, Time: timeSvc, Settings: cache,
+		Wallets:  profiles,
+		Notifier: &rewards.HubNotifier{Store: st, Hub: hub, FCM: pushes, IDs: ids.Next},
+	})
+	liveSvc.SetPkSink(pkRankSvc)
+	go pkRankSvc.Run(workersCtx)
+
 	// Find friends: privacy-preserving contact matching (hashes only). The
 	// one-time backfill of existing accounts' own-number hashes runs in the
 	// background so phones registered before this deploy become discoverable
@@ -487,6 +500,7 @@ func serve() error {
 			Creator:        creatorSvc,
 			Commission:     commissionSvc,
 			GameRank:       gameRankSvc,
+			PkRank:         pkRankSvc,
 			PaidContact:    paidSvc,
 			Contacts:       contactsSvc,
 			Legacy:         legacySvc,

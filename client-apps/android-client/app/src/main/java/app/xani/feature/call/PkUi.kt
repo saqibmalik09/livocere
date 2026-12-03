@@ -92,6 +92,11 @@ internal fun PkInviteSheet(
     var hits by remember { mutableStateOf<List<PkHostHitData>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var sentTo by remember { mutableStateOf(0L) }
+    // Random-PK pairing: one in-flight request at a time. The request itself
+    // parks on the server until a match is found or the server-side deadline
+    // hits — a second tap would just queue a second search and burn one of
+    // the host's candidates, so the button locks while [pairing] is true.
+    var pairing by remember { mutableStateOf(false) }
 
     LaunchedEffect(query, roomId) {
         delay(280)
@@ -121,6 +126,55 @@ internal fun PkInviteSheet(
                     fontSizeOverride = 12f,
                     modifier = Modifier.padding(top = rdp(4), bottom = rdp(14)),
                 )
+
+                // Random PK: one tap, the server pairs. A friend PK (search
+                // below) can be any duration 1–60 min; a random PK is a fixed
+                // 5-minute fight because only Random PKs count for the ladder
+                // and the gates on that ladder are scored against that
+                // 5-minute window.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(rdp(16)))
+                        // Color and Brush are different overloads — pick one
+                        // Modifier.background call per branch, not one if-expression.
+                        .then(
+                            if (pairing) Modifier.background(Color.White.copy(alpha = 0.08f))
+                            else Modifier.background(Brush.linearGradient(listOf(PkGold, PkOrange))),
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(16)))
+                        .pressable(
+                            enabled = !pairing,
+                            pressedScale = 0.96f,
+                            onClick = {
+                                LiveSession.invitePkRandom(
+                                    onStart = { pairing = true },
+                                    onFinish = { pairing = false },
+                                )
+                                close()
+                            },
+                        )
+                        .padding(horizontal = rdp(14), vertical = rdp(12)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        XaniText(
+                            copy.t(if (pairing) Copy.PkRandomPairing else Copy.PkRandomCta),
+                            Type.LabelBold,
+                            color = Color.White,
+                            fontSizeOverride = 14f,
+                        )
+                        XaniText(
+                            copy.t(Copy.PkRandomHint),
+                            Type.Caption,
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSizeOverride = 11f,
+                            align = TextAlign.Center,
+                            modifier = Modifier.padding(top = rdp(2)),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(rdp(14)))
 
                 XaniText(copy.t(Copy.PkDuration), Type.LabelBold, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 11f)
                 Row(

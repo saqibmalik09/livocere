@@ -1729,6 +1729,50 @@ object LiveSession {
         }
     }
 
+    /**
+     * Random PK: one tap, the server pairs the host with an eligible
+     * opponent (first accept wins) and kicks off the fixed 5-minute fight
+     * that counts for the PK ranking ladder. The HTTP call parks until the
+     * server resolves a match or its own deadline hits, so the phone just
+     * waits for the ok/err. A cancel is wired separately to hang up the
+     * wait if the host changes their mind.
+     *
+     * The notice code [onStart] fires immediately so the UI can swap the
+     * CTA to a "pairing…" state without waiting for the whole round trip.
+     */
+    fun invitePkRandom(onStart: () -> Unit = {}, onFinish: () -> Unit = {}) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        val mine = session
+        onStart()
+        scope.launch {
+            val r = Xani.calls.pkRandom(ui.roomId)
+            if (mine != session) return@launch
+            onFinish()
+            val data = r.value
+            if (r.ok && data != null) {
+                pkDismissed = null
+                update { it.copy(pk = data.pk, pkInvite = null) }
+                openPkWatch(_state.value?.roomId ?: 0L)
+            } else if (!r.ok) {
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    fun cancelPkRandom() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L) return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.pkRandomCancel(ui.roomId)
+            if (mine != session) return@launch
+            if (!r.ok) {
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
     fun declinePkInvite() {
         val inv = _state.value?.pkInvite ?: return
         update { it.copy(pkInvite = null) }

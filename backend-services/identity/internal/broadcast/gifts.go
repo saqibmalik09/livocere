@@ -633,7 +633,8 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	// The receiver's seat box counts along (coalesced with everything else
 	// moving on the stage; a combo is one frame, not fifty).
 	s.stageCoins(r, receiver, res.Gift.TotalCoins, res.Gift.ReceiverDiamonds)
-	s.pkCoins(r, receiver, res.Gift.TotalCoins)
+	s.pkCoins(r, receiver, res.Gift.TotalCoins, res.Gift.ReceiverDiamonds)
+	s.pkSent(r, sender, res.Gift.TotalCoins)
 
 	// One publish for the whole room (and the PK partner room while a fight
 	// is on). Non-blocking; a wedged socket sheds, it never holds the reply.
@@ -742,7 +743,8 @@ func (s *Service) sendLegacyMulti(ctx context.Context, r *room, roomID, sender i
 			ev.RoomDiamonds = r.giftDiamonds.Add(res.Gift.ReceiverDiamonds)
 			r.giftCount.Add(1)
 			s.stageCoins(r, receiver, res.Gift.TotalCoins, res.Gift.ReceiverDiamonds)
-			s.pkCoins(r, receiver, res.Gift.TotalCoins)
+			s.pkCoins(r, receiver, res.Gift.TotalCoins, res.Gift.ReceiverDiamonds)
+			s.pkSent(r, sender, res.Gift.TotalCoins)
 		}
 		ev.TotalCoins += res.Gift.TotalCoins
 		ev.ReceiverDiamonds += res.Gift.ReceiverDiamonds

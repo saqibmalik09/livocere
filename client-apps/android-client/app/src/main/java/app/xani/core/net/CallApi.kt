@@ -1099,6 +1099,20 @@ class CallApi internal constructor(private val api: ApiClient) {
             authenticated = true,
         )
 
+    /**
+     * Start a Random PK: one tap, the server pairs the host with an
+     * available opponent (first accept wins) and kicks a 5-minute battle.
+     * Blocks until a match is found or the paired candidate times out,
+     * whichever comes first — the server bounds the wait so the call never
+     * hangs forever.
+     */
+    suspend fun pkRandom(roomId: Long): ApiResponse<PkStartData> =
+        api.post("/v1/live/rooms/$roomId/pk/random", JSONObject(), authenticated = true) { PkStartData.from(it) }
+
+    /** Give up waiting: expires the host's pending random invites. */
+    suspend fun pkRandomCancel(roomId: Long): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/pk/random/cancel", JSONObject(), authenticated = true)
+
     suspend fun liveHeartbeat(
         roomId: Long,
         mode: String,

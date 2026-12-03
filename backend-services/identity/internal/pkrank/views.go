@@ -1,0 +1,198 @@
+﻿package pkrank
+
+import (
+	"context"
+	"time"
+
+	"xani.dev/identity/internal/store"
+)
+
+// LevelView is one rung as the host sees it on their dashboard.
+type LevelView struct {
+	LevelID          int64  `json:"level_id,string"`
+	Level            int    `json:"level"`
+	Title            string `json:"title"`
+	WinsAtLeast      int    `json:"wins_at_least"`
+	RewardCoins      int64  `json:"reward_coins"`
+	MinReceivedCoins int64  `json:"min_received_coins"`
+	MinSentCoins     int64  `json:"min_sent_coins"`
+	ClaimRequired    bool   `json:"claim_required"`
+	Reached          bool   `json:"reached"`
+	// RewardStatus is this host's grant for the rung: "" (not granted),
+	// claimable, claimed, paid or expired.
+	RewardStatus string `json:"reward_status,omitempty"`
+}
+
+// StreakView: the snap-style daily streak plus monthly / lifetime counters
+// shown on the rank screen and the public profile badge. Separate from
+// Standing so a client can read "where I am on the ladder" and "how my
+// streak is doing" as two clean sub-objects.
+type StreakView struct {
+	StreakDays     int   `json:"streak_days"`
+	BestStreakDays int   `json:"best_streak_days"`
+	LastWinDayMs   int64 `json:"last_win_day_ms,omitempty"`
+	MonthlyWins    int   `json:"monthly_wins"`
+	MonthlyMonthMs int64 `json:"monthly_month_ms,omitempty"`
+	LifetimeWins   int   `json:"lifetime_wins"`
+	RewardsTotal   int64 `json:"rewards_total"`
+}
+
+// Overview is the whole PK ranking surface in one read.
+type Overview struct {
+	// Enabled is false when an operator turned the PK ladder off; the client
+	// uses it to render a soft-degraded "ladder paused" state rather than a
+	// 503, so the streak chip on a profile still shows.
+	Enabled bool `json:"enabled"`
+	// Config echo so the client can draw thresholds without a second read.
+	RandomDurationSec int                  `json:"random_duration_sec"`
+	Standing          Standing             `json:"standing"`
+	Streak            StreakView           `json:"streak"`
+	Levels            []LevelView          `json:"levels"`
+	// Claimables are rewards whose stage carried `claim_required = true` and
+	// which are still open; the client renders a Claim button when this is
+	// non-empty. ClaimableCoins is the sum for a one-tap claim-all UI.
+	Claimables     []store.PkRankReward `json:"claimables"`
+	ClaimableCoins int64                `json:"claimable_coins"`
+}
+
+// Overview reads one host's standing. Grades them in passing (throttled), so
+// opening the dashboard also lands any missed rung on the on-demand path.
+func (s *Service) Overview(ctx context.Context, userID int64) (Overview, error) {
+	ladder, err := s.Ladder(ctx)
+	if err != nil {
+		return Overview{}, err
+	}
+	// No ladder configured: still answer with the projection so the profile
+	// chip can show streak / monthly without 503.
+	byLevel := map[int64]store.PkRankReward{}
+	if len(ladder) > 0 {
+		s.MaybeEvaluate(ctx, userID)
+		grants, err := s.st.ListPkRankRewards(ctx, store.PkRankRewardQuery{
+			UserID: userID, Source: store.PkRankSourceLevel, Limit: maxLevels,
+		})
+		if err != nil {
+			return Overview{}, err
+		}
+		byLevel = make(map[int64]store.PkRankReward, len(grants))
+		for _, g := range grants {
+			byLevel[g.LevelID] = g
+		}
+	}
+	proj, err := s.st.GetPkStreak(ctx, userID)
+	if err != nil {
+		return Overview{}, err
+	}
+	out := Overview{
+		Enabled:           s.Enabled(),
+		RandomDurationSec: s.RandomDurationSec(),
+		Standing:          StandingOf(ladder, proj.LifetimeWins),
+		Streak: StreakView{
+			StreakDays:     proj.StreakDays,
+			BestStreakDays: proj.BestStreakDays,
+			MonthlyWins:    proj.MonthlyWins,
+			LifetimeWins:   proj.LifetimeWins,
+			RewardsTotal:   proj.RewardsTotal,
+		},
+		Levels: make([]LevelView, 0, len(ladder)),
+	}
+	if proj.LastWinDay != nil {
+		out.Streak.LastWinDayMs = proj.LastWinDay.UnixMilli()
+	}
+	if proj.MonthlyMonth != nil {
+		out.Streak.MonthlyMonthMs = proj.MonthlyMonth.UnixMilli()
+	}
+	for i, l := range ladder {
+		v := LevelView{
+			LevelID: l.ID, Level: i + 1, Title: l.Title,
+			WinsAtLeast: l.WinsAtLeast, RewardCoins: l.RewardCoins,
+			MinReceivedCoins: l.MinReceivedCoins, MinSentCoins: l.MinSentCoins,
+			ClaimRequired: l.ClaimRequired,
+			Reached:       proj.LifetimeWins >= l.WinsAtLeast,
+		}
+		if g, ok := byLevel[l.ID]; ok {
+			v.RewardStatus = g.Status
+			v.RewardCoins = g.Amount
+		}
+		out.Levels = append(out.Levels, v)
+	}
+	open, err := s.st.ListPkRankRewards(ctx, store.PkRankRewardQuery{
+		UserID: userID, Status: store.PkRankClaimable, Limit: 100,
+	})
+	if err != nil {
+		return Overview{}, err
+	}
+	out.Claimables = open
+	for _, r := range open {
+		out.ClaimableCoins += r.Amount
+	}
+	return out, nil
+}
+
+// Badge is the compact streak + monthly projection shown on a public
+// profile. One read, no join; the ladder is not consulted so a host with
+// no configured ladder still shows a streak.
+type Badge struct {
+	UserID         int64  `json:"user_id,string"`
+	StreakDays     int    `json:"streak_days"`
+	BestStreakDays int    `json:"best_streak_days"`
+	MonthlyWins    int    `json:"monthly_wins"`
+	LifetimeWins   int    `json:"lifetime_wins"`
+	MonthlyMonthMs int64  `json:"monthly_month_ms,omitempty"`
+}
+
+// Badge for a user's profile view.
+func (s *Service) Badge(ctx context.Context, userID int64) (Badge, error) {
+	proj, err := s.st.GetPkStreak(ctx, userID)
+	if err != nil {
+		return Badge{}, err
+	}
+	b := Badge{
+		UserID: userID, StreakDays: proj.StreakDays, BestStreakDays: proj.BestStreakDays,
+		MonthlyWins: proj.MonthlyWins, LifetimeWins: proj.LifetimeWins,
+	}
+	if proj.MonthlyMonth != nil {
+		b.MonthlyMonthMs = proj.MonthlyMonth.UnixMilli()
+	}
+	return b, nil
+}
+
+// ProgressPage is a console page of hosts by lifetime wins.
+type ProgressPage struct {
+	Rows     []ProgressRow `json:"rows"`
+	NextWins int           `json:"next_wins,omitempty"`
+	NextUser int64         `json:"next_user,string,omitempty"`
+}
+
+// ProgressRow is one host in the console table.
+type ProgressRow struct {
+	store.PkStreakRow
+	Live Standing `json:"live"`
+}
+
+// Progress pages hosts, biggest wins first; standing is live.
+func (s *Service) Progress(ctx context.Context, q store.PkStreakQuery) (ProgressPage, error) {
+	ladder, err := s.Ladder(ctx)
+	if err != nil {
+		return ProgressPage{}, err
+	}
+	rows, err := s.st.ListPkStreaks(ctx, q)
+	if err != nil {
+		return ProgressPage{}, err
+	}
+	out := ProgressPage{Rows: make([]ProgressRow, 0, len(rows))}
+	for _, r := range rows {
+		out.Rows = append(out.Rows, ProgressRow{
+			PkStreakRow: r,
+			Live:        StandingOf(ladder, r.LifetimeWins),
+		})
+	}
+	if len(rows) == q.Limit && q.Limit > 0 {
+		last := rows[len(rows)-1]
+		out.NextWins, out.NextUser = last.LifetimeWins, last.UserID
+	}
+	return out, nil
+}
+
+// touch a compile-time use of time to keep gofmt / vet happy when evaluate.go
+// shrinks (defensive â€” the record path uses time directly).
+var _ = time.Now

@@ -283,18 +283,6 @@ internal fun FramesScreen(
     val previewMime = if (previewIsEntrance || cpPreview) "" else selectedShop?.assetMime ?: selectedOwned?.assetMime.orEmpty()
     val previewStill = if (previewIsEntrance || cpPreview) "" else selectedShop?.previewKey ?: selectedOwned?.previewKey.orEmpty()
 
-    fun buySelected() {
-        if (busy) return
-        val shop = selectedShop
-        if (shop != null) {
-            buying = shop
-            return
-        }
-        val have = selectedOwned ?: return
-        if (have.expired) return
-        wearOwned(have, on = !have.active)
-    }
-
     /** Wear [have] or take it off. Activating parks other owned items of the same slot. */
     fun wearOwned(have: OwnedFrameData, on: Boolean) {
         if (busy || have.expired || have.id <= 0L) return
@@ -323,6 +311,18 @@ internal fun FramesScreen(
             StoreShelfStore.invalidate()
             busy = false
         }
+    }
+
+    fun buySelected() {
+        if (busy) return
+        val shop = selectedShop
+        if (shop != null) {
+            buying = shop
+            return
+        }
+        val have = selectedOwned ?: return
+        if (have.expired) return
+        wearOwned(have, on = !have.active)
     }
 
     Box(Modifier.fillMaxSize().background(MallBg)) {

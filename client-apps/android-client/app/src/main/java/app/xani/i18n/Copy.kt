@@ -853,6 +853,33 @@ class Copy(private val lang: String) {
         const val PkLoseTag = "pk.lose_tag"
         const val PkConnecting = "pk.connecting"
         const val PkHostLeft = "pk.host_left"
+        const val PkRandomCta = "pk.random_cta"
+        const val PkRandomPairing = "pk.random_pairing"
+        const val PkRandomHint = "pk.random_hint"
+        const val PkRankTitle = "pk.rank_title"
+        const val PkRankIntro = "pk.rank_intro"
+        const val PkRankStage = "pk.rank_stage"
+        const val PkRankBelowStage = "pk.rank_below_stage"
+        const val PkRankTopStage = "pk.rank_top_stage"
+        const val PkRankRemaining = "pk.rank_remaining"
+        const val PkRankWinsLabel = "pk.rank_wins_label"
+        const val PkRankStreakLabel = "pk.rank_streak_label"
+        const val PkRankMonthlyLabel = "pk.rank_monthly_label"
+        const val PkRankClaimCta = "pk.rank_claim_cta"
+        const val PkRankClaimedToast = "pk.rank_claimed_toast"
+        const val PkRankRulesTitle = "pk.rank_rules_title"
+        const val PkRankRuleRandom = "pk.rank_rule_random"
+        const val PkRankRuleDuration = "pk.rank_rule_duration"
+        const val PkRankRuleWin = "pk.rank_rule_win"
+        const val PkRankRuleGifts = "pk.rank_rule_gifts"
+        const val PkRankRuleStreak = "pk.rank_rule_streak"
+        const val PkRankBadgeStreak = "pk.rank_badge_streak"
+        const val PkRankBadgeMonth = "pk.rank_badge_month"
+        const val PkRankLadderTitle = "pk.rank_ladder_title"
+        const val PkRankStageDone = "pk.rank_stage_done"
+        const val PkRankStageActive = "pk.rank_stage_active"
+        const val PkRankStageLocked = "pk.rank_stage_locked"
+        const val PkRankRewardCoins = "pk.rank_reward_coins"
         const val LiveWatchEndedTitle = "live.watch_ended_title"
         const val LiveWatchEndedDuration = "live.watch_ended_duration"
         const val GamesTitle = "games.title"
@@ -2605,6 +2632,33 @@ private val En = mapOf(
     Copy.PkLoseTag to "LOSE",
     Copy.PkConnecting to "Connecting…",
     Copy.PkHostLeft to "Left the PK",
+    Copy.PkRandomCta to "Random PK — one tap to fight",
+    Copy.PkRandomPairing to "Finding an opponent…",
+    Copy.PkRandomHint to "Fixed 5-minute fight · counts for your PK rank",
+    Copy.PkRankTitle to "PK Ranking",
+    Copy.PkRankIntro to "Climb the ladder by winning Random PKs. Only wins count — a loss or draw never resets your progress.",
+    Copy.PkRankStage to "Stage {n} · {title}",
+    Copy.PkRankBelowStage to "Below Stage 1 · {wins} wins",
+    Copy.PkRankTopStage to "Top stage reached",
+    Copy.PkRankRemaining to "{n} more wins for Stage {next}",
+    Copy.PkRankWinsLabel to "Lifetime wins",
+    Copy.PkRankStreakLabel to "Daily streak",
+    Copy.PkRankMonthlyLabel to "This month",
+    Copy.PkRankClaimCta to "Claim {n} coins",
+    Copy.PkRankClaimedToast to "{n} coins credited to your wallet",
+    Copy.PkRankRulesTitle to "How you earn",
+    Copy.PkRankRuleRandom to "Only Random PK counts (not Friend PK)",
+    Copy.PkRankRuleDuration to "Fight has to run the full 5 minutes",
+    Copy.PkRankRuleWin to "You have to win — a loss or draw doesn't count",
+    Copy.PkRankRuleGifts to "Each stage has its own gift gates (received / sent)",
+    Copy.PkRankRuleStreak to "Streak breaks on a loss or on a day with no counted win",
+    Copy.PkRankBadgeStreak to "{n}d streak",
+    Copy.PkRankBadgeMonth to "{n} PK wins this month",
+    Copy.PkRankLadderTitle to "Stages",
+    Copy.PkRankStageDone to "Done",
+    Copy.PkRankStageActive to "In progress",
+    Copy.PkRankStageLocked to "Locked",
+    Copy.PkRankRewardCoins to "{n} coins",
     Copy.LiveWatchEndedTitle to "This live has ended",
     Copy.LiveWatchEndedDuration to "Was live for",
     Copy.GamesTitle to "Games",

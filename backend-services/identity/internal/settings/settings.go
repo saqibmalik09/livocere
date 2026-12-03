@@ -125,6 +125,14 @@ const (
 	KeyFaceMaxPerHour         = "face.max_attempts_per_hour"
 	KeyFaceMaxPerDay          = "face.max_attempts_per_day"
 	KeyFaceChallengeTTLSecs   = "face.challenge_ttl_secs"
+
+	// PK winning ranking + Random PK (see internal/pkrank). Defaults are
+	// seeded by 00104_pk_rank.sql; admins can override each from the dashboard.
+	KeyPkRankEnabled          = "pk.rank.enabled"
+	KeyPkRandomDurationSec    = "pk.random.duration_sec"
+	KeyPkRandomPairTimeoutSec = "pk.random.pair_timeout_sec"
+	KeyPkRandomPoolSize       = "pk.random.pool_size"
+	KeyPkRandomCandTTLSec     = "pk.random.candidate_ttl_sec"
 )
 
 const refreshEvery = 30 * time.Second

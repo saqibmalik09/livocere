@@ -213,6 +213,10 @@ type Service struct {
 	gifting   *gifting.Service
 	// pk: open battles and pending invites (see pk.go).
 	pk *pkState
+	// pkSink: optional reward engine hook — called when a PK round ends.
+	// Set once at boot via SetPkSink; nil means the broadcast layer runs
+	// standalone (no ranking / rewards).
+	pkSink PkSink
 
 	stop    chan struct{}
 	stopped chan struct{}

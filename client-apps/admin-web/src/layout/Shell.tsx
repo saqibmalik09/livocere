@@ -112,6 +112,15 @@ const NAV: NavEntry[] = [
     anyOf: ['gamerank.manage', 'gamerank.view', 'admin.manage_settings'],
   },
   {
+    // PK ranking is Random-PK specific and has its own ledger surface: give
+    // it its own sidebar entry rather than nest under game-ranking to keep
+    // the shortcut one click away.
+    kind: 'link',
+    to: '/pk-ranking',
+    label: 'PK ranking',
+    anyOf: ['pkrank.manage', 'pkrank.view', 'admin.manage_settings'],
+  },
+  {
     kind: 'group',
     id: 'payouts',
     label: 'Money',

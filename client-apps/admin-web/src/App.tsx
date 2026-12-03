@@ -134,6 +134,7 @@ const SettingsPaidContactPage = lazy(() =>
   import('./pages/SettingsPaidContact').then((m) => ({ default: m.SettingsPaidContactPage })),
 )
 const GameRankingPage = lazy(() => import('./pages/GameRanking').then((m) => ({ default: m.GameRankingPage })))
+const PkRankingPage = lazy(() => import('./pages/PkRanking').then((m) => ({ default: m.PkRankingPage })))
 const UserLedgerPage = lazy(() => import('./pages/UserLedger').then((m) => ({ default: m.UserLedgerPage })))
 const UserPermissionsPage = lazy(() =>
   import('./pages/UserPermissions').then((m) => ({ default: m.UserPermissionsPage })),
@@ -538,6 +539,14 @@ function AppRoutes() {
             element={
               <RequirePerm anyOf={['gamerank.manage', 'gamerank.view', 'admin.manage_settings']}>
                 <GameRankingPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="pk-ranking"
+            element={
+              <RequirePerm anyOf={['pkrank.manage', 'pkrank.view', 'admin.manage_settings']}>
+                <PkRankingPage />
               </RequirePerm>
             }
           />

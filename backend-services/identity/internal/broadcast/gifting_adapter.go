@@ -238,7 +238,8 @@ func (s *Service) sendEngineOne(ctx context.Context, r *room, roomID, sender, re
 	r.giftCount.Add(1)
 	r.dirty.Store(true)
 	s.stageCoins(r, receiver, f.TotalCoins, f.ReceiverDiamonds)
-	s.pkCoins(r, receiver, f.TotalCoins)
+	s.pkCoins(r, receiver, f.TotalCoins, f.ReceiverDiamonds)
+	s.pkSent(r, sender, f.TotalCoins)
 	ev.ReceiverLiveCoins = s.receiverLiveCoins(r, receiver)
 
 	if s.wallets != nil {

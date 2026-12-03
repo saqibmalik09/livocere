@@ -61,8 +61,21 @@ type pkBattle struct {
 	leftHost  int64
 	rightHost int64
 
-	leftScore  atomic.Int64
-	rightScore atomic.Int64
+	// random = true for a server-paired PK (PairRandomPk); false for a host
+	// → host invite. Only random rounds feed the PK winning ranking.
+	random bool
+
+	// Received counters are the PK scoreboard: coins landing on each side.
+	// *Diamonds are what the host keeps after the gift split; the pk-rank
+	// engine uses them as the "net receive" signal. *SentCoins is the total
+	// coin value sent from each side's own audience (both inside and PK
+	// across), used as an optional secondary eligibility gate.
+	leftScore              atomic.Int64 // = leftReceivedCoins (kept for API compat)
+	rightScore             atomic.Int64 // = rightReceivedCoins
+	leftReceivedDiamonds   atomic.Int64
+	rightReceivedDiamonds  atomic.Int64
+	leftSentCoins          atomic.Int64
+	rightSentCoins         atomic.Int64
 
 	mu           sync.Mutex
 	round        int64 // bumps on every (re)start; timers carry the round they belong to
@@ -89,6 +102,19 @@ type pendingPk struct {
 	toRoom   int64
 	duration int
 	at       time.Time
+	// random: the invite came from PairRandomPk. On accept the resulting
+	// pkBattle inherits this flag so the pk-rank engine knows to score it.
+	random bool
+	// pair: present for a random invite so PairRandomPk's caller is told
+	// whether a candidate accepted or the pool drained.
+	pair chan pkPairResult
+}
+
+// pkPairResult is handed back to the random caller when a candidate replies.
+type pkPairResult struct {
+	accepted bool
+	start    PkStart
+	err      error
 }
 
 // pkState is the service-wide PK registry: open battles and pending invites.
@@ -322,6 +348,173 @@ func (s *Service) CancelPkInvite(host, roomID, inviteID int64) {
 	}
 }
 
+// ─── random pairing ──────────────────────────────────────────────────────────
+
+// PkRandomDeps are the knobs PairRandomPk reads from the pk-rank service.
+// Passed in so broadcast stays free of a pkrank import (circular dep).
+type PkRandomDeps struct {
+	DurationSec      int           // exact duration (300 by default)
+	PoolSize         int           // candidates to consider per call
+	CandidateTTLSec  int           // seconds to wait on each candidate before moving on
+	PairTimeout      time.Duration // overall deadline for the caller
+}
+
+// PairRandomPk opens a fresh Random PK for the caller. It samples eligible
+// public video hosts (SearchPkHosts, minus busies), fans invites one-by-one,
+// and returns the first accepter's PkStart. Decline/timeout moves to the
+// next candidate; pool drain or deadline returns 409 no_match.
+//
+// This is a server-paired, 5-minute fight. The resulting pkBattle is marked
+// random = true so the pk-rank engine scores it. Friend PK (InvitePk) is
+// untouched.
+func (s *Service) PairRandomPk(ctx context.Context, host, roomID int64, deps PkRandomDeps) (PkStart, error) {
+	if deps.DurationSec <= 0 {
+		deps.DurationSec = 300
+	}
+	if deps.PoolSize <= 0 {
+		deps.PoolSize = 20
+	}
+	if deps.CandidateTTLSec <= 0 {
+		deps.CandidateTTLSec = 3
+	}
+	if deps.PairTimeout <= 0 {
+		deps.PairTimeout = 60 * time.Second
+	}
+
+	r := s.get(roomID)
+	if r == nil {
+		return PkStart{}, errGone()
+	}
+	if r.host != host {
+		return PkStart{}, httpx.E(http.StatusForbidden, "not_host", "Only the host can start a PK.")
+	}
+	if r.kind != "video" {
+		return PkStart{}, httpx.E(http.StatusBadRequest, "video_only", "PK battles are for video lives.")
+	}
+	if r.pk.Load() != nil {
+		return PkStart{}, httpx.E(http.StatusConflict, "in_pk", "You are already in a PK battle.")
+	}
+	if !s.chatTries.Allow(id64(host) + ":pkr") {
+		return PkStart{}, httpx.E(http.StatusTooManyRequests, "slow_down", "Please wait a moment.")
+	}
+
+	hits, err := s.SearchPkHosts(host, roomID, "", deps.PoolSize)
+	if err != nil {
+		return PkStart{}, err
+	}
+	if len(hits) == 0 {
+		return PkStart{}, httpx.E(http.StatusConflict, "no_match", "No opponents available right now. Try again in a moment.")
+	}
+	// Shuffle: viewers-first ordering from SearchPkHosts is good for a pool
+	// but we want fairness across the pool over many calls.
+	for i := len(hits) - 1; i > 0; i-- {
+		j := int(time.Now().UnixNano() % int64(i+1))
+		hits[i], hits[j] = hits[j], hits[i]
+	}
+
+	deadline, cancel := context.WithTimeout(ctx, deps.PairTimeout)
+	defer cancel()
+
+	for _, hit := range hits {
+		toHost := hit.Host.id64OrZero()
+		if toHost == 0 || toHost == host {
+			continue
+		}
+		them := s.roomByHost(toHost)
+		if them == nil || them.kind != "video" || them.ended.Load() {
+			continue
+		}
+		if them.pk.Load() != nil {
+			continue
+		}
+		blocked, err := s.st.Blocked(deadline, host, toHost)
+		if err != nil || blocked {
+			continue
+		}
+
+		now := time.Now()
+		pair := make(chan pkPairResult, 1)
+		inv := &pendingPk{
+			id: s.ids(), fromRoom: r.id, fromHost: host,
+			toHost: toHost, toRoom: them.id,
+			duration: deps.DurationSec, at: now,
+			random: true, pair: pair,
+		}
+		var replaced *pendingPk
+		s.pk.mu.Lock()
+		if prevID, ok := s.pk.byHost[toHost]; ok {
+			replaced = s.pk.pending[prevID]
+			delete(s.pk.pending, prevID)
+		}
+		s.pk.pending[inv.id] = inv
+		s.pk.byHost[toHost] = inv.id
+		s.pk.mu.Unlock()
+		if replaced != nil && replaced.fromHost != host {
+			s.pkInviteOp(replaced.fromHost, replaced.id, "expired")
+		}
+
+		view := PkInviteView{
+			ID: id64(inv.id), FromRoomID: id64(r.id), FromHost: r.hostBrief(),
+			DurationSec: deps.DurationSec, AtMs: now.UnixMilli(),
+			ExpiresAtMs: now.Add(time.Duration(deps.CandidateTTLSec) * time.Second).UnixMilli(),
+		}
+		s.hub.Publish(toHost, live.Event{Kind: KindPkInvite, Rev: now.UnixMilli(), Data: view})
+
+		candCtx, candCancel := context.WithTimeout(deadline, time.Duration(deps.CandidateTTLSec)*time.Second)
+		select {
+		case res := <-pair:
+			candCancel()
+			if res.accepted {
+				return res.start, nil
+			}
+		case <-candCtx.Done():
+			candCancel()
+			// Candidate did not reply in time: withdraw the invite and move on.
+			s.expireInvite(inv.id)
+		case <-deadline.Done():
+			candCancel()
+			s.expireInvite(inv.id)
+			return PkStart{}, httpx.E(http.StatusConflict, "no_match", "No opponent accepted in time. Try again.")
+		}
+		// Loop to the next candidate.
+	}
+	return PkStart{}, httpx.E(http.StatusConflict, "no_match", "No opponents accepted. Try again.")
+}
+
+// CancelRandomPk cancels an in-flight PairRandomPk request this host owns
+// (best-effort: closes the oldest pending random invite the host owns, which
+// also wakes the waiting pair channel via expireInvite).
+func (s *Service) CancelRandomPk(host int64) {
+	s.pk.mu.Lock()
+	var ids []int64
+	for id, p := range s.pk.pending {
+		if p.fromHost == host && p.random {
+			ids = append(ids, id)
+		}
+	}
+	s.pk.mu.Unlock()
+	for _, id := range ids {
+		s.expireInvite(id)
+	}
+}
+
+// id64OrZero parses HostBrief.ID (always the decimal string of the user id)
+// without allocating. Zero on parse failure.
+func (h HostBrief) id64OrZero() int64 {
+	if h.ID == "" {
+		return 0
+	}
+	var n int64
+	for i := 0; i < len(h.ID); i++ {
+		c := h.ID[i]
+		if c < '0' || c > '9' {
+			return 0
+		}
+		n = n*10 + int64(c-'0')
+	}
+	return n
+}
+
 // DeclinePk refuses an invite.
 func (s *Service) DeclinePk(user, inviteID int64) error {
 	inv, ok := s.pk.take(inviteID, func(p *pendingPk) bool { return p.toHost == user })
@@ -353,8 +546,12 @@ func (s *Service) AcceptPk(ctx context.Context, user, inviteID int64) (PkStart, 
 	b := &pkBattle{
 		id: s.ids(), left: left.id, right: right.id,
 		leftHost: left.host, rightHost: right.host,
-		round: 1, phase: pkFighting, duration: inv.duration,
-		started: now, endsAt: now.Add(time.Duration(inv.duration) * time.Second),
+		random:   inv.random,
+		round:    1,
+		phase:    pkFighting,
+		duration: inv.duration,
+		started:  now,
+		endsAt:   now.Add(time.Duration(inv.duration) * time.Second),
 	}
 	// Attach atomically: two accepts racing for the same room cannot both win.
 	if !left.pk.CompareAndSwap(nil, b) {
@@ -381,8 +578,18 @@ func (s *Service) AcceptPk(ctx context.Context, user, inviteID int64) (PkStart, 
 	}
 
 	snap := s.kickoffPk(b, left, right, leftSFU, rightSFU, now)
+	accepterStart := PkStart{Pk: snap, SFU: rightSFU}
+	// Random pairing: the caller is waiting for a result. Hand them the
+	// inviter's PkStart (left side, which is the caller) so they can wire
+	// their own cross-publish seat.
+	if inv.pair != nil {
+		select {
+		case inv.pair <- pkPairResult{accepted: true, start: PkStart{Pk: snap, SFU: leftSFU}}:
+		default: // caller gave up (timeout / cancel): nothing to do
+		}
+	}
 	// Accepter's reply carries their cross-publish seat.
-	return PkStart{Pk: snap, SFU: rightSFU}, nil
+	return accepterStart, nil
 }
 
 // kickoffPk publishes the opening frame of a round to both rooms, the
@@ -557,6 +764,10 @@ func (s *Service) restartPk(b *pkBattle, duration int) {
 	b.mu.Unlock()
 	b.leftScore.Store(0)
 	b.rightScore.Store(0)
+	b.leftReceivedDiamonds.Store(0)
+	b.rightReceivedDiamonds.Store(0)
+	b.leftSentCoins.Store(0)
+	b.rightSentCoins.Store(0)
 
 	// Fresh seats: the hosts' first tokens may be near expiry after a long
 	// fight, and a host who dropped the cross-publish rejoins on this frame.
@@ -601,12 +812,81 @@ func (s *Service) finishPk(b *pkBattle, round int64) {
 	default:
 		b.winner = 0
 	}
+	// Snapshot the fields the PK sink needs BEFORE releasing b.mu so a
+	// concurrent restartPk cannot zero them underneath us.
+	started, dur := b.started, b.duration
+	winnerSide := 0
+	switch b.winner {
+	case b.leftHost:
+		winnerSide = 1
+	case b.rightHost:
+		winnerSide = 2
+	}
+	outcome := PkOutcome{
+		PkID:        b.id,
+		Round:       int(round),
+		Random:      b.random,
+		StartedAt:   started,
+		EndedAt:     time.Now(),
+		DurationSec: dur,
+		LeftRoomID:  b.left,
+		RightRoomID: b.right,
+		LeftHost:    b.leftHost,
+		RightHost:   b.rightHost,
+		LeftReceivedCoins:     ls,
+		RightReceivedCoins:    rs,
+		LeftReceivedDiamonds:  b.leftReceivedDiamonds.Load(),
+		RightReceivedDiamonds: b.rightReceivedDiamonds.Load(),
+		LeftSentCoins:         b.leftSentCoins.Load(),
+		RightSentCoins:        b.rightSentCoins.Load(),
+		Winner:                winnerSide,
+	}
 	b.phase = pkResult
 	b.resultUntil = time.Now().Add(pkResultHold)
 	b.mu.Unlock()
 	s.pushPk(b, true)
+	// Hand off to the pk-rank engine (nil-safe; never blocks the timer).
+	if s.pkSink != nil {
+		s.pkSink.PkFinished(context.Background(), outcome)
+	}
 	time.AfterFunc(pkResultHold, func() { s.expireResult(b, round) })
 }
+
+// PkSink receives a PkOutcome when a PK round finishes. Installed by the
+// pk-rank engine via SetPkSink. Nil means no reward engine wired in.
+type PkSink interface {
+	PkFinished(ctx context.Context, outcome PkOutcome)
+}
+
+// PkOutcome is the snapshot finishPk sends to the sink. The pk-rank engine
+// decides what to record from it.
+type PkOutcome struct {
+	PkID        int64
+	Round       int
+	Random      bool
+	StartedAt   time.Time
+	EndedAt     time.Time
+	DurationSec int
+
+	LeftRoomID  int64
+	RightRoomID int64
+	LeftHost    int64
+	RightHost   int64
+
+	LeftReceivedCoins     int64
+	RightReceivedCoins    int64
+	LeftReceivedDiamonds  int64
+	RightReceivedDiamonds int64
+	LeftSentCoins         int64
+	RightSentCoins        int64
+
+	// Winner: 1 = left, 2 = right, 0 = draw.
+	Winner int
+}
+
+// SetPkSink installs a sink for PK finish events (thread-safe; hot path uses
+// a plain field read because the sink is set once at boot before any PK runs).
+func (s *Service) SetPkSink(sink PkSink) { s.pkSink = sink }
 
 // expireResult closes the battle when the result window of `round` passes
 // without a rematch (a rematch moved the round on, so this does nothing).
@@ -666,8 +946,12 @@ func pkHostOf(r *room, user int64) bool {
 	return b != nil && (user == b.leftHost || user == b.rightHost)
 }
 
-// pkCoins credits a gift to the receiver's PK score when they are a side host.
-func (s *Service) pkCoins(r *room, receiver, coins int64) {
+// pkCoins credits a gift to the receiver's PK score when they are a side
+// host. `coins` is the gross coin value spent (pkBattle.*Score == what the
+// scoreboard shows), `diamonds` is what the receiver actually keeps after
+// the gift split (the pk-rank engine's "net receive" signal). Callers pass
+// 0 for diamonds when the gift split is not computed (legacy SendGift path).
+func (s *Service) pkCoins(r *room, receiver, coins, diamonds int64) {
 	b := r.pk.Load()
 	if b == nil || coins <= 0 {
 		return
@@ -681,12 +965,43 @@ func (s *Service) pkCoins(r *room, receiver, coins int64) {
 	switch receiver {
 	case b.leftHost:
 		b.leftScore.Add(coins)
+		if diamonds > 0 {
+			b.leftReceivedDiamonds.Add(diamonds)
+		}
 	case b.rightHost:
 		b.rightScore.Add(coins)
+		if diamonds > 0 {
+			b.rightReceivedDiamonds.Add(diamonds)
+		}
 	default:
 		return
 	}
 	s.pushPk(b, false)
+}
+
+// pkSent accumulates the gross coin value spent by a sender who is inside a
+// PK room, per side. Used by pk-rank as an optional "total sent" gate; does
+// not touch the scoreboard. Non-blocking.
+func (s *Service) pkSent(r *room, sender, coins int64) {
+	if sender == 0 || coins <= 0 {
+		return
+	}
+	b := r.pk.Load()
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	fighting := b.phase == pkFighting
+	b.mu.Unlock()
+	if !fighting {
+		return
+	}
+	switch r.id {
+	case b.left:
+		b.leftSentCoins.Add(coins)
+	case b.right:
+		b.rightSentCoins.Add(coins)
+	}
 }
 
 // pushPk publishes the snapshot to both rooms. Forced frames (phase changes)

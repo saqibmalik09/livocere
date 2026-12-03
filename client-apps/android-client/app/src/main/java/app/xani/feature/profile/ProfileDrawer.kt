@@ -292,6 +292,17 @@ internal fun ProfileDrawer(
                         )
                     }
                 }
+                // PK winning ranking: shown to every account. The screen
+                // itself soft-degrades when the server turned the ladder off
+                // or when the account has no wins yet, so no gate is needed
+                // in the drawer — the row stays reachable.
+                DrawerRow(copy.t(Copy.PkRankTitle), onClick = { onAction("pk_rank") }) {
+                    // Crossed-swords / shield glyph for a PK ladder.
+                    ProfileIco.Path(
+                        "M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6m-2-5l4 4M9 3l5 5m-5-2l3 3",
+                        DrawerChrome.Gold,
+                    )
+                }
                 // Wallet / Coins, Gifting record, My roles, My Live and My Rewards
                 // sit on the profile itself now (the shortcut boxes under the
                 // store row), so they are not repeated here.

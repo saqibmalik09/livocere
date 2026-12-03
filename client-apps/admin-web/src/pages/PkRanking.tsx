@@ -1,0 +1,685 @@
+import { Fragment, useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { del, get, post, put } from '../lib/api'
+import { Button } from '../ui/Button'
+import { Card, Field } from '../ui/Field'
+import { PageLoader } from '../ui/Loader'
+
+/**
+ * PK winning ranking: stages on Random-PK wins. A stage is "cleared" when
+ * the host crosses its `wins_at_least` (lifetime eligible wins). Eligibility
+ * is enforced server-side: Random PK (not Friend), full 5-minute duration,
+ * win (not loss or draw), AND gift gates per stage — minimum coins received
+ * AND coins sent during the fight. Rewards credit through the same ledger
+ * path as game-ranking, so a double-tap claims and pays exactly once.
+ *
+ * Edits reshape future grants only. A reward a player already earned keeps
+ * its original amount and status.
+ */
+
+type LevelConfig = {
+  id: string
+  level_no: number
+  title: string
+  wins_at_least: number
+  reward_coins: number
+  min_received_coins: number
+  min_sent_coins: number
+  claim_required: boolean
+  claim_expiry_days: number
+  enabled: boolean
+  archived_at?: string
+}
+
+type Standing = {
+  level: number
+  level_id: string
+  title?: string
+  current_wins: number
+  next_level?: number
+  next_title?: string
+  next_wins: number
+  remaining: number
+}
+
+type ProgressRow = {
+  user_id: string
+  username: string
+  full_name: string
+  lifetime_wins: number
+  monthly_wins: number
+  streak_days: number
+  best_streak_days: number
+  level_no: number
+  rewards_total: number
+  claimable: number
+  live: Standing
+}
+
+type ProgressPage = {
+  rows: ProgressRow[]
+  next_wins?: number
+  next_user?: string
+}
+
+type Reward = {
+  id: string
+  user_id: string
+  level_no: number
+  title: string
+  source: 'level' | 'admin'
+  amount: number
+  currency: string
+  status: string
+  note?: string
+  granted_at: string
+}
+
+type Draft = Omit<LevelConfig, 'id' | 'archived_at'> & { id?: string }
+
+const emptyDraft = (next: number): Draft => ({
+  level_no: next,
+  title: '',
+  wins_at_least: 0,
+  reward_coins: 0,
+  min_received_coins: 4500,
+  min_sent_coins: 0,
+  claim_required: false,
+  claim_expiry_days: 0,
+  enabled: true,
+})
+
+const selectStyle: CSSProperties = {
+  height: 36,
+  borderRadius: 8,
+  border: '1px solid var(--line)',
+  padding: '0 10px',
+  background: 'var(--surface)',
+  fontSize: 13,
+}
+
+const fmt = new Intl.NumberFormat('en-US')
+
+const standingText = (s: Standing) => {
+  const now = s.level > 0 ? `Stage ${s.level}${s.title ? ` · ${s.title}` : ''}` : 'Below Stage 1'
+  if (s.next_wins <= 0) return s.level > 0 ? `${now} · top stage` : now
+  return `${now} · ${fmt.format(s.remaining)} more wins for Stage ${s.next_level}`
+}
+
+export function PkRankingPage() {
+  const [levels, setLevels] = useState<LevelConfig[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [ok, setOk] = useState('')
+  const [draft, setDraft] = useState<Draft | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    const r = await get<{ levels: LevelConfig[] }>('/v1/admin/pk-rank/levels')
+    setLoading(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setError('')
+    setLevels(r.data.levels || [])
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const archive = async (l: LevelConfig) => {
+    if (!window.confirm(`Archive "${l.title}"? It stops being graded; rewards already earned stay.`)) return
+    const r = await del(`/v1/admin/pk-rank/levels/${l.id}`)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setOk(`"${l.title}" archived.`)
+    void load()
+  }
+
+  // The next natural level_no is max existing + 1, so an operator does not
+  // have to think about where to slot a new stage.
+  const nextLevelNo = (() => {
+    let max = 0
+    for (const l of levels) {
+      if (l.level_no > max) max = l.level_no
+    }
+    return max + 1
+  })()
+
+  if (loading) {
+    return (
+      <div className="withdraw-page">
+        <PageLoader label="Loading PK stages…" />
+      </div>
+    )
+  }
+
+  return (
+    <div className="withdraw-page">
+      <div className="page-head">
+        <div>
+          <h1>PK winning ranking</h1>
+          <p>
+            Hosts climb stages by winning Random PKs. Only wins count: a loss or a draw never
+            resets ladder progress, and a PK that was cancelled before the 5-minute mark is
+            ignored. Each stage carries a minimum "coins received inside the fight" gate
+            (default 4,500) and an optional "coins sent inside the fight" gate — only wins
+            where BOTH gates clear count toward that stage. Rewards credit directly or wait
+            as a claim, the same path as every other ledger reward.
+          </p>
+        </div>
+        <Button onClick={() => setDraft(emptyDraft(nextLevelNo))}>New stage</Button>
+      </div>
+
+      {error ? <div className="err-banner">{error}</div> : null}
+      {ok ? <div className="ok-banner">{ok}</div> : null}
+
+      {draft ? (
+        <LevelEditor
+          draft={draft}
+          onClose={() => setDraft(null)}
+          onSaved={(msg) => {
+            setDraft(null)
+            setOk(msg)
+            setError('')
+            void load()
+          }}
+          onError={setError}
+        />
+      ) : null}
+
+      <Card>
+        {levels.length === 0 ? (
+          <p className="muted">No stages yet. Create one to start grading PK wins.</p>
+        ) : (
+          <table className="data-table" style={{ width: '100%' }}>
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>Title</th>
+                <th>Reach by wins</th>
+                <th>Gift gates</th>
+                <th>Reward</th>
+                <th>Payout</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {levels.map((row) => (
+                <tr key={row.id}>
+                  <td style={{ fontWeight: 600 }}>{row.level_no}</td>
+                  <td>{row.title}</td>
+                  <td>{fmt.format(row.wins_at_least)}</td>
+                  <td style={{ fontSize: 12 }}>
+                    <div>≥ {fmt.format(row.min_received_coins)} received</div>
+                    {row.min_sent_coins > 0 ? (
+                      <div>≥ {fmt.format(row.min_sent_coins)} sent</div>
+                    ) : (
+                      <div className="muted">no sent gate</div>
+                    )}
+                  </td>
+                  <td style={{ fontSize: 12 }}>{fmt.format(row.reward_coins)} coins</td>
+                  <td style={{ fontSize: 12 }}>
+                    {row.claim_required ? (
+                      <>
+                        In-app claim
+                        {row.claim_expiry_days > 0 ? (
+                          <div>expires after {row.claim_expiry_days}d</div>
+                        ) : (
+                          <div>never expires</div>
+                        )}
+                      </>
+                    ) : (
+                      'Direct credit'
+                    )}
+                  </td>
+                  <td>
+                    <span className={`chip${row.enabled ? ' is-active' : ''}`}>
+                      {row.enabled ? 'Enabled' : 'Off'}
+                    </span>
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <Button variant="ghost" onClick={() => setDraft({ ...row })}>
+                      Edit
+                    </Button>{' '}
+                    <Button variant="ghost" onClick={() => void archive(row)}>
+                      Archive
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+
+      <ProgressCard levels={levels} onGranted={(msg) => setOk(msg)} />
+    </div>
+  )
+}
+
+function LevelEditor({
+  draft,
+  onClose,
+  onSaved,
+  onError,
+}: {
+  draft: Draft
+  onClose: () => void
+  onSaved: (msg: string) => void
+  onError: (msg: string) => void
+}) {
+  const [d, setD] = useState<Draft>(draft)
+  const [saving, setSaving] = useState(false)
+
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((old) => ({ ...old, [k]: v }))
+
+  const save = async () => {
+    setSaving(true)
+    const body = {
+      level_no: Math.max(1, Math.floor(d.level_no)),
+      title: d.title,
+      wins_at_least: Math.max(1, Math.floor(d.wins_at_least)),
+      reward_coins: Math.max(1, Math.floor(d.reward_coins)),
+      min_received_coins: Math.max(0, Math.floor(d.min_received_coins)),
+      min_sent_coins: Math.max(0, Math.floor(d.min_sent_coins)),
+      claim_required: d.claim_required,
+      claim_expiry_days: d.claim_required ? Math.max(0, Math.min(3650, Math.floor(d.claim_expiry_days))) : 0,
+      enabled: d.enabled,
+    }
+    const r = d.id
+      ? await put<LevelConfig>(`/v1/admin/pk-rank/levels/${d.id}`, body)
+      : await post<LevelConfig>('/v1/admin/pk-rank/levels', body)
+    setSaving(false)
+    if (!r.ok) {
+      onError(r.message)
+      return
+    }
+    onSaved(d.id ? `"${d.title}" updated. Applies to grants from now on.` : `"${d.title}" created.`)
+  }
+
+  return (
+    <Card>
+      <h2 style={{ marginTop: 0 }}>{d.id ? `Edit: ${draft.title}` : 'New stage'}</h2>
+      <div className="form-grid">
+        <Field
+          label="Stage number"
+          hint="Order on the ladder. Must be unique."
+          type="number"
+          min={1}
+          max={100}
+          value={String(d.level_no)}
+          onChange={(e) => set('level_no', Math.max(1, Math.min(100, Math.floor(Number(e.target.value) || 0))))}
+        />
+        <Field
+          label="Title"
+          hint='e.g. "Stage 1" — hosts see this on their rank card.'
+          value={d.title}
+          maxLength={80}
+          onChange={(e) => set('title', e.target.value)}
+        />
+        <Field
+          label="Reach this stage at (cumulative wins)"
+          hint="How many eligible Random-PK wins the host needs to clear this stage."
+          type="number"
+          min={1}
+          step={1}
+          value={String(d.wins_at_least)}
+          onChange={(e) => set('wins_at_least', Math.max(1, Math.floor(Number(e.target.value) || 0)))}
+        />
+        <Field
+          label="Reward coins"
+          hint="Paid in coins on reaching this stage."
+          type="number"
+          min={1}
+          step={1}
+          value={String(d.reward_coins)}
+          onChange={(e) => set('reward_coins', Math.max(1, Math.floor(Number(e.target.value) || 0)))}
+        />
+        <Field
+          label="Minimum coins received in the fight"
+          hint="Gift coins the host receives during the PK. 4,500 is the product default."
+          type="number"
+          min={0}
+          step={1}
+          value={String(d.min_received_coins)}
+          onChange={(e) => set('min_received_coins', Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+        />
+        <Field
+          label="Minimum coins sent in the fight (0 = off)"
+          hint="Gift coins senders on this host's side spent during the PK. 0 keeps only the receiving gate."
+          type="number"
+          min={0}
+          step={1}
+          value={String(d.min_sent_coins)}
+          onChange={(e) => set('min_sent_coins', Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+        />
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Enabled</span>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 36 }}>
+            <input type="checkbox" checked={d.enabled} onChange={(e) => set('enabled', e.target.checked)} />
+            <span style={{ fontSize: 13 }}>{d.enabled ? 'Graded and shown' : 'Off (nothing is granted)'}</span>
+          </label>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Payout mode</span>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 36 }}>
+            <input
+              type="checkbox"
+              checked={d.claim_required}
+              onChange={(e) => set('claim_required', e.target.checked)}
+            />
+            <span style={{ fontSize: 13 }}>
+              {d.claim_required
+                ? 'Host claims in the app (credited on claim)'
+                : 'Direct credit: lands the moment the stage is reached'}
+            </span>
+          </label>
+        </label>
+        {d.claim_required ? (
+          <Field
+            label="Claim expiry in days (0 = never)"
+            hint="A reward left unclaimed longer than this expires and is no longer payable."
+            type="number"
+            min={0}
+            max={3650}
+            value={String(d.claim_expiry_days)}
+            onChange={(e) =>
+              set('claim_expiry_days', Math.max(0, Math.min(3650, Math.floor(Number(e.target.value) || 0))))
+            }
+          />
+        ) : null}
+      </div>
+
+      <div className="form-actions" style={{ marginTop: 16 }}>
+        <Button loading={saving} onClick={() => void save()}>
+          {d.id ? 'Save changes' : 'Create stage'}
+        </Button>{' '}
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </Card>
+  )
+}
+
+function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted: (msg: string) => void }) {
+  const [rows, setRows] = useState<ProgressRow[]>([])
+  const [page, setPage] = useState<ProgressPage | null>(null)
+  const [minWins, setMinWins] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [open, setOpen] = useState('')
+  const [rewards, setRewards] = useState<Record<string, Reward[]>>({})
+
+  const fetchPage = useCallback(
+    async (cursor: { wins?: number; user?: string }) => {
+      setLoading(true)
+      const q = new URLSearchParams({ limit: '50' })
+      if (minWins) q.set('min_wins', String(Math.max(0, Math.floor(Number(minWins) || 0))))
+      if (cursor.wins !== undefined) q.set('after_wins', String(cursor.wins))
+      if (cursor.user) q.set('after_user', cursor.user)
+      const r = await get<ProgressPage>(`/v1/admin/pk-rank/progress?${q.toString()}`)
+      setLoading(false)
+      if (!r.ok) {
+        setError(r.message)
+        return
+      }
+      setError('')
+      setPage(r.data)
+      setRows((old) => (cursor.user ? [...old, ...(r.data.rows || [])] : r.data.rows || []))
+    },
+    [minWins],
+  )
+
+  useEffect(() => {
+    setRows([])
+    setRewards({})
+    setOpen('')
+    void fetchPage({})
+  }, [fetchPage])
+
+  const toggleRewards = async (userID: string) => {
+    if (open === userID) {
+      setOpen('')
+      return
+    }
+    setOpen(userID)
+    if (!rewards[userID]) {
+      const r = await get<{ rewards: Reward[] }>(`/v1/admin/pk-rank/rewards?user_id=${userID}&limit=50`)
+      if (r.ok) setRewards((old) => ({ ...old, [userID]: r.data.rewards || [] }))
+    }
+  }
+
+  const reloadRewards = async (userID: string) => {
+    const r = await get<{ rewards: Reward[] }>(`/v1/admin/pk-rank/rewards?user_id=${userID}&limit=50`)
+    if (r.ok) setRewards((old) => ({ ...old, [userID]: r.data.rewards || [] }))
+  }
+
+  return (
+    <Card>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <h2 style={{ margin: 0, flex: 1 }}>Hosts in progress</h2>
+        <Field
+          label="Minimum lifetime wins"
+          type="number"
+          min={0}
+          value={minWins}
+          onChange={(e) => setMinWins(e.target.value)}
+        />
+      </div>
+      <p className="muted" style={{ fontSize: 12 }}>
+        Most lifetime wins first. Stage and distance to the next stage are calculated against the stages above as they
+        stand right now, so a threshold change shows here immediately.
+      </p>
+      {error ? <div className="err-banner">{error}</div> : null}
+      {loading && rows.length === 0 ? (
+        <PageLoader label="Loading hosts…" />
+      ) : rows.length === 0 ? (
+        <p className="muted">
+          {levels.length === 0
+            ? 'Create a stage first — then hosts who win Random PKs appear here.'
+            : 'No host has eligible Random-PK wins yet.'}
+        </p>
+      ) : (
+        <table className="data-table" style={{ width: '100%' }}>
+          <thead>
+            <tr>
+              <th>Host</th>
+              <th>Lifetime wins</th>
+              <th>This month</th>
+              <th>Streak</th>
+              <th>Stage / next</th>
+              <th>Rewards earned</th>
+              <th>Waiting to claim</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <Fragment key={row.user_id}>
+                <tr>
+                  <td>
+                    {row.full_name || row.username} <span className="muted">@{row.username}</span>
+                  </td>
+                  <td style={{ fontWeight: 600 }}>{fmt.format(row.lifetime_wins)}</td>
+                  <td>{fmt.format(row.monthly_wins)}</td>
+                  <td>
+                    {row.streak_days > 0 ? `${row.streak_days}d` : '—'}
+                    {row.best_streak_days > row.streak_days ? (
+                      <div className="muted" style={{ fontSize: 11 }}>
+                        best {row.best_streak_days}d
+                      </div>
+                    ) : null}
+                  </td>
+                  <td style={{ fontSize: 12 }}>{standingText(row.live)}</td>
+                  <td>{fmt.format(row.rewards_total)}</td>
+                  <td>{row.claimable > 0 ? fmt.format(row.claimable) : '—'}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <Button variant="ghost" onClick={() => void toggleRewards(row.user_id)}>
+                      {open === row.user_id ? 'Hide' : 'Rewards'}
+                    </Button>
+                  </td>
+                </tr>
+                {open === row.user_id ? (
+                  <tr>
+                    <td colSpan={8}>
+                      <GrantForm
+                        userID={row.user_id}
+                        name={row.full_name || row.username}
+                        onGranted={(msg) => {
+                          onGranted(msg)
+                          void reloadRewards(row.user_id)
+                        }}
+                      />
+                      {!rewards[row.user_id] ? (
+                        <span className="muted">Loading rewards…</span>
+                      ) : rewards[row.user_id].length === 0 ? (
+                        <span className="muted">No rewards granted yet.</span>
+                      ) : (
+                        <table className="data-table" style={{ width: '100%' }}>
+                          <thead>
+                            <tr>
+                              <th>Granted</th>
+                              <th>Reward</th>
+                              <th>Amount</th>
+                              <th>Source</th>
+                              <th>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rewards[row.user_id].map((rw) => (
+                              <tr key={rw.id}>
+                                <td>{new Date(rw.granted_at).toLocaleDateString()}</td>
+                                <td>
+                                  {rw.title}
+                                  {rw.note ? (
+                                    <div className="muted" style={{ fontSize: 11 }}>
+                                      {rw.note}
+                                    </div>
+                                  ) : null}
+                                </td>
+                                <td style={{ fontWeight: 600 }}>
+                                  {fmt.format(rw.amount)} {rw.currency}
+                                </td>
+                                <td>{rw.source === 'admin' ? 'Granted by admin' : `Stage ${rw.level_no}`}</td>
+                                <td>
+                                  <span className="chip">{rw.status}</span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {page?.next_user ? (
+        <div style={{ marginTop: 10 }}>
+          <Button
+            variant="ghost"
+            loading={loading}
+            onClick={() => void fetchPage({ wins: page.next_wins ?? 0, user: page.next_user })}
+          >
+            Load more
+          </Button>
+        </div>
+      ) : null}
+    </Card>
+  )
+}
+
+/**
+ * Grant a reward by hand. client_id acts as the idempotency key so a
+ * double-click (or a retry on a flaky connection) grants exactly once.
+ */
+function GrantForm({
+  userID,
+  name,
+  onGranted,
+}: {
+  userID: string
+  name: string
+  onGranted: (msg: string) => void
+}) {
+  const [amount, setAmount] = useState('')
+  const [currency, setCurrency] = useState<'coins' | 'diamonds' | 'beans'>('coins')
+  const [delivery, setDelivery] = useState<'claim' | 'direct'>('direct')
+  const [note, setNote] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const grant = async () => {
+    const value = Math.floor(Number(amount) || 0)
+    if (value <= 0) {
+      setError('Enter a reward amount above zero.')
+      return
+    }
+    setSaving(true)
+    const r = await post<Reward>('/v1/admin/pk-rank/grants', {
+      client_id: `pkgrant-${userID}-${Date.now()}`,
+      user_id: userID,
+      amount: value,
+      currency,
+      delivery,
+      title: 'PK ranking reward',
+      note,
+    })
+    setSaving(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setError('')
+    setAmount('')
+    setNote('')
+    onGranted(
+      delivery === 'direct'
+        ? `${fmt.format(value)} ${currency} credited to ${name}.`
+        : `${fmt.format(value)} ${currency} is now waiting for ${name} to claim.`,
+    )
+  }
+
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 12 }}>
+      <Field
+        label="Grant a reward"
+        hint="Paid through the same ledger and history as a stage reward."
+        type="number"
+        min={1}
+        step={1}
+        value={amount}
+        onChange={(e) => setAmount(e.target.value)}
+      />
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Paid in</span>
+        <select style={selectStyle} value={currency} onChange={(e) => setCurrency(e.target.value as 'coins')}>
+          <option value="coins">Coins</option>
+          <option value="diamonds">Diamonds</option>
+          <option value="beans">Beans</option>
+        </select>
+      </label>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Delivery</span>
+        <select style={selectStyle} value={delivery} onChange={(e) => setDelivery(e.target.value as 'claim')}>
+          <option value="direct">Credit now</option>
+          <option value="claim">Host claims in the app</option>
+        </select>
+      </label>
+      <Field label="Note (optional)" maxLength={160} value={note} onChange={(e) => setNote(e.target.value)} />
+      <Button loading={saving} onClick={() => void grant()}>
+        Grant
+      </Button>
+      {error ? <span className="err-banner">{error}</span> : null}
+    </div>
+  )
+}

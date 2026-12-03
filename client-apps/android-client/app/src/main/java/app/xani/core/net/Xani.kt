@@ -177,6 +177,9 @@ object Xani {
     /** Role commission: programs this account's roles qualify for, downline, claims. */
     val commission: CommissionApi get() = CommissionApi(api)
 
+    /** PK winning ranking: standing, ladder, streak, reward claim, public badge. */
+    val pkRank: PkRankApi get() = PkRankApi(api)
+
     /** In-app moderation: capture grants, mic, warnings, block/unblock. */
     val mod: ModApi get() = ModApi(api)
 
