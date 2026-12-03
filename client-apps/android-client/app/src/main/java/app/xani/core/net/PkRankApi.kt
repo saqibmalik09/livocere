@@ -24,6 +24,8 @@ data class PkRankLevel(
     val title: String,
     val winsAtLeast: Int,
     val rewardCoins: Long,
+    /** Wallet this stage pays into: coins, diamonds or beans. */
+    val rewardCurrency: String,
     val minReceivedCoins: Long,
     val minSentCoins: Long,
     val claimRequired: Boolean,
@@ -36,6 +38,9 @@ data class PkRankLevel(
             title = json.str("title"),
             winsAtLeast = json.int("wins_at_least"),
             rewardCoins = json.long("reward_coins"),
+            // A server that predates per-stage currency sends nothing here;
+            // coins is what every stage paid then.
+            rewardCurrency = json.str("reward_currency").ifBlank { "coins" },
             minReceivedCoins = json.long("min_received_coins"),
             minSentCoins = json.long("min_sent_coins"),
             claimRequired = json.bool("claim_required"),

@@ -880,6 +880,8 @@ class Copy(private val lang: String) {
         const val PkRankStageActive = "pk.rank_stage_active"
         const val PkRankStageLocked = "pk.rank_stage_locked"
         const val PkRankRewardCoins = "pk.rank_reward_coins"
+        const val PkRankRewardDiamonds = "pk.rank_reward_diamonds"
+        const val PkRankRewardBeans = "pk.rank_reward_beans"
         const val LiveWatchEndedTitle = "live.watch_ended_title"
         const val LiveWatchEndedDuration = "live.watch_ended_duration"
         const val GamesTitle = "games.title"
@@ -2659,6 +2661,8 @@ private val En = mapOf(
     Copy.PkRankStageActive to "In progress",
     Copy.PkRankStageLocked to "Locked",
     Copy.PkRankRewardCoins to "{n} coins",
+    Copy.PkRankRewardDiamonds to "{n} diamonds",
+    Copy.PkRankRewardBeans to "{n} beans",
     Copy.LiveWatchEndedTitle to "This live has ended",
     Copy.LiveWatchEndedDuration to "Was live for",
     Copy.GamesTitle to "Games",

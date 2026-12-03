@@ -396,8 +396,11 @@ func (s *Service) SettleUser(ctx context.Context, userID int64, cycle int) error
 	if cur.CycleNo >= cycle {
 		return nil // already settled onto this cycle (or newer)
 	}
-	// Nothing earned: no grant, just move the row forward so the sweeper
-	// stops seeing it.
+	// cycle_no = 0 is a host whose progress predates cycles. Under the old
+	// rules every stage they cleared was already paid the moment they
+	// cleared it, so settling them would pay the top stage a second time.
+	// They reset onto the current cycle with no grant and climb from there.
+	// A host with no wins has nothing to settle either way.
 	if cur.LifetimeWins > 0 && cur.CycleNo > 0 {
 		ladder, err := s.Ladder(ctx)
 		if err != nil {

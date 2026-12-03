@@ -75,9 +75,12 @@ CREATE INDEX IF NOT EXISTS pk_rank_rewards_by_cycle
 --               no scheduler state to drift and a restart resumes exactly
 --               where it left off. Moving the anchor re-cuts future cycles
 --               only; settled grants are immutable.
+-- Values are JSON scalars, same as every other row here: a number is bare,
+-- a string is quoted. An unquoted date would not decode and the service
+-- would silently fall back to its built-in anchor.
 INSERT INTO app_settings (key, value) VALUES
     ('pk.rank.cycle_days',   '30'),
-    ('pk.rank.cycle_anchor', '2026-01-01')
+    ('pk.rank.cycle_anchor', '"2026-01-01"')
 ON CONFLICT (key) DO NOTHING;
 
 -- +goose Down

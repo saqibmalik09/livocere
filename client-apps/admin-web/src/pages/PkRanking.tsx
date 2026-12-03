@@ -8,9 +8,12 @@ import { PageLoader } from '../ui/Loader'
  * PK winning ranking: stages on Random-PK wins. A stage is "cleared" when
  * the host crosses its `wins_at_least` (lifetime eligible wins). Eligibility
  * is enforced server-side: Random PK (not Friend), full 5-minute duration,
- * win (not loss or draw), AND gift gates per stage — minimum coins received
- * AND coins sent during the fight. Rewards credit through the same ledger
- * path as game-ranking, so a double-tap claims and pays exactly once.
+ * win (not loss or draw), AND gift gates per stage — minimum diamonds
+ * received net of the gift split, AND gross coins sent during the fight.
+ *
+ * Stages pay on a cycle: one reward per host per cycle, for the highest
+ * stage they reached, granted when the cycle closes. Rewards credit through
+ * the same ledger path as game-ranking, so a double-tap pays exactly once.
  *
  * Edits reshape future grants only. A reward a player already earned keeps
  * its original amount and status.
@@ -166,11 +169,14 @@ export function PkRankingPage() {
           <h1>PK winning ranking</h1>
           <p>
             Hosts climb stages by winning Random PKs. Only wins count: a loss or a draw never
-            resets ladder progress, and a PK that was cancelled before the 5-minute mark is
-            ignored. Each stage carries a minimum "coins received inside the fight" gate
-            (default 4,500) and an optional "coins sent inside the fight" gate — only wins
-            where BOTH gates clear count toward that stage. Rewards credit directly or wait
-            as a claim, the same path as every other ledger reward.
+            moves the ladder, and a PK that was cancelled before the 5-minute mark is ignored.
+            Each stage carries a minimum "diamonds received inside the fight" gate — measured
+            net, after the gift split (default 4,500) — and an optional "coins sent inside the
+            fight" gate, measured gross. Only wins where BOTH gates clear count toward that
+            stage. Progress runs in cycles: nothing pays out mid-cycle, and when a cycle ends
+            each host is paid once for the highest stage they reached, then starts again from
+            zero. Rewards credit directly or wait as a claim, the same path as every other
+            ledger reward.
           </p>
         </div>
         <Button onClick={() => setDraft(emptyDraft(nextLevelNo))}>New stage</Button>

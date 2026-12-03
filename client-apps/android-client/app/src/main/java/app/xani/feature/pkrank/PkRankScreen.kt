@@ -365,7 +365,7 @@ private fun LevelRow(
                 XaniText(level.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
                 XaniText(
                     "${formatNumber(level.winsAtLeast.toLong())} wins · " +
-                        copy.t(Copy.PkRankRewardCoins, "n" to formatNumber(level.rewardCoins)),
+                        copy.t(rewardCopyKey(level.rewardCurrency), "n" to formatNumber(level.rewardCoins)),
                     Type.Caption,
                     color = ProfileTokens.Sub,
                     fontSizeOverride = 11f,
@@ -432,6 +432,17 @@ private fun PkRankBanner(message: String, danger: Boolean = false) {
  */
 @Suppress("unused")
 private val keepRewardType: Class<PkRankReward> = PkRankReward::class.java
+
+/**
+ * Copy key for a stage's payout unit. An unknown currency from a newer
+ * server falls back to coins rather than drawing a bare number, so the row
+ * still reads as money.
+ */
+private fun rewardCopyKey(currency: String): String = when (currency) {
+    "diamonds" -> Copy.PkRankRewardDiamonds
+    "beans" -> Copy.PkRankRewardBeans
+    else -> Copy.PkRankRewardCoins
+}
 
 private val numberFormat = NumberFormat.getInstance()
 
