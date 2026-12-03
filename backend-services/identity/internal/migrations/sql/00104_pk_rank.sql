@@ -1,4 +1,4 @@
-﻿-- +goose Up
+-- +goose Up
 -- PK winning ranking: an admin-configured ladder on Random-PK wins a host
 -- has stacked up, paired with a snap-style daily streak and a monthly
 -- leaderboard the profile shows. Only Random PK (server-paired, exactly
