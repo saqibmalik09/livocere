@@ -956,9 +956,9 @@ internal fun CreateLiveRoom(
                                 off = !micOn,
                             )
                         }
-                        LiveTool(active = camOn, onClick = { LiveSession.toggleCamera() }) {
-                            CreateIco.Cam(if (camOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !camOn)
-                        }
+                        // Host camera on/off control is hidden on the bar so
+                        // a broadcast cannot be parked in camera-off from this UI.
+                        // LiveSession.toggleCamera() stays for guests / other paths.
                         // Front/back flip, inline: a host mid-broadcast must not
                         // dig through a menu to turn the camera around.
                         LiveTool(active = camOn, onClick = { if (camOn) LiveSession.switchCamera() }) {
