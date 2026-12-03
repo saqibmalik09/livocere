@@ -14,6 +14,11 @@ type LevelView struct {
 	Title            string `json:"title"`
 	WinsAtLeast      int    `json:"wins_at_least"`
 	RewardCoins      int64  `json:"reward_coins"`
+	// RewardCurrency is what this stage pays in: coins, diamonds or beans.
+	RewardCurrency string `json:"reward_currency"`
+	// MinReceivedCoins is the NET receive gate: diamonds the host keeps
+	// after the gift split. The key is unchanged because shipped app builds
+	// read it.
 	MinReceivedCoins int64  `json:"min_received_coins"`
 	MinSentCoins     int64  `json:"min_sent_coins"`
 	ClaimRequired    bool   `json:"claim_required"`
@@ -53,6 +58,14 @@ type Overview struct {
 	// non-empty. ClaimableCoins is the sum for a one-tap claim-all UI.
 	Claimables     []store.PkRankReward `json:"claimables"`
 	ClaimableCoins int64                `json:"claimable_coins"`
+	// Cycle is the ranking period the standing above belongs to. Progress
+	// resets when it rolls over and the stage reached is paid once; the
+	// client draws the countdown from CycleEndsMs so it never has to guess
+	// when "this month" ends.
+	CycleNo      int   `json:"cycle_no"`
+	CycleDays    int   `json:"cycle_days"`
+	CycleStartMs int64 `json:"cycle_start_ms"`
+	CycleEndsMs  int64 `json:"cycle_ends_ms"`
 }
 
 // Overview reads one host's standing. Grades them in passing (throttled), so
@@ -64,11 +77,15 @@ func (s *Service) Overview(ctx context.Context, userID int64) (Overview, error) 
 	}
 	// No ladder configured: still answer with the projection so the profile
 	// chip can show streak / monthly without 503.
+	cycle := s.CurrentCycle()
 	byLevel := map[int64]store.PkRankReward{}
 	if len(ladder) > 0 {
 		s.MaybeEvaluate(ctx, userID)
+		// Scoped to this cycle: a stage paid last cycle must read as "not
+		// paid yet" now, because the host has to climb it again.
 		grants, err := s.st.ListPkRankRewards(ctx, store.PkRankRewardQuery{
-			UserID: userID, Source: store.PkRankSourceLevel, Limit: maxLevels,
+			UserID: userID, Source: store.PkRankSourceLevel,
+			CycleNo: &cycle, Limit: maxLevels,
 		})
 		if err != nil {
 			return Overview{}, err
@@ -95,6 +112,9 @@ func (s *Service) Overview(ctx context.Context, userID int64) (Overview, error) 
 		},
 		Levels: make([]LevelView, 0, len(ladder)),
 	}
+	cycleStart, cycleEnd := s.CycleWindow(cycle)
+	out.CycleNo, out.CycleDays = cycle, s.CycleDays()
+	out.CycleStartMs, out.CycleEndsMs = cycleStart.UnixMilli(), cycleEnd.UnixMilli()
 	if proj.LastWinDay != nil {
 		out.Streak.LastWinDayMs = proj.LastWinDay.UnixMilli()
 	}
@@ -105,6 +125,7 @@ func (s *Service) Overview(ctx context.Context, userID int64) (Overview, error) 
 		v := LevelView{
 			LevelID: l.ID, Level: i + 1, Title: l.Title,
 			WinsAtLeast: l.WinsAtLeast, RewardCoins: l.RewardCoins,
+			RewardCurrency:   l.RewardCurrency,
 			MinReceivedCoins: l.MinReceivedCoins, MinSentCoins: l.MinSentCoins,
 			ClaimRequired: l.ClaimRequired,
 			Reached:       proj.LifetimeWins >= l.WinsAtLeast,

@@ -105,8 +105,7 @@ func (s *Service) recordSide(ctx context.Context, o broadcast.PkOutcome, leftWon
 	win.WonAt = time.Now().UTC()
 
 	// Check the eligibility gates against the live ladder. The gate test is
-	// the one for the stage the host is WORKING ON (the next rung up); once
-	// a win is counted, grantLevels decides how many rungs to pay out.
+	// the one for the stage the host is WORKING ON (the next rung up).
 	ladder, err := s.Ladder(ctx)
 	if err != nil {
 		return err
@@ -115,10 +114,32 @@ func (s *Service) recordSide(ctx context.Context, o broadcast.PkOutcome, leftWon
 	if err != nil {
 		return err
 	}
+
+	// This host may still be parked on a finished cycle. Settle it BEFORE
+	// counting the new win: applying the win would reset their counters to
+	// 1, and the reward they earned last cycle would be gone. Settlement is
+	// idempotent, so racing the sweeper here is harmless.
+	cycle := s.CurrentCycle()
+	if cur.CycleNo < cycle && cur.LifetimeWins > 0 {
+		if err := s.SettleUser(ctx, win.UserID, cycle); err != nil {
+			// Do not count the win on top of an unsettled cycle — returning
+			// here leaves finishPk to be retried, or the sweeper to settle.
+			return err
+		}
+		if cur, err = s.st.GetPkStreak(ctx, win.UserID); err != nil {
+			return err
+		}
+	}
+
 	nextRung := nextStageGate(ladder, cur.LifetimeWins)
 	eligible := true
 	if nextRung != nil {
-		if win.ReceivedCoins < nextRung.MinReceivedCoins {
+		// Receiving is measured NET: the diamonds the host actually keeps
+		// after the gift split, not the gross coins the audience spent.
+		// Sending is measured gross — it is audience spend, which carries no
+		// deduction. The column is still named min_received_coins because
+		// shipped clients read that key.
+		if win.ReceivedDiamonds < nextRung.MinReceivedCoins {
 			eligible = false
 		}
 		if nextRung.MinSentCoins > 0 && win.SentCoins < nextRung.MinSentCoins {
@@ -145,7 +166,7 @@ func (s *Service) recordSide(ctx context.Context, o broadcast.PkOutcome, leftWon
 		// Win kept in the log for audit but streak/grading skipped.
 		return tx.Commit(ctx)
 	}
-	fresh, err := s.st.ApplyPkWinStreak(ctx, tx, win.UserID, win.WonAt)
+	fresh, err := s.st.ApplyPkWinStreak(ctx, tx, win.UserID, win.WonAt, cycle)
 	if err != nil {
 		return err
 	}
@@ -153,9 +174,9 @@ func (s *Service) recordSide(ctx context.Context, o broadcast.PkOutcome, leftWon
 		return err
 	}
 
-	// Grading runs outside the win transaction so a ladder bug cannot stop
-	// the win from being recorded. Idempotency keys collide if a parallel
-	// sweeper gets here first — nothing pays twice.
+	// Record the stage they now stand on so the app's progress bar moves
+	// immediately. No money changes hands here: the reward for the stage
+	// reached is paid once, when the cycle closes.
 	if err := s.gradeTo(ctx, ladder, win.UserID, fresh.LifetimeWins); err != nil {
 		logErr("grade after win "+fmtID(win.UserID), err)
 	}
@@ -175,9 +196,9 @@ func nextStageGate(ladder []store.PkRankLevel, wins int) *store.PkRankLevel {
 	return nil
 }
 
-// Grade grants every rung this host has cleared and not been paid for, then
-// records the rung they stand on. Safe to call from anywhere: each grant is
-// one transaction keyed on idem_key, so the loser of a race inserts nothing
+// Grade settles any finished cycle this host is still parked on, then records
+// the stage they currently stand on. Safe to call from anywhere and safe to
+// race: the settlement grant is keyed per cycle, so the loser inserts nothing
 // and pays nothing.
 func (s *Service) Grade(ctx context.Context, userID int64) error {
 	ladder, err := s.Ladder(ctx)
@@ -188,10 +209,22 @@ func (s *Service) Grade(ctx context.Context, userID int64) error {
 	if err != nil {
 		return err
 	}
+	// A host who stopped playing mid-cycle is paid here the first time
+	// anything touches them again (their own dashboard read, or the sweeper).
+	if cycle := s.CurrentCycle(); cur.CycleNo < cycle && cur.LifetimeWins > 0 {
+		if err := s.SettleUser(ctx, userID, cycle); err != nil {
+			return err
+		}
+		if cur, err = s.st.GetPkStreak(ctx, userID); err != nil {
+			return err
+		}
+	}
 	return s.gradeTo(ctx, ladder, userID, cur.LifetimeWins)
 }
 
-// gradeTo runs grantLevel for every rung `wins` has cleared.
+// gradeTo records the stage `wins` has reached. It pays nothing: under cycle
+// settlement a stage is worth one reward at the end of the cycle, so the only
+// job here is keeping the standing the app draws in step with the wins.
 func (s *Service) gradeTo(ctx context.Context, ladder []store.PkRankLevel, userID int64, wins int) error {
 	if wins < 1 {
 		return nil
@@ -200,25 +233,9 @@ func (s *Service) gradeTo(ctx context.Context, ladder []store.PkRankLevel, userI
 	if standing.Level == 0 {
 		return nil
 	}
-	granted, err := s.st.GrantedPkRankLevelIDs(ctx, s.st.Pool(), userID)
-	if err != nil {
-		return err
-	}
-	now, err := s.st.DBNow(ctx)
-	if err != nil {
-		return err
-	}
-	for i := 0; i < standing.Level; i++ {
-		level := ladder[i]
-		if _, done := granted[level.ID]; done {
-			continue
-		}
-		if err := s.grantLevel(ctx, level, i+1, userID, wins, now); err != nil {
-			return err
-		}
-	}
-	// Only moves forward: a ladder edit that lowers someone's computed level
-	// never rewrites the "reached" stamp of a level they already cleared.
+	// Only moves forward within a cycle: a ladder edit that lowers someone's
+	// computed level never rewrites the "reached" stamp of a stage they
+	// already cleared. The cycle reset puts level_no back to 0.
 	return s.st.SetPkStreakLevel(ctx, s.st.Pool(), userID, standing.LevelID, standing.Level)
 }
 

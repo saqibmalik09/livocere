@@ -22,6 +22,7 @@ type LevelConfig = {
   title: string
   wins_at_least: number
   reward_coins: number
+  reward_currency: string
   min_received_coins: number
   min_sent_coins: number
   claim_required: boolean
@@ -81,6 +82,7 @@ const emptyDraft = (next: number): Draft => ({
   title: '',
   wins_at_least: 0,
   reward_coins: 0,
+  reward_currency: 'coins',
   min_received_coins: 4500,
   min_sent_coins: 0,
   claim_required: false,
@@ -215,14 +217,16 @@ export function PkRankingPage() {
                   <td>{row.title}</td>
                   <td>{fmt.format(row.wins_at_least)}</td>
                   <td style={{ fontSize: 12 }}>
-                    <div>≥ {fmt.format(row.min_received_coins)} received</div>
+                    <div>≥ {fmt.format(row.min_received_coins)} diamonds received (net)</div>
                     {row.min_sent_coins > 0 ? (
-                      <div>≥ {fmt.format(row.min_sent_coins)} sent</div>
+                      <div>≥ {fmt.format(row.min_sent_coins)} coins sent</div>
                     ) : (
                       <div className="muted">no sent gate</div>
                     )}
                   </td>
-                  <td style={{ fontSize: 12 }}>{fmt.format(row.reward_coins)} coins</td>
+                  <td style={{ fontSize: 12 }}>
+                    {fmt.format(row.reward_coins)} {row.reward_currency || 'coins'}
+                  </td>
                   <td style={{ fontSize: 12 }}>
                     {row.claim_required ? (
                       <>
@@ -285,6 +289,7 @@ function LevelEditor({
       title: d.title,
       wins_at_least: Math.max(1, Math.floor(d.wins_at_least)),
       reward_coins: Math.max(1, Math.floor(d.reward_coins)),
+      reward_currency: d.reward_currency || 'coins',
       min_received_coins: Math.max(0, Math.floor(d.min_received_coins)),
       min_sent_coins: Math.max(0, Math.floor(d.min_sent_coins)),
       claim_required: d.claim_required,
@@ -332,17 +337,32 @@ function LevelEditor({
           onChange={(e) => set('wins_at_least', Math.max(1, Math.floor(Number(e.target.value) || 0)))}
         />
         <Field
-          label="Reward coins"
-          hint="Paid in coins on reaching this stage."
+          label="Reward amount"
+          hint="Paid once, at the end of the cycle, if this is the highest stage the host reached."
           type="number"
           min={1}
           step={1}
           value={String(d.reward_coins)}
           onChange={(e) => set('reward_coins', Math.max(1, Math.floor(Number(e.target.value) || 0)))}
         />
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Paid in</span>
+          <select
+            style={selectStyle}
+            value={d.reward_currency}
+            onChange={(e) => set('reward_currency', e.target.value)}
+          >
+            <option value="coins">Coins</option>
+            <option value="diamonds">Diamonds</option>
+            <option value="beans">Beans</option>
+          </select>
+          <span className="muted" style={{ fontSize: 12 }}>
+            Which wallet this stage credits.
+          </span>
+        </label>
         <Field
-          label="Minimum coins received in the fight"
-          hint="Gift coins the host receives during the PK. 4,500 is the product default."
+          label="Minimum diamonds received in the fight"
+          hint="Net receive: what the host keeps after the gift split, not what the audience spent. 4,500 is the product default."
           type="number"
           min={0}
           step={1}
@@ -351,7 +371,7 @@ function LevelEditor({
         />
         <Field
           label="Minimum coins sent in the fight (0 = off)"
-          hint="Gift coins senders on this host's side spent during the PK. 0 keeps only the receiving gate."
+          hint="Gross gift coins senders on this host's side spent during the PK — sending carries no deduction. 0 keeps only the receiving gate."
           type="number"
           min={0}
           step={1}

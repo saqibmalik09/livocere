@@ -135,6 +135,7 @@ type pkRankLevelReq struct {
 	Title            string `json:"title"`
 	WinsAtLeast      int    `json:"wins_at_least"`
 	RewardCoins      int64  `json:"reward_coins"`
+	RewardCurrency   string `json:"reward_currency"`
 	MinReceivedCoins int64  `json:"min_received_coins"`
 	MinSentCoins     int64  `json:"min_sent_coins"`
 	ClaimRequired    bool   `json:"claim_required"`
@@ -147,9 +148,15 @@ func parsePkRankLevel(req pkRankLevelReq) (store.PkRankLevel, error) {
 	l := store.PkRankLevel{
 		LevelNo: req.LevelNo, Title: strings.TrimSpace(req.Title),
 		WinsAtLeast: req.WinsAtLeast, RewardCoins: req.RewardCoins,
+		RewardCurrency:   strings.TrimSpace(strings.ToLower(req.RewardCurrency)),
 		MinReceivedCoins: req.MinReceivedCoins, MinSentCoins: req.MinSentCoins,
 		ClaimRequired: req.ClaimRequired, ClaimExpiryDays: req.ClaimExpiryDays,
 		Enabled: req.Enabled,
+	}
+	// Older console builds post no currency at all; coins is what every
+	// stage paid before this field existed.
+	if l.RewardCurrency == "" {
+		l.RewardCurrency = "coins"
 	}
 	switch {
 	case l.LevelNo < 1 || l.LevelNo > 100:
@@ -160,6 +167,8 @@ func parsePkRankLevel(req pkRankLevelReq) (store.PkRankLevel, error) {
 		return l, httpx.E(http.StatusBadRequest, "invalid_wins", "wins_at_least must be at least 1.")
 	case l.RewardCoins <= 0:
 		return l, httpx.E(http.StatusBadRequest, "invalid_reward", "reward_coins must be above zero.")
+	case l.RewardCurrency != "coins" && l.RewardCurrency != "diamonds" && l.RewardCurrency != "beans":
+		return l, httpx.E(http.StatusBadRequest, "invalid_currency", "reward_currency must be coins, diamonds or beans.")
 	case l.MinReceivedCoins < 0 || l.MinSentCoins < 0:
 		return l, httpx.E(http.StatusBadRequest, "invalid_gate", "Eligibility gates cannot be negative.")
 	case l.ClaimExpiryDays < 0 || l.ClaimExpiryDays > pkrank.LevelsMaxExpiryDays:

@@ -22,6 +22,7 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,6 +76,8 @@ const (
 	keyRandomTO     = "pk.random.pair_timeout_sec"
 	keyRandomPool   = "pk.random.pool_size"
 	keyRandomCandTO = "pk.random.candidate_ttl_sec"
+	keyCycleDays    = "pk.rank.cycle_days"
+	keyCycleAnchor  = "pk.rank.cycle_anchor"
 )
 
 const (
@@ -98,6 +101,20 @@ const (
 	MinRandomDurationGrace = 2
 	// LevelsMaxExpiryDays caps the per-level claim-expiry setting.
 	LevelsMaxExpiryDays = 3650
+	// CycleDaysDefault is the length of one ranking cycle. Hosts climb for
+	// this many days, are paid once for the stage they reached, then start
+	// again from zero.
+	CycleDaysDefault = 30
+	// CycleDaysMax bounds the setting so a typo cannot park every host on a
+	// cycle that never ends.
+	CycleDaysMax = 366
+	// cycleAnchorDefault is the UTC date cycle 1 begins on. Must match the
+	// seed in 00105_pk_rank_cycle.sql.
+	cycleAnchorDefault = "2026-01-01"
+	// settleEvery is how often the settlement sweeper looks for hosts still
+	// parked on a finished cycle. Settlement is idempotent, so a short period
+	// only costs one bounded keyset query when there is nothing to do.
+	settleEvery = 5 * time.Minute
 )
 
 // New builds the service.
@@ -160,6 +177,65 @@ func (s *Service) RandomCandidateTTLSec() int {
 		return 3
 	}
 	return v
+}
+
+// CycleDays is the configured cycle length, clamped to something sane.
+func (s *Service) CycleDays() int {
+	if s.cache == nil {
+		return CycleDaysDefault
+	}
+	v := s.cache.Int(keyCycleDays, CycleDaysDefault)
+	if v < 1 || v > CycleDaysMax {
+		return CycleDaysDefault
+	}
+	return v
+}
+
+// cycleAnchor is the UTC midnight cycle 1 starts from. A bad or missing
+// setting falls back to the seeded default rather than to "now", which would
+// silently re-cut every cycle boundary on each restart.
+func (s *Service) cycleAnchor() time.Time {
+	raw := cycleAnchorDefault
+	if s.cache != nil {
+		if v := strings.TrimSpace(s.cache.String(keyCycleAnchor, cycleAnchorDefault)); v != "" {
+			raw = v
+		}
+	}
+	t, err := time.ParseInLocation("2006-01-02", raw, time.UTC)
+	if err != nil {
+		t, _ = time.ParseInLocation("2006-01-02", cycleAnchorDefault, time.UTC)
+	}
+	return t
+}
+
+// CycleNoAt is the cycle number covering `at`. Cycles are derived
+// arithmetically from the anchor instead of being scheduled, so there is no
+// timer state to drift, a restart resumes on exactly the same boundary, and
+// every node agrees on the current cycle without coordination.
+//
+// Cycle 1 is the first window at or after the anchor; anything before the
+// anchor is cycle 0 and is never settled (it predates the feature).
+func (s *Service) CycleNoAt(at time.Time) int {
+	anchor := s.cycleAnchor()
+	at = at.UTC()
+	if at.Before(anchor) {
+		return 0
+	}
+	days := int(at.Sub(anchor).Hours() / 24)
+	return days/s.CycleDays() + 1
+}
+
+// CurrentCycle is the cycle number right now.
+func (s *Service) CurrentCycle() int { return s.CycleNoAt(time.Now().UTC()) }
+
+// CycleWindow is the UTC start (inclusive) and end (exclusive) of a cycle.
+func (s *Service) CycleWindow(cycle int) (time.Time, time.Time) {
+	if cycle < 1 {
+		return time.Time{}, s.cycleAnchor()
+	}
+	days := s.CycleDays()
+	start := s.cycleAnchor().AddDate(0, 0, (cycle-1)*days)
+	return start, start.AddDate(0, 0, days)
 }
 
 // Ladder returns enabled levels, lowest rung first, cached for a minute.
@@ -260,7 +336,89 @@ func (s *Service) Run(ctx context.Context) {
 	run(sweepEvery, s.sweepTick)
 	run(streakSweepEvery, s.streakSweepTick)
 	run(10*time.Minute, s.expireTick)
+	run(settleEvery, s.settleTick)
 	wg.Wait()
+}
+
+// settleTick pays out every host still parked on a finished cycle and resets
+// them onto the current one. Runs in bounded keyset pages.
+//
+// Settlement is also triggered inline by the win path (a host who fights
+// again before this tick runs must not lose last cycle's reward), so this
+// worker exists for hosts who simply stop playing. Both paths call
+// SettleUser, whose grant is keyed per cycle — whoever gets there first
+// pays, the other inserts nothing.
+func (s *Service) settleTick(ctx context.Context) {
+	if !s.Enabled() {
+		return
+	}
+	cycle := s.CurrentCycle()
+	if cycle < 1 {
+		return
+	}
+	var after int64
+	for {
+		rows, err := s.st.PkStreaksToSettle(ctx, cycle, after, 200)
+		if err != nil {
+			logErr("settle page", err)
+			return
+		}
+		if len(rows) == 0 {
+			return
+		}
+		for _, r := range rows {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := s.SettleUser(ctx, r.UserID, cycle); err != nil {
+				logErr("settle "+fmtID(r.UserID), err)
+			}
+		}
+		after = rows[len(rows)-1].UserID
+	}
+}
+
+// SettleUser closes out whatever cycle one host is parked on: it pays a
+// single reward for the stage they actually reached, then zeroes their
+// progress onto `cycle`.
+//
+// Only one reward is granted — the stage reached, not every stage below it.
+// A host who ends a cycle on Stage 6 is paid Stage 6's reward once.
+//
+// Safe to run twice and safe to race: the grant carries a per-cycle
+// idempotency key, and the reset is conditional on the row still being on an
+// older cycle, so a concurrent win cannot have its counters wiped.
+func (s *Service) SettleUser(ctx context.Context, userID int64, cycle int) error {
+	cur, err := s.st.GetPkStreak(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if cur.CycleNo >= cycle {
+		return nil // already settled onto this cycle (or newer)
+	}
+	// Nothing earned: no grant, just move the row forward so the sweeper
+	// stops seeing it.
+	if cur.LifetimeWins > 0 && cur.CycleNo > 0 {
+		ladder, err := s.Ladder(ctx)
+		if err != nil {
+			return err
+		}
+		standing := StandingOf(ladder, cur.LifetimeWins)
+		if standing.Level > 0 {
+			now, err := s.st.DBNow(ctx)
+			if err != nil {
+				return err
+			}
+			level := ladder[standing.Level-1]
+			if err := s.grantLevel(ctx, level, standing.Level, userID,
+				cur.LifetimeWins, cur.CycleNo, now); err != nil {
+				// Leave the row on the old cycle so the next pass retries the
+				// payout instead of resetting an unpaid host to zero.
+				return err
+			}
+		}
+	}
+	return s.st.ResetPkStreakCycle(ctx, s.st.Pool(), userID, cycle)
 }
 // MaybeEvaluate grades one host at most once per throttle window. Called when
 // a host opens their rank surface; best effort â€” misses are caught by the

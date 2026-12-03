@@ -20,17 +20,26 @@ const maxGrantAmount int64 = 1_000_000_000_000
 // default to direct for PK rank â€” the product spec says "auto-credit"); a
 // claim-required rung lands as claimable and the normal claim path moves
 // the money later.
-func (s *Service) grantLevel(ctx context.Context, level store.PkRankLevel, levelNo int, userID int64, winsAtGrant int, now time.Time) error {
+// Called once per host per cycle, at settlement, for the single stage they
+// reached. cycleNo scopes the idempotency key so the same stage can pay again
+// in the next cycle instead of colliding with the last one.
+func (s *Service) grantLevel(ctx context.Context, level store.PkRankLevel, levelNo int, userID int64, winsAtGrant, cycleNo int, now time.Time) error {
 	amount := level.RewardCoins
 	if amount <= 0 {
 		return nil
 	}
+	currency := level.RewardCurrency
+	if !validCurrency(currency) {
+		// Row written before per-stage currency existed, or edited out of
+		// band. Coins is what every stage paid before, so it is the safe read.
+		currency = "coins"
+	}
 	row := store.PkRankReward{
 		ID: s.ids(), UserID: userID, LevelID: level.ID, LevelNo: levelNo,
 		Title: level.Title, Source: store.PkRankSourceLevel,
-		WinsAtGrant: winsAtGrant,
-		Amount: amount, Currency: "coins",
-		IdemKey: store.PkRankLevelIdem(userID, level.ID),
+		WinsAtGrant: winsAtGrant, CycleNo: cycleNo,
+		Amount: amount, Currency: currency,
+		IdemKey: store.PkRankLevelIdem(userID, cycleNo, level.ID),
 	}
 	if level.ClaimRequired {
 		row.Status = store.PkRankClaimable

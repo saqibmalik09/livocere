@@ -36,6 +36,12 @@ type PkRankLevel struct {
 	Title            string `json:"title"`
 	WinsAtLeast      int    `json:"wins_at_least"`
 	RewardCoins      int64  `json:"reward_coins"`
+	// RewardCurrency is what this stage pays in: coins, diamonds or beans.
+	// The column name RewardCoins is kept because old clients read it.
+	RewardCurrency string `json:"reward_currency"`
+	// MinReceivedCoins gates on the diamonds the host KEEPS after the gift
+	// split (net receive), not the gross coins the audience spent. The column
+	// name predates that rule and is left alone — live clients read it.
 	MinReceivedCoins int64  `json:"min_received_coins"`
 	MinSentCoins     int64  `json:"min_sent_coins"`
 	ClaimRequired    bool   `json:"claim_required"`
@@ -47,12 +53,13 @@ type PkRankLevel struct {
 }
 
 const pkRankLevelCols = `id, level_no, title, wins_at_least, reward_coins,
-	min_received_coins, min_sent_coins, claim_required, claim_expiry_days,
-	enabled, archived_at, created_at, updated_at`
+	reward_currency, min_received_coins, min_sent_coins, claim_required,
+	claim_expiry_days, enabled, archived_at, created_at, updated_at`
 
 func scanPkRankLevel(row pgx.Row) (PkRankLevel, error) {
 	var l PkRankLevel
 	err := row.Scan(&l.ID, &l.LevelNo, &l.Title, &l.WinsAtLeast, &l.RewardCoins,
+		&l.RewardCurrency,
 		&l.MinReceivedCoins, &l.MinSentCoins, &l.ClaimRequired, &l.ClaimExpiryDays,
 		&l.Enabled, &l.ArchivedAt, &l.CreatedAt, &l.UpdatedAt)
 	if noRows(err) {
@@ -95,9 +102,10 @@ func (s *Store) GetPkRankLevel(ctx context.Context, id int64) (PkRankLevel, erro
 func (s *Store) CreatePkRankLevel(ctx context.Context, l PkRankLevel) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO pk_rank_levels (id, level_no, title, wins_at_least, reward_coins,
-		   min_received_coins, min_sent_coins, claim_required, claim_expiry_days, enabled)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		l.ID, l.LevelNo, l.Title, l.WinsAtLeast, l.RewardCoins,
+		   reward_currency, min_received_coins, min_sent_coins, claim_required,
+		   claim_expiry_days, enabled)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		l.ID, l.LevelNo, l.Title, l.WinsAtLeast, l.RewardCoins, l.RewardCurrency,
 		l.MinReceivedCoins, l.MinSentCoins, l.ClaimRequired, l.ClaimExpiryDays, l.Enabled)
 	return err
 }
@@ -107,10 +115,11 @@ func (s *Store) CreatePkRankLevel(ctx context.Context, l PkRankLevel) error {
 func (s *Store) UpdatePkRankLevel(ctx context.Context, l PkRankLevel) error {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE pk_rank_levels SET level_no = $2, title = $3, wins_at_least = $4,
-		   reward_coins = $5, min_received_coins = $6, min_sent_coins = $7,
-		   claim_required = $8, claim_expiry_days = $9, enabled = $10, updated_at = now()
+		   reward_coins = $5, reward_currency = $6, min_received_coins = $7,
+		   min_sent_coins = $8, claim_required = $9, claim_expiry_days = $10,
+		   enabled = $11, updated_at = now()
 		 WHERE id = $1 AND archived_at IS NULL`,
-		l.ID, l.LevelNo, l.Title, l.WinsAtLeast, l.RewardCoins,
+		l.ID, l.LevelNo, l.Title, l.WinsAtLeast, l.RewardCoins, l.RewardCurrency,
 		l.MinReceivedCoins, l.MinSentCoins, l.ClaimRequired, l.ClaimExpiryDays, l.Enabled)
 	if err != nil {
 		return err
@@ -178,7 +187,13 @@ type PkStreak struct {
 	LastWinDay     *time.Time `json:"last_win_day,omitempty"`
 	MonthlyMonth   *time.Time `json:"monthly_month,omitempty"`
 	MonthlyWins    int        `json:"monthly_wins"`
-	LifetimeWins   int        `json:"lifetime_wins"`
+	// LifetimeWins counts wins in the CURRENT cycle: progress resets every
+	// cycle by product rule. The name is kept because the admin console and
+	// shipped app builds read it; pk_wins remains the all-time record.
+	LifetimeWins int   `json:"lifetime_wins"`
+	// CycleNo is the cycle the counters above belong to. A win for a newer
+	// cycle settles and zeroes the row first.
+	CycleNo        int        `json:"cycle_no"`
 	LevelID        int64      `json:"level_id,string"`
 	LevelNo        int        `json:"level_no"`
 	LevelReachedAt *time.Time `json:"level_reached_at,omitempty"`
@@ -192,11 +207,11 @@ func (s *Store) GetPkStreak(ctx context.Context, userID int64) (PkStreak, error)
 	p := PkStreak{UserID: userID}
 	err := s.pool.QueryRow(ctx,
 		`SELECT streak_days, best_streak_days, last_win_day, monthly_month,
-		        monthly_wins, lifetime_wins, level_id, level_no,
+		        monthly_wins, lifetime_wins, cycle_no, level_id, level_no,
 		        level_reached_at, rewards_total, updated_at
 		 FROM pk_streaks WHERE user_id = $1`, userID,
 	).Scan(&p.StreakDays, &p.BestStreakDays, &p.LastWinDay, &p.MonthlyMonth,
-		&p.MonthlyWins, &p.LifetimeWins, &p.LevelID, &p.LevelNo,
+		&p.MonthlyWins, &p.LifetimeWins, &p.CycleNo, &p.LevelID, &p.LevelNo,
 		&p.LevelReachedAt, &p.RewardsTotal, &p.UpdatedAt)
 	if noRows(err) {
 		return PkStreak{UserID: userID}, nil
@@ -216,51 +231,131 @@ func (s *Store) GetPkStreak(ctx context.Context, userID int64) (PkStreak, error)
 //   - monthly bucket rolls when `today`'s month differs from monthly_month.
 //
 // `today` is the UTC calendar day of the win (callers use time.Now().UTC()).
+// `cycleNo` is the cycle the win belongs to: when the stored row is parked on
+// an older cycle every counter restarts at this win, because progress does
+// not carry across cycles. rewards_total is deliberately NOT reset — it is
+// the lifetime money paid out and the console reports on it.
+//
+// The caller must settle the previous cycle BEFORE calling this, or the
+// reward owed for it is lost. Service.recordSide does exactly that.
+//
 // Returns the fresh projection so the engine can pick the next-stage ladder.
-func (s *Store) ApplyPkWinStreak(ctx context.Context, db DB, userID int64, today time.Time) (PkStreak, error) {
+func (s *Store) ApplyPkWinStreak(ctx context.Context, db DB, userID int64, today time.Time, cycleNo int) (PkStreak, error) {
 	day := today.UTC().Format("2006-01-02")
 	month := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 	var out PkStreak
 	err := db.QueryRow(ctx,
 		`INSERT INTO pk_streaks (user_id, streak_days, best_streak_days,
-		     last_win_day, monthly_month, monthly_wins, lifetime_wins, updated_at)
-		 VALUES ($1, 1, 1, $2::date, $3::date, 1, 1, now())
+		     last_win_day, monthly_month, monthly_wins, lifetime_wins,
+		     cycle_no, updated_at)
+		 VALUES ($1, 1, 1, $2::date, $3::date, 1, 1, $4, now())
 		 ON CONFLICT (user_id) DO UPDATE SET
 		     streak_days      = CASE
+		         WHEN pk_streaks.cycle_no <> EXCLUDED.cycle_no THEN 1
 		         WHEN pk_streaks.last_win_day = EXCLUDED.last_win_day
 		             THEN pk_streaks.streak_days
 		         WHEN pk_streaks.last_win_day = EXCLUDED.last_win_day - INTERVAL '1 day'
 		             THEN pk_streaks.streak_days + 1
 		         ELSE 1
 		     END,
-		     best_streak_days = GREATEST(pk_streaks.best_streak_days,
-		         CASE
-		             WHEN pk_streaks.last_win_day = EXCLUDED.last_win_day
-		                 THEN pk_streaks.streak_days
-		             WHEN pk_streaks.last_win_day = EXCLUDED.last_win_day - INTERVAL '1 day'
-		                 THEN pk_streaks.streak_days + 1
-		             ELSE 1
-		         END),
+		     best_streak_days = CASE
+		         WHEN pk_streaks.cycle_no <> EXCLUDED.cycle_no THEN 1
+		         ELSE GREATEST(pk_streaks.best_streak_days,
+		             CASE
+		                 WHEN pk_streaks.last_win_day = EXCLUDED.last_win_day
+		                     THEN pk_streaks.streak_days
+		                 WHEN pk_streaks.last_win_day = EXCLUDED.last_win_day - INTERVAL '1 day'
+		                     THEN pk_streaks.streak_days + 1
+		                 ELSE 1
+		             END)
+		     END,
 		     last_win_day     = EXCLUDED.last_win_day,
 		     monthly_month    = EXCLUDED.monthly_month,
 		     monthly_wins     = CASE
+		         WHEN pk_streaks.cycle_no <> EXCLUDED.cycle_no THEN 1
 		         WHEN pk_streaks.monthly_month = EXCLUDED.monthly_month
 		             THEN pk_streaks.monthly_wins + 1
 		         ELSE 1
 		     END,
-		     lifetime_wins    = pk_streaks.lifetime_wins + 1,
+		     lifetime_wins    = CASE
+		         WHEN pk_streaks.cycle_no <> EXCLUDED.cycle_no THEN 1
+		         ELSE pk_streaks.lifetime_wins + 1
+		     END,
+		     level_id         = CASE
+		         WHEN pk_streaks.cycle_no <> EXCLUDED.cycle_no THEN 0
+		         ELSE pk_streaks.level_id
+		     END,
+		     level_no         = CASE
+		         WHEN pk_streaks.cycle_no <> EXCLUDED.cycle_no THEN 0
+		         ELSE pk_streaks.level_no
+		     END,
+		     level_reached_at = CASE
+		         WHEN pk_streaks.cycle_no <> EXCLUDED.cycle_no THEN NULL
+		         ELSE pk_streaks.level_reached_at
+		     END,
+		     cycle_no         = EXCLUDED.cycle_no,
 		     updated_at       = now()
 		 RETURNING streak_days, best_streak_days, last_win_day, monthly_month,
-		           monthly_wins, lifetime_wins, level_id, level_no,
+		           monthly_wins, lifetime_wins, cycle_no, level_id, level_no,
 		           level_reached_at, rewards_total, updated_at`,
-		userID, day, month).Scan(&out.StreakDays, &out.BestStreakDays, &out.LastWinDay,
-		&out.MonthlyMonth, &out.MonthlyWins, &out.LifetimeWins,
+		userID, day, month, cycleNo).Scan(&out.StreakDays, &out.BestStreakDays, &out.LastWinDay,
+		&out.MonthlyMonth, &out.MonthlyWins, &out.LifetimeWins, &out.CycleNo,
 		&out.LevelID, &out.LevelNo, &out.LevelReachedAt, &out.RewardsTotal, &out.UpdatedAt)
 	if err != nil {
 		return PkStreak{}, err
 	}
 	out.UserID = userID
 	return out, nil
+}
+
+// PkStreaksToSettle pages hosts still parked on a cycle older than `cycle`
+// who have wins to settle. Keyset by user_id so the sweeper is bounded.
+func (s *Store) PkStreaksToSettle(ctx context.Context, cycle int, afterUser int64, limit int) ([]PkStreak, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT user_id, lifetime_wins, cycle_no
+		 FROM pk_streaks
+		 WHERE cycle_no < $1 AND lifetime_wins > 0 AND user_id > $2
+		 ORDER BY user_id
+		 LIMIT $3`, cycle, afterUser, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]PkStreak, 0, limit)
+	for rows.Next() {
+		var p PkStreak
+		if err := rows.Scan(&p.UserID, &p.LifetimeWins, &p.CycleNo); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ResetPkStreakCycle zeroes one host's cycle progress and parks the row on
+// `cycle`. Conditional on the row still being on an older cycle, so a
+// concurrent settler or an in-flight win cannot double-reset and wipe wins
+// that already belong to the new cycle. rewards_total survives: it is the
+// lifetime payout total, not cycle progress.
+func (s *Store) ResetPkStreakCycle(ctx context.Context, db DB, userID int64, cycle int) error {
+	_, err := db.Exec(ctx,
+		`UPDATE pk_streaks SET
+		     streak_days      = 0,
+		     best_streak_days = 0,
+		     last_win_day     = NULL,
+		     monthly_month    = NULL,
+		     monthly_wins     = 0,
+		     lifetime_wins    = 0,
+		     level_id         = 0,
+		     level_no         = 0,
+		     level_reached_at = NULL,
+		     cycle_no         = $2,
+		     updated_at       = now()
+		 WHERE user_id = $1 AND cycle_no < $2`, userID, cycle)
+	return err
 }
 
 // BreakPkStreak zeroes the streak for a host who lost a Random PK (the
@@ -344,7 +439,7 @@ func (s *Store) ListPkStreaks(ctx context.Context, q PkStreakQuery) ([]PkStreakR
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT g.user_id, g.streak_days, g.best_streak_days, g.last_win_day,
-		        g.monthly_month, g.monthly_wins, g.lifetime_wins,
+		        g.monthly_month, g.monthly_wins, g.lifetime_wins, g.cycle_no,
 		        g.level_id, g.level_no, g.level_reached_at, g.rewards_total,
 		        g.updated_at,
 		        u.username, coalesce(p.full_name, ''), coalesce(p.avatar_url, ''),
@@ -367,7 +462,7 @@ func (s *Store) ListPkStreaks(ctx context.Context, q PkStreakQuery) ([]PkStreakR
 	for rows.Next() {
 		var r PkStreakRow
 		if err := rows.Scan(&r.UserID, &r.StreakDays, &r.BestStreakDays, &r.LastWinDay,
-			&r.MonthlyMonth, &r.MonthlyWins, &r.LifetimeWins,
+			&r.MonthlyMonth, &r.MonthlyWins, &r.LifetimeWins, &r.CycleNo,
 			&r.LevelID, &r.LevelNo, &r.LevelReachedAt, &r.RewardsTotal,
 			&r.UpdatedAt,
 			&r.Username, &r.FullName, &r.AvatarURL, &r.Claimable); err != nil {
@@ -412,6 +507,9 @@ type PkRankReward struct {
 	Title        string     `json:"title"`
 	Source       string     `json:"source"`
 	WinsAtGrant  int        `json:"wins_at_grant"`
+	// CycleNo is the cycle this grant settled. 0 for console grants and for
+	// rows written before cycle settlement existed.
+	CycleNo      int        `json:"cycle_no"`
 	Amount       int64      `json:"amount"`
 	Currency     string     `json:"currency"`
 	Status       string     `json:"status"`
@@ -425,9 +523,17 @@ type PkRankReward struct {
 }
 
 // PkRankLevelIdem is the grader's exactly-once key: one reward per host per
-// level, however often grading runs.
-func PkRankLevelIdem(userID, levelID int64) string {
-	return "pkrank:" + strconv.FormatInt(userID, 10) + ":" + strconv.FormatInt(levelID, 10)
+// level per CYCLE, however often settlement runs.
+//
+// The cycle segment is load-bearing. Progress resets every cycle, so the same
+// host reaches the same stage again and again; without it the second cycle's
+// grant would collide with the first on the unique idem_key index and the
+// host would silently never be paid again. Grants written before cycles
+// existed used the two-part key and are untouched by this format.
+func PkRankLevelIdem(userID int64, cycleNo int, levelID int64) string {
+	return "pkrank:" + strconv.FormatInt(userID, 10) +
+		":c" + strconv.Itoa(cycleNo) +
+		":" + strconv.FormatInt(levelID, 10)
 }
 // PkRankAdminIdem is the console's exactly-once key for a manual grant.
 func PkRankAdminIdem(adminID int64, clientID string) string {
@@ -435,13 +541,13 @@ func PkRankAdminIdem(adminID int64, clientID string) string {
 }
 
 const pkRankRewardCols = `id, user_id, level_id, level_no, title, source,
-	wins_at_grant, amount, currency, status, idem_key, granted_by, note,
+	wins_at_grant, cycle_no, amount, currency, status, idem_key, granted_by, note,
 	granted_at, expires_at, claimed_at, COALESCE(claim_ref, '')`
 
 func scanPkRankReward(row pgx.Row) (PkRankReward, error) {
 	var r PkRankReward
 	err := row.Scan(&r.ID, &r.UserID, &r.LevelID, &r.LevelNo, &r.Title, &r.Source,
-		&r.WinsAtGrant, &r.Amount, &r.Currency, &r.Status, &r.IdemKey, &r.GrantedBy,
+		&r.WinsAtGrant, &r.CycleNo, &r.Amount, &r.Currency, &r.Status, &r.IdemKey, &r.GrantedBy,
 		&r.Note, &r.GrantedAt, &r.ExpiresAt, &r.ClaimedAt, &r.ClaimRef)
 	if noRows(err) {
 		return PkRankReward{}, ErrNotFound
@@ -455,11 +561,12 @@ func scanPkRankReward(row pgx.Row) (PkRankReward, error) {
 func (s *Store) InsertPkRankReward(ctx context.Context, db DB, r PkRankReward) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`INSERT INTO pk_rank_rewards (id, user_id, level_id, level_no, title, source,
-		   wins_at_grant, amount, currency, status, idem_key, granted_by, note, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		   wins_at_grant, cycle_no, amount, currency, status, idem_key, granted_by,
+		   note, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		 ON CONFLICT (idem_key) DO NOTHING`,
 		r.ID, r.UserID, r.LevelID, r.LevelNo, r.Title, r.Source,
-		r.WinsAtGrant, r.Amount, r.Currency, r.Status, r.IdemKey, r.GrantedBy,
+		r.WinsAtGrant, r.CycleNo, r.Amount, r.Currency, r.Status, r.IdemKey, r.GrantedBy,
 		r.Note, r.ExpiresAt)
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, err
@@ -475,11 +582,13 @@ func (s *Store) InsertPkRankReward(ctx context.Context, db DB, r PkRankReward) (
 	return true, nil
 }
 
-// GrantedPkRankLevelIDs is the set of level ids a user already earned.
-func (s *Store) GrantedPkRankLevelIDs(ctx context.Context, db DB, userID int64) (map[int64]struct{}, error) {
+// GrantedPkRankLevelIDs is the set of level ids a user already earned in one
+// cycle. Scoped to the cycle because progress resets: a stage paid last cycle
+// must not block the same stage being paid again this cycle.
+func (s *Store) GrantedPkRankLevelIDs(ctx context.Context, db DB, userID int64, cycleNo int) (map[int64]struct{}, error) {
 	rows, err := db.Query(ctx,
 		`SELECT level_id FROM pk_rank_rewards
-		 WHERE user_id = $1 AND source = 'level'`, userID)
+		 WHERE user_id = $1 AND source = 'level' AND cycle_no = $2`, userID, cycleNo)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +660,11 @@ type PkRankRewardQuery struct {
 	Status   string
 	Source   string
 	BeforeID int64
-	Limit    int
+	// CycleNo restricts to one ranking cycle. Nil means every cycle, which
+	// is what the reward-history views want; the live dashboard passes the
+	// current cycle so last cycle's payout does not read as this cycle's.
+	CycleNo *int
+	Limit   int
 }
 
 // ListPkRankRewards pages grants newest first.
@@ -579,6 +692,9 @@ func (s *Store) ListPkRankRewards(ctx context.Context, q PkRankRewardQuery) ([]P
 	}
 	if q.BeforeID > 0 {
 		add(` AND id < $`, q.BeforeID)
+	}
+	if q.CycleNo != nil {
+		add(` AND cycle_no = $`, *q.CycleNo)
 	}
 	args = append(args, q.Limit)
 	sql += ` ORDER BY id DESC LIMIT $` + strconv.Itoa(len(args))
