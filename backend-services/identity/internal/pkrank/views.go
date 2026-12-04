@@ -1,4 +1,4 @@
-﻿package pkrank
+package pkrank
 
 import (
 	"context"
@@ -9,20 +9,23 @@ import (
 
 // LevelView is one rung as the host sees it on their dashboard.
 type LevelView struct {
-	LevelID          int64  `json:"level_id,string"`
-	Level            int    `json:"level"`
-	Title            string `json:"title"`
-	WinsAtLeast      int    `json:"wins_at_least"`
-	RewardCoins      int64  `json:"reward_coins"`
+	LevelID     int64  `json:"level_id,string"`
+	ID          int64  `json:"id,string"`
+	Level       int    `json:"level"`
+	LevelNo     int    `json:"level_no"`
+	Title       string `json:"title"`
+	WinsAtLeast int    `json:"wins_at_least"`
+	RewardCoins int64  `json:"reward_coins"`
 	// RewardCurrency is what this stage pays in: coins, diamonds or beans.
 	RewardCurrency string `json:"reward_currency"`
 	// MinReceivedCoins is the NET receive gate: diamonds the host keeps
 	// after the gift split. The key is unchanged because shipped app builds
 	// read it.
-	MinReceivedCoins int64  `json:"min_received_coins"`
-	MinSentCoins     int64  `json:"min_sent_coins"`
-	ClaimRequired    bool   `json:"claim_required"`
-	Reached          bool   `json:"reached"`
+	MinReceivedCoins int64 `json:"min_received_coins"`
+	MinSentCoins     int64 `json:"min_sent_coins"`
+	ClaimRequired    bool  `json:"claim_required"`
+	Enabled          bool  `json:"enabled"`
+	Reached          bool  `json:"reached"`
 	// RewardStatus is this host's grant for the rung: "" (not granted),
 	// claimable, claimed, paid or expired.
 	RewardStatus string `json:"reward_status,omitempty"`
@@ -49,10 +52,10 @@ type Overview struct {
 	// 503, so the streak chip on a profile still shows.
 	Enabled bool `json:"enabled"`
 	// Config echo so the client can draw thresholds without a second read.
-	RandomDurationSec int                  `json:"random_duration_sec"`
-	Standing          Standing             `json:"standing"`
-	Streak            StreakView           `json:"streak"`
-	Levels            []LevelView          `json:"levels"`
+	RandomDurationSec int         `json:"random_duration_sec"`
+	Standing          Standing    `json:"standing"`
+	Streak            StreakView  `json:"streak"`
+	Levels            []LevelView `json:"levels"`
 	// Claimables are rewards whose stage carried `claim_required = true` and
 	// which are still open; the client renders a Claim button when this is
 	// non-empty. ClaimableCoins is the sum for a one-tap claim-all UI.
@@ -123,16 +126,20 @@ func (s *Service) Overview(ctx context.Context, userID int64) (Overview, error) 
 	}
 	for i, l := range ladder {
 		v := LevelView{
-			LevelID: l.ID, Level: i + 1, Title: l.Title,
+			LevelID: l.ID, ID: l.ID, Level: i + 1, LevelNo: i + 1, Title: l.Title,
 			WinsAtLeast: l.WinsAtLeast, RewardCoins: l.RewardCoins,
-			RewardCurrency:   l.RewardCurrency,
+			RewardCurrency:   s.PayCurrency(l.RewardCurrency),
 			MinReceivedCoins: l.MinReceivedCoins, MinSentCoins: l.MinSentCoins,
 			ClaimRequired: l.ClaimRequired,
+			Enabled:       l.Enabled,
 			Reached:       proj.LifetimeWins >= l.WinsAtLeast,
 		}
 		if g, ok := byLevel[l.ID]; ok {
 			v.RewardStatus = g.Status
 			v.RewardCoins = g.Amount
+			if g.Currency != "" {
+				v.RewardCurrency = g.Currency
+			}
 		}
 		out.Levels = append(out.Levels, v)
 	}
@@ -153,12 +160,12 @@ func (s *Service) Overview(ctx context.Context, userID int64) (Overview, error) 
 // profile. One read, no join; the ladder is not consulted so a host with
 // no configured ladder still shows a streak.
 type Badge struct {
-	UserID         int64  `json:"user_id,string"`
-	StreakDays     int    `json:"streak_days"`
-	BestStreakDays int    `json:"best_streak_days"`
-	MonthlyWins    int    `json:"monthly_wins"`
-	LifetimeWins   int    `json:"lifetime_wins"`
-	MonthlyMonthMs int64  `json:"monthly_month_ms,omitempty"`
+	UserID         int64 `json:"user_id,string"`
+	StreakDays     int   `json:"streak_days"`
+	BestStreakDays int   `json:"best_streak_days"`
+	MonthlyWins    int   `json:"monthly_wins"`
+	LifetimeWins   int   `json:"lifetime_wins"`
+	MonthlyMonthMs int64 `json:"monthly_month_ms,omitempty"`
 }
 
 // Badge for a user's profile view.

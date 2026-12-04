@@ -118,37 +118,131 @@ internal fun PkRankScreen(copy: Copy, onBack: () -> Unit) {
                 if (loading) Spinner(rdp(18), ProfileTokens.Accent)
             }
 
-            val ov = overview
-            when {
-                ov == null && error.isNotEmpty() -> PkRankBanner(error, danger = true)
-                ov == null -> Box(
-                    Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) { Spinner(rdp(26), ProfileTokens.Accent) }
-                else -> PkRankBody(
-                    copy = copy,
-                    ov = ov,
-                    claiming = claiming,
-                    toast = toast,
-                    onClaim = {
-                        if (claiming || ov.claimables.isEmpty()) return@PkRankBody
-                        claiming = true
-                        scope.launch {
-                            val idem = UUID.randomUUID().toString()
-                            val r = withContext(Dispatchers.IO) {
-                                runFeature(null) { Xani.pkRank.claim(idem) }
-                            }
-                            claiming = false
-                            val v = r?.value
-                            if (v != null) {
-                                toast = copy.t(Copy.PkRankClaimedToast, "n" to formatNumber(v.amount))
-                                reloadKey++
-                            } else {
-                                toast = r?.message?.takeIf { it.isNotBlank() } ?: ""
-                            }
+            PkRankPane(
+                copy = copy,
+                overview = overview,
+                loading = loading,
+                claiming = claiming,
+                toast = toast,
+                error = error,
+                onClaim = {
+                    val ov = overview ?: return@PkRankPane
+                    if (claiming || (ov.claimables.isEmpty() && ov.claimableCoins <= 0L)) return@PkRankPane
+                    claiming = true
+                    scope.launch {
+                        val idem = UUID.randomUUID().toString()
+                        val r = withContext(Dispatchers.IO) {
+                            runFeature(null) { Xani.pkRank.claim(idem) }
                         }
-                    },
-                )
+                        claiming = false
+                        val v = r?.value
+                        if (v != null) {
+                            toast = copy.t(Copy.PkRankClaimedToast, "n" to formatNumber(v.amount))
+                            reloadKey++
+                        } else {
+                            toast = r?.message?.takeIf { it.isNotBlank() } ?: ""
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Ladder + claim, without the screen chrome. Income embeds this as its PK
+ * tab so a host who earned a stage can claim it in the same place as live
+ * and creator rewards.
+ */
+@Composable
+internal fun PkRankPane(
+    copy: Copy,
+    modifier: Modifier = Modifier,
+    overview: PkRankOverview? = null,
+    loading: Boolean = false,
+    claiming: Boolean = false,
+    toast: String = "",
+    error: String = "",
+    onClaim: () -> Unit = {},
+    /** When set, this pane loads `/v1/me/pk/rank` itself (Income tab). */
+    selfLoad: Boolean = false,
+) {
+    var ov by remember { mutableStateOf(overview) }
+    var load by remember { mutableStateOf(loading) }
+    var busy by remember { mutableStateOf(claiming) }
+    var note by remember { mutableStateOf(toast) }
+    var fail by remember { mutableStateOf(error) }
+    var reload by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(overview, loading, claiming, toast, error) {
+        if (!selfLoad) {
+            ov = overview
+            load = loading
+            busy = claiming
+            note = toast
+            fail = error
+        }
+    }
+    LaunchedEffect(selfLoad, reload) {
+        if (!selfLoad) return@LaunchedEffect
+        load = true
+        val r = withContext(Dispatchers.IO) {
+            runFeature(null) { Xani.pkRank.me() }
+        }
+        load = false
+        val value = r?.value
+        if (value != null) {
+            ov = value
+            fail = ""
+        } else if (ov == null) {
+            fail = r?.message?.takeIf { it.isNotBlank() } ?: "Could not load"
+        }
+    }
+
+    val claimNow: () -> Unit = {
+        if (selfLoad) {
+            val cur = ov
+            if (!busy && cur != null && (cur.claimables.isNotEmpty() || cur.claimableCoins > 0L)) {
+                busy = true
+                scope.launch {
+                    val idem = UUID.randomUUID().toString()
+                    val r = withContext(Dispatchers.IO) {
+                        runFeature(null) { Xani.pkRank.claim(idem) }
+                    }
+                    busy = false
+                    val v = r?.value
+                    if (v != null) {
+                        note = copy.t(Copy.PkRankClaimedToast, "n" to formatNumber(v.amount))
+                        reload++
+                    } else {
+                        note = r?.message?.takeIf { it.isNotBlank() } ?: ""
+                    }
+                }
+            }
+        } else {
+            onClaim()
+        }
+    }
+
+    Box(modifier.fillMaxSize()) {
+        when {
+            ov == null && fail.isNotEmpty() -> PkRankBanner(fail, danger = true)
+            ov == null -> Box(
+                Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) { Spinner(rdp(26), ProfileTokens.Accent) }
+            else -> PkRankBody(
+                copy = copy,
+                ov = ov!!,
+                claiming = busy,
+                toast = note,
+                onClaim = claimNow,
+            )
+        }
+        if (selfLoad && load && ov != null) {
+            Box(Modifier.fillMaxWidth().padding(top = rdp(8)), contentAlignment = Alignment.TopCenter) {
+                Spinner(rdp(16), ProfileTokens.Accent)
             }
         }
     }
@@ -179,8 +273,10 @@ private fun PkRankBody(
                 }
                 PkRankHero(copy, ov)
                 Spacer(Modifier.height(rdp(12)))
-                if (ov.claimableCoins > 0L) {
-                    ClaimBar(copy, ov.claimableCoins, claiming, onClaim)
+                val claimAmt = ov.claimableCoins.takeIf { it > 0L }
+                    ?: ov.claimables.sumOf { it.amount }
+                if (claimAmt > 0L || ov.claimables.isNotEmpty()) {
+                    ClaimBar(copy, claimAmt.coerceAtLeast(1L), claiming, onClaim)
                     Spacer(Modifier.height(rdp(12)))
                 }
                 PkRankRules(copy)
@@ -194,11 +290,11 @@ private fun PkRankBody(
                 Spacer(Modifier.height(rdp(8)))
             }
         }
-        items(ov.levels.filter { it.enabled }, key = { it.id }) { level ->
+        items(ov.levels.filter { it.enabled }, key = { "${it.id}-${it.levelNo}" }) { level ->
             LevelRow(
                 copy = copy,
                 level = level,
-                reached = ov.streak.lifetimeWins >= level.winsAtLeast,
+                reached = ov.streak.lifetimeWins >= level.winsAtLeast || level.rewardStatus.isNotEmpty(),
                 inProgress = ov.standing.nextLevel == level.levelNo,
                 wins = ov.streak.lifetimeWins,
             )
@@ -328,12 +424,15 @@ private fun LevelRow(
     wins: Int,
 ) {
     val status = when {
+        level.rewardStatus == "claimable" -> copy.t(Copy.RewardsStatusClaimable)
+        level.rewardStatus == "claimed" || level.rewardStatus == "paid" -> copy.t(Copy.PkRankStageDone)
         reached -> copy.t(Copy.PkRankStageDone)
         inProgress -> copy.t(Copy.PkRankStageActive)
         else -> copy.t(Copy.PkRankStageLocked)
     }
     val accent = when {
-        reached -> Color(0xFF10B981)
+        level.rewardStatus == "claimable" -> Color(0xFFF59E0B)
+        reached || level.rewardStatus == "claimed" || level.rewardStatus == "paid" -> Color(0xFF10B981)
         inProgress -> ProfileTokens.Accent
         else -> ProfileTokens.Sub
     }

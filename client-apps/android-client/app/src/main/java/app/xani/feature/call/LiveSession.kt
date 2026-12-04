@@ -1338,6 +1338,8 @@ object LiveSession {
     fun setStyle(tint: String) {
         val ui = _state.value ?: return
         if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over || tint.isEmpty()) return
+        // Washes and photo backdrops are the audio room look. Video stays on camera.
+        if (ui.room.kind != "audio") return
         val beforeTint = ui.room.tint
         val beforeBg = ui.room.bgUrl
         val beforeStyled = ui.styled

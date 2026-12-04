@@ -1,4 +1,4 @@
-﻿// Package pkrank runs the PK winning ranking: admin-configured stages on
+// Package pkrank runs the PK winning ranking: admin-configured stages on
 // how many eligible Random-PK wins a host has stacked up, and a snap-style
 // daily streak surfaced on the profile. The engine is modelled on
 // internal/gamerank: one ledger entry per rung with an idempotency ref, two
@@ -30,6 +30,7 @@ import (
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 )
+
 // Wallets receives balance changes after commit so open surfaces update
 // without a refresh (the profile hub's wallet frame).
 type Wallets interface {
@@ -71,13 +72,14 @@ type Service struct {
 
 // Setting keys. Kept in sync with the defaults seeded by 00104_pk_rank.sql.
 const (
-	keyEnabled      = "pk.rank.enabled"
-	keyRandomDur    = "pk.random.duration_sec"
-	keyRandomTO     = "pk.random.pair_timeout_sec"
-	keyRandomPool   = "pk.random.pool_size"
-	keyRandomCandTO = "pk.random.candidate_ttl_sec"
-	keyCycleDays    = "pk.rank.cycle_days"
-	keyCycleAnchor  = "pk.rank.cycle_anchor"
+	keyEnabled        = "pk.rank.enabled"
+	keyRewardCurrency = "pk.rank.reward_currency"
+	keyRandomDur      = "pk.random.duration_sec"
+	keyRandomTO       = "pk.random.pair_timeout_sec"
+	keyRandomPool     = "pk.random.pool_size"
+	keyRandomCandTO   = "pk.random.candidate_ttl_sec"
+	keyCycleDays      = "pk.rank.cycle_days"
+	keyCycleAnchor    = "pk.rank.cycle_anchor"
 )
 
 const (
@@ -125,12 +127,40 @@ func New(d Deps) *Service {
 		lastEval: make(map[int64]time.Time),
 	}
 }
+
 // Enabled reports the kill-switch (default on if unset).
 func (s *Service) Enabled() bool {
 	if s.cache == nil {
 		return true
 	}
 	return s.cache.Bool(keyEnabled, true)
+}
+
+// RewardCurrencyPolicy is the dashboard payout policy: "stage" (each stage
+// uses its own wallet) or coins / diamonds / beans (every stage grant uses
+// that wallet). Invalid / empty reads as "stage".
+func (s *Service) RewardCurrencyPolicy() string {
+	if s.cache == nil {
+		return "stage"
+	}
+	c := strings.ToLower(strings.TrimSpace(s.cache.String(keyRewardCurrency, "stage")))
+	if c == "stage" || validCurrency(c) {
+		return c
+	}
+	return "stage"
+}
+
+// PayCurrency is the wallet a grant actually credits. A coins/diamonds/beans
+// policy wins; "stage" (or empty) uses [levelCurrency], then coins.
+func (s *Service) PayCurrency(levelCurrency string) string {
+	pol := s.RewardCurrencyPolicy()
+	if validCurrency(pol) {
+		return pol
+	}
+	if validCurrency(levelCurrency) {
+		return levelCurrency
+	}
+	return "coins"
 }
 
 // RandomDurationSec is the exact duration Random PK must run, from settings.
@@ -144,6 +174,7 @@ func (s *Service) RandomDurationSec() int {
 	}
 	return v
 }
+
 // RandomPairTimeoutSec is how long PairRandomPk waits for someone to accept.
 func (s *Service) RandomPairTimeoutSec() int {
 	if s.cache == nil {
@@ -155,6 +186,7 @@ func (s *Service) RandomPairTimeoutSec() int {
 	}
 	return v
 }
+
 // RandomPoolSize is how many candidate hosts PairRandomPk considers.
 func (s *Service) RandomPoolSize() int {
 	if s.cache == nil {
@@ -423,6 +455,7 @@ func (s *Service) SettleUser(ctx context.Context, userID int64, cycle int) error
 	}
 	return s.st.ResetPkStreakCycle(ctx, s.st.Pool(), userID, cycle)
 }
+
 // MaybeEvaluate grades one host at most once per throttle window. Called when
 // a host opens their rank surface; best effort â€” misses are caught by the
 // sweeper.
@@ -443,6 +476,7 @@ func (s *Service) MaybeEvaluate(ctx context.Context, userID int64) {
 		logErr("grade "+fmtID(userID), err)
 	}
 }
+
 // sweepTick grades hosts who won a Random PK recently, in bounded keyset
 // pages, so rungs land for hosts who never open the dashboard.
 func (s *Service) sweepTick(ctx context.Context) {

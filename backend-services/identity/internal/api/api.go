@@ -135,8 +135,8 @@ func New(d Deps) http.Handler {
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
 		push:     d.Push,
 		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, creator: d.Creator, comm: d.Commission, paid: d.PaidContact,
-		grank:    d.GameRank,
-		pkrank:   d.PkRank,
+		grank:     d.GameRank,
+		pkrank:    d.PkRank,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
 	}
@@ -951,6 +951,8 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/pk-rank/progress", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankProgress)))
 	get("/v1/admin/pk-rank/rewards", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankRewards)))
 	post("/v1/admin/pk-rank/grants", loginLimit, h.authed(h.requirePerm(permPkRank, h.adminPkRankGrant)))
+	get("/v1/admin/settings/pk-rank", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankSettingsGet)))
+	put("/v1/admin/settings/pk-rank", loginLimit, h.authed(h.requireAnyPerm([]string{permPkRank, "admin.manage_settings"}, h.adminPkRankSettingsPut)))
 
 	// ─── paid chat & calls (sender pays receiver per message / call / minute) ──
 	get("/v1/me/paid-contact", readLimit, h.authed(h.myPaidContact))

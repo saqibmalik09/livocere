@@ -18,8 +18,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -706,15 +707,15 @@ internal fun AudioStage(
 ) {
     val total = stage.seats.coerceIn(1, StageData.AudioSeatMax)
     val bySeat = remember(stage.members) { stage.members.associateBy { it.seat } }
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val gap = rdp(14)
-        // Four seats across, with air at the sides so the rings stay small.
-        val well = ((maxWidth - rdp(36) - gap * 3) / 4f).coerceIn(rdp(46), rdp(54))
+    // Fill the leftover stage; extra rows scroll instead of shrinking the
+    // wells. Incoming height must never squash a circle into an oval.
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val gap = rdp(12)
+        val well = ((maxWidth - rdp(24) - gap * 3) / 4f).coerceIn(rdp(52), rdp(72))
         val hostWell = well
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = maxHeight)
                 .verticalScroll(rememberScrollState())
                 .padding(top = rdp(4), bottom = rdp(4)),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -819,11 +820,11 @@ private fun SeatWell(
     val frameW = if (host) size * 1.7f else size
     Column(
         Modifier
-            .width(frameW)
+            .requiredWidth(frameW)
             .pressable(pressedScale = 0.94f, onClick = onTap),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.width(frameW).height(size), contentAlignment = Alignment.Center) {
+        Box(Modifier.requiredSize(width = frameW, height = size), contentAlignment = Alignment.Center) {
             if (host && member == null) {
                 Image(
                     painter = painterResource(R.drawable.royal_wings),
@@ -832,7 +833,7 @@ private fun SeatWell(
                     contentScale = ContentScale.Fit,
                 )
             }
-            Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+            Box(Modifier.requiredSize(size), contentAlignment = Alignment.Center) {
             if (member == null) {
                 Box(
                     Modifier

@@ -252,9 +252,9 @@ internal fun CreateLiveFlow(
         seats = if (isVideo) 0 else resolvedSeats,
         hostSeat = hostSeat,
         bannerTint = BannerTints.getOrElse(banner) { BannerTints[0] },
-        // An upload still in flight or failed falls back to the tint: going
-        // live never waits on a picture.
-        coverKey = if (banner == BannerCover) cover.key.ifEmpty { saved.coverKey } else "",
+        // Audio listing card only. Video broadcasts do not carry a gallery
+        // cover — leftover audio picks must not become the video poster.
+        coverKey = if (isVideo) "" else if (banner == BannerCover) cover.key.ifEmpty { saved.coverKey } else "",
         frontCamera = frontCam,
     )
 

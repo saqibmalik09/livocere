@@ -30,22 +30,31 @@ data class PkRankLevel(
     val minSentCoins: Long,
     val claimRequired: Boolean,
     val enabled: Boolean,
+    /** This host's grant for the rung: claimable, claimed, paid, expired, or empty. */
+    val rewardStatus: String = "",
 ) {
     companion object {
-        fun from(json: JSONObject) = PkRankLevel(
-            id = json.id("id"),
-            levelNo = json.int("level_no"),
-            title = json.str("title"),
-            winsAtLeast = json.int("wins_at_least"),
-            rewardCoins = json.long("reward_coins"),
-            // A server that predates per-stage currency sends nothing here;
-            // coins is what every stage paid then.
-            rewardCurrency = json.str("reward_currency").ifBlank { "coins" },
-            minReceivedCoins = json.long("min_received_coins"),
-            minSentCoins = json.long("min_sent_coins"),
-            claimRequired = json.bool("claim_required"),
-            enabled = json.bool("enabled"),
-        )
+        fun from(json: JSONObject): PkRankLevel {
+            // Overview sends LevelView (`level_id` / `level`); admin lists send
+            // the store row (`id` / `level_no`). Read both so the ladder is
+            // never an empty filter of zero-id rows.
+            val id = json.id("level_id").takeIf { it != 0L } ?: json.id("id")
+            val levelNo = json.int("level").takeIf { it != 0 } ?: json.int("level_no")
+            val enabled = if (!json.has("enabled") || json.isNull("enabled")) true else json.bool("enabled")
+            return PkRankLevel(
+                id = id,
+                levelNo = levelNo,
+                title = json.str("title"),
+                winsAtLeast = json.int("wins_at_least"),
+                rewardCoins = json.long("reward_coins"),
+                rewardCurrency = json.str("reward_currency").ifBlank { "coins" },
+                minReceivedCoins = json.long("min_received_coins"),
+                minSentCoins = json.long("min_sent_coins"),
+                claimRequired = json.bool("claim_required"),
+                enabled = enabled,
+                rewardStatus = json.str("reward_status"),
+            )
+        }
     }
 }
 

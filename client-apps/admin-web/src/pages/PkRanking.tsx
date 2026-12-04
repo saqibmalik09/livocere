@@ -176,7 +176,8 @@ export function PkRankingPage() {
             stage. Progress runs in cycles: nothing pays out mid-cycle, and when a cycle ends
             each host is paid once for the highest stage they reached, then starts again from
             zero. Rewards credit directly or wait as a claim, the same path as every other
-            ledger reward.
+            ledger reward. The payout policy below sets whether those grants land as coins,
+            diamonds or beans — or stay on each stage&apos;s own wallet.
           </p>
         </div>
         <Button onClick={() => setDraft(emptyDraft(nextLevelNo))}>New stage</Button>
@@ -184,6 +185,8 @@ export function PkRankingPage() {
 
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
+
+      <PolicyCard onError={setError} onSaved={setOk} />
 
       {draft ? (
         <LevelEditor
@@ -363,7 +366,8 @@ function LevelEditor({
             <option value="beans">Beans</option>
           </select>
           <span className="muted" style={{ fontSize: 12 }}>
-            Which wallet this stage credits.
+            Which wallet this stage credits when the payout policy is “each stage”.
+            A coins / diamonds / beans policy overrides this at grant time.
           </span>
         </label>
         <Field
@@ -621,6 +625,106 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
         </div>
       ) : null}
     </Card>
+  )
+}
+
+const PAY_IN: { value: string; label: string }[] = [
+  { value: 'stage', label: 'Each stage (own wallet)' },
+  { value: 'coins', label: 'Coins' },
+  { value: 'diamonds', label: 'Diamonds' },
+  { value: 'beans', label: 'Beans' },
+]
+
+type PkRankSettings = {
+  values: { enabled?: boolean; reward_currency?: string }
+  controls: { name: string; kind: string; label: string; help: string; options?: string[] }[]
+}
+
+/**
+ * Operator policy for this ladder: on/off, and which wallet cycle grants
+ * credit. Same keys as Settings → PK ranking.
+ */
+function PolicyCard({ onError, onSaved }: { onError: (msg: string) => void; onSaved: (msg: string) => void }) {
+  const [enabled, setEnabled] = useState(true)
+  const [currency, setCurrency] = useState('stage')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    void (async () => {
+      const r = await get<PkRankSettings>('/v1/admin/settings/pk-rank')
+      setLoading(false)
+      if (!r.ok) {
+        onError(r.message)
+        return
+      }
+      setEnabled(!!r.data.values?.enabled)
+      setCurrency(r.data.values?.reward_currency || 'stage')
+    })()
+  }, [onError])
+
+  const save = async () => {
+    setSaving(true)
+    const r = await put<PkRankSettings>('/v1/admin/settings/pk-rank', {
+      enabled,
+      reward_currency: currency,
+    })
+    setSaving(false)
+    if (!r.ok) {
+      onError(r.message)
+      return
+    }
+    setEnabled(!!r.data.values?.enabled)
+    setCurrency(r.data.values?.reward_currency || 'stage')
+    onSaved(
+      currency === 'stage'
+        ? 'Policy saved. Each stage still pays in its own wallet.'
+        : `Policy saved. Cycle grants now credit ${currency}. Already-paid rewards stay as they were.`,
+    )
+  }
+
+  return (
+    <div style={{ marginBottom: 16 }}>
+    <Card>
+      <h2 style={{ marginTop: 0 }}>Payout policy</h2>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Applies to the next cycle grant. Changing this does not rewrite a reward a host
+        already received.
+      </p>
+      {loading ? (
+        <p className="muted">Loading policy…</p>
+      ) : (
+        <div className="form-grid">
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>PK ranking</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 36 }}>
+              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+              <span style={{ fontSize: 13 }}>{enabled ? 'Enabled' : 'Off (no new wins graded, no cycle grant)'}</span>
+            </label>
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Stage rewards paid in</span>
+            <select style={selectStyle} value={currency} onChange={(e) => setCurrency(e.target.value)}>
+              {PAY_IN.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <span className="muted" style={{ fontSize: 12 }}>
+              Coins, diamonds or beans credit every stage grant in that wallet. Each stage
+              uses the Paid-in field on the stage editor.
+            </span>
+          </label>
+        </div>
+      )}
+      <div className="form-actions" style={{ marginTop: 12 }}>
+        <Button loading={saving} disabled={loading} onClick={() => void save()}>
+          Save policy
+        </Button>
+      </div>
+    </Card>
+    </div>
   )
 }
 

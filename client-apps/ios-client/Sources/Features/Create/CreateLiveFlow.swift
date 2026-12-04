@@ -694,7 +694,7 @@ private struct LiveRoomView: View {
                 .frame(height: (lensOpen && config.isVideo ? 96 : 160) * scale)
 
                 if lensOpen && config.isVideo {
-                    LensTray(controller: LensStore.live, compact: true, initial: .background)
+                    LensTray(controller: LensStore.live, compact: true, initial: .beauty, beautyOnly: true)
                         .padding(.bottom, 4 * scale)
                 }
 
@@ -865,6 +865,7 @@ private struct LiveRoomView: View {
         .keepScreenAwake()
         .animation(.easeInOut(duration: 0.24), value: rewards.toast)
         .onAppear {
+            if config.isVideo { LensStore.live.setBackground(.none) }
             LiveSession.shared.goLive(video: config.isVideo, title: config.title, seats: config.seats)
             rewards.start(isVideo: config.isVideo, live: true)
         }

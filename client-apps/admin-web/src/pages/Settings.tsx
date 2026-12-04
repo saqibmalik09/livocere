@@ -12,6 +12,7 @@ import { SettingsLiveTime } from './SettingsLiveTime'
 import { SettingsLiveRooms } from './SettingsLiveRooms'
 import { SettingsRewards } from './SettingsRewards'
 import { SettingsGifting } from './SettingsGifting'
+import { SettingsPkRank } from './SettingsPkRank'
 
 type FcmStatus = {
   configured: boolean
@@ -132,6 +133,7 @@ export function SettingsPage() {
       <Route path="live-rooms" element={<SettingsLiveRooms />} />
       <Route path="rewards" element={<SettingsRewards />} />
       <Route path="gifting" element={<SettingsGifting />} />
+      <Route path="pk-rank" element={<SettingsPkRank />} />
       <Route path="faces" element={<SettingsFaces />} />
       <Route path="*" element={<SettingsHub />} />
     </Routes>
@@ -230,6 +232,11 @@ function SettingsHub() {
           <strong>Gifting engine</strong>
           <span>Master switch, built-in defaults, platform account, coin → diamond rate and worker timings. Rules live in Gifting → Policies.</span>
           <em>{giftingOn === null ? 'Open →' : giftingOn ? 'Enabled' : 'Disabled'}</em>
+        </Link>
+        <Link to="/settings/pk-rank" className="settings-hub-card">
+          <strong>PK ranking</strong>
+          <span>Master switch and which wallet stage rewards credit — coins, diamonds, beans, or each stage’s own setting.</span>
+          <em>Open →</em>
         </Link>
         <Link to="/settings/faces" className="settings-hub-card">
           <strong>Face verification</strong>

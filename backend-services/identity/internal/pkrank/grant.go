@@ -1,4 +1,4 @@
-﻿package pkrank
+package pkrank
 
 import (
 	"context"
@@ -28,12 +28,7 @@ func (s *Service) grantLevel(ctx context.Context, level store.PkRankLevel, level
 	if amount <= 0 {
 		return nil
 	}
-	currency := level.RewardCurrency
-	if !validCurrency(currency) {
-		// Row written before per-stage currency existed, or edited out of
-		// band. Coins is what every stage paid before, so it is the safe read.
-		currency = "coins"
-	}
+	currency := s.PayCurrency(level.RewardCurrency)
 	row := store.PkRankReward{
 		ID: s.ids(), UserID: userID, LevelID: level.ID, LevelNo: levelNo,
 		Title: level.Title, Source: store.PkRankSourceLevel,
@@ -141,7 +136,10 @@ type AdminGrantInput struct {
 
 // AdminGrant records (and, for direct delivery, pays) one manual reward.
 func (s *Service) AdminGrant(ctx context.Context, adminID int64, in AdminGrantInput) (store.PkRankReward, error) {
-	in.Currency = strings.TrimSpace(in.Currency)
+	in.Currency = strings.ToLower(strings.TrimSpace(in.Currency))
+	if in.Currency == "" {
+		in.Currency = s.PayCurrency("coins")
+	}
 	in.Delivery = strings.TrimSpace(in.Delivery)
 	in.ClientID = strings.TrimSpace(in.ClientID)
 	in.Title = strings.TrimSpace(in.Title)
@@ -196,6 +194,7 @@ func (s *Service) AdminGrant(ctx context.Context, adminID int64, in AdminGrantIn
 	s.notifyGranted(ctx, row, row.Status == store.PkRankClaimable)
 	return row, nil
 }
+
 // ErrDuplicateGrant: this admin already used that client_id.
 var ErrDuplicateGrant = errors.New("pkrank: duplicate grant")
 

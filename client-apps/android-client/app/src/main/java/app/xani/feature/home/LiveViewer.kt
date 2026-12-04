@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -699,7 +699,7 @@ internal fun LiveViewerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = rdp(8), vertical = rdp(6))
-                            .aspectRatio(1.04f),
+                            .weight(1f),
                         myHostVideo = {
                             when {
                                 session.transport == "sfu" -> {
@@ -717,16 +717,16 @@ internal fun LiveViewerScreen(
                         },
                     )
                 } else if (audioRoom) {
-                    // The seats: host top-left, guests 1…n in a 5–6 column grid.
-                    // Empty seat is a door — tap it to sit; a taken one opens that person.
+                    // The seats: host top, guests in rows. Leftover height is
+                    // this stage (scrolls). Hearts overlay so they never steal
+                    // rows from the grid.
                     Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                         AudioStage(
                             stage = stage,
                             speaking = session.speaking,
                             seatBounds = seatStickers.bounds,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.Center)
+                                .fillMaxSize()
                                 .padding(horizontal = rdp(10), vertical = rdp(8)),
                             onSeat = { seat, member ->
                                 val amMod = ProfileStore.currentUserId in session.mods
@@ -748,16 +748,19 @@ internal fun LiveViewerScreen(
                         // seat. Same Box as the grid, so the seat registry
                         // and the drawing share one coordinate space.
                         SeatStickerLayer(seatStickers, Modifier.matchParentSize())
+                        if (!composing) {
+                            LiveHeartsLayer(hearts, Modifier.matchParentSize())
+                        }
                     }
                 }
             }
             StageNotices(copy, Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(4)))
 
-            if (!audioStageShown) Spacer(Modifier.weight(1f))
+            if (!audioStageShown && !(inPk && pk != null && !audioRoom)) Spacer(Modifier.weight(1f))
 
-            // Floating hearts — folded away while a line is being typed so the
-            // keyboard has room without pushing the field out of view.
-            if (!composing) {
+            // Video: hearts sit in the column under the picture. Audio already
+            // paints them over the seat grid so the wells keep their height.
+            if (!composing && !audioRoom) {
                 LiveHeartsLayer(hearts, Modifier.fillMaxWidth().height(rdp(120)))
             }
 
@@ -783,8 +786,11 @@ internal fun LiveViewerScreen(
             // Chat — real room lines from the session. A keyed lazy list that
             // sticks to the newest line: a new message recomposes one row, not
             // the screen, and 40 lines stay 40 rows however busy the room is.
+            // Audio + keyboard: drop the comment block so the seat grid keeps
+            // its height instead of being squashed into ovals.
             val chat = session?.chat ?: emptyList()
             val shownChat = remember(chat, chatTab) { chat.forTab(chatTab) }
+            if (!audioRoom || !composing) {
             Column(
                 Modifier
                     .fillMaxWidth(0.68f)
@@ -831,6 +837,7 @@ internal fun LiveViewerScreen(
                         stickerLabel = { to -> copy.t(Copy.LiveStickerSentLine, "to" to to) },
                     )
                 }
+            }
             }
 
             if ((composing || chatDraft.isNotBlank()) && mentionQuery != null) {
@@ -982,7 +989,7 @@ internal fun LiveViewerScreen(
                         }
                         Box(
                             Modifier
-                                .size(rdp(40))
+                                .requiredSize(rdp(40))
                                 .clip(CircleShape)
                                 .background(Color(0xFFEF4444))
                                 .pressable(pressedScale = 0.88f, onClick = { LiveSession.leaveStage() }),
@@ -1006,7 +1013,7 @@ internal fun LiveViewerScreen(
                     // Gift box, not a diamond: the diamond is the host's counter.
                     Box(
                         Modifier
-                            .size(rdp(40))
+                            .requiredSize(rdp(40))
                             .clip(CircleShape)
                             .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
                             .pressable(pressedScale = 0.88f, onClick = { if (stream.roomId != 0L) { giftTo = 0L; giftSheet = true } }),
@@ -1591,7 +1598,7 @@ private fun ActionCircle(
 ) {
     Box(
         Modifier
-            .size(rdp(40))
+            .requiredSize(rdp(40))
             .clip(CircleShape)
             .background(background)
             .border(1.dp, border, CircleShape)

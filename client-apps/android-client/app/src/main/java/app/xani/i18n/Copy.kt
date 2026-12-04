@@ -524,6 +524,7 @@ class Copy(private val lang: String) {
 
         // Creator rewards (profile → Rewards → Creator)
         const val CreatorTabLive = "creator.tab_live"
+        const val CreatorTabPk = "creator.tab_pk"
         const val CreatorTabCreator = "creator.tab_creator"
         const val CreatorEarned = "creator.earned"
         const val CreatorGiftsLbl = "creator.gifts"
@@ -2232,6 +2233,7 @@ private val En = mapOf(
     Copy.LbGamers to "Top gamers",
     Copy.LbCp to "CP",
     Copy.CreatorTabLive to "Live",
+    Copy.CreatorTabPk to "PK",
     Copy.CreatorTabCreator to "Creator",
     Copy.CreatorEarned to "Creator earnings",
     Copy.CreatorGiftsLbl to "Gifts",
@@ -4160,6 +4162,7 @@ private val Ar = mapOf(
     Copy.LbGamers to "أفضل اللاعبين",
     Copy.LbCp to "CP",
     Copy.CreatorTabLive to "البث",
+    Copy.CreatorTabPk to "PK",
     Copy.CreatorTabCreator to "المبدع",
     Copy.CreatorEarned to "أرباح المبدع",
     Copy.CreatorGiftsLbl to "الهدايا",
@@ -4911,6 +4914,7 @@ private val Bn = mapOf(
     Copy.LbGamers to "শীর্ষ গেমার",
     Copy.LbCp to "CP",
     Copy.CreatorTabLive to "লাইভ",
+    Copy.CreatorTabPk to "PK",
     Copy.CreatorTabCreator to "ক্রিয়েটর",
     Copy.CreatorEarned to "ক্রিয়েটর আয়",
     Copy.CreatorGiftsLbl to "উপহার",
@@ -5663,6 +5667,7 @@ private val Fil = mapOf(
     Copy.LbGamers to "Top gamers",
     Copy.LbCp to "CP",
     Copy.CreatorTabLive to "Live",
+    Copy.CreatorTabPk to "PK",
     Copy.CreatorTabCreator to "Creator",
     Copy.CreatorEarned to "Kita ng creator",
     Copy.CreatorGiftsLbl to "Mga regalo",

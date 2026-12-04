@@ -4,15 +4,20 @@ struct LensTray: View {
     @ObservedObject var controller: LensController
     var compact: Bool = false
     var initial: LensCatalog.Category = .looks
+    /// Beauty only: Looks / Background / Masks stay in the catalogue but this
+    /// surface hides them. Video live uses this so a host cannot set a picture
+    /// backdrop from inside the broadcast.
+    var beautyOnly: Bool = false
     @State private var cat: LensCatalog.Category
     @State private var pickBg = false
     @Environment(\.uiScale) private var scale
 
-    init(controller: LensController, compact: Bool = false, initial: LensCatalog.Category = .looks) {
+    init(controller: LensController, compact: Bool = false, initial: LensCatalog.Category = .looks, beautyOnly: Bool = false) {
         self.controller = controller
         self.compact = compact
         self.initial = initial
-        _cat = State(initialValue: initial)
+        self.beautyOnly = beautyOnly
+        _cat = State(initialValue: beautyOnly ? .beauty : initial)
     }
 
     var body: some View {
@@ -20,12 +25,14 @@ struct LensTray: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6 * scale) {
                     catChip(Copy.t(.createBeauty), cat == .beauty) { cat = .beauty }
-                    catChip(Copy.t(.createLooks), cat == .looks) { cat = .looks }
-                    if controller.capsBackground {
-                        catChip(Copy.t(.createBackground), cat == .background) { cat = .background }
-                    }
-                    if controller.capsMasks {
-                        catChip(Copy.t(.createMasks), cat == .masks) { cat = .masks }
+                    if !beautyOnly {
+                        catChip(Copy.t(.createLooks), cat == .looks) { cat = .looks }
+                        if controller.capsBackground {
+                            catChip(Copy.t(.createBackground), cat == .background) { cat = .background }
+                        }
+                        if controller.capsMasks {
+                            catChip(Copy.t(.createMasks), cat == .masks) { cat = .masks }
+                        }
                     }
                 }
                 .padding(.horizontal, 12 * scale)
@@ -46,13 +53,15 @@ struct LensTray: View {
                             }
                         }
                     case .background:
-                        ForEach(LensCatalog.backgrounds, id: \.id) { bg in
-                            chip(bgLabel(bg), glyph: bgGlyph(bg), color: bgColor(bg), on: controller.state.background.id == bg.id) {
-                                controller.setBackground(bg)
+                        if !beautyOnly {
+                            ForEach(LensCatalog.backgrounds, id: \.id) { bg in
+                                chip(bgLabel(bg), glyph: bgGlyph(bg), color: bgColor(bg), on: controller.state.background.id == bg.id) {
+                                    controller.setBackground(bg)
+                                }
                             }
-                        }
-                        chip(Copy.t(.createBannerPhoto), glyph: "🖼", color: Color(rgb: 0x6366F1), on: controller.state.background.id == "bg.image") {
-                            pickBg = true
+                            chip(Copy.t(.createBannerPhoto), glyph: "🖼", color: Color(rgb: 0x6366F1), on: controller.state.background.id == "bg.image") {
+                                pickBg = true
+                            }
                         }
                     case .masks:
                         ForEach(LensCatalog.masks) { mask in
@@ -65,9 +74,12 @@ struct LensTray: View {
                 .padding(.horizontal, 12 * scale)
             }
         }
+        .onChange(of: beautyOnly) { on in
+            if on { cat = .beauty }
+        }
         .sheet(isPresented: $pickBg) {
             MediaPicker(source: .photoLibrary) { url in
-                controller.setBackground(.image(url))
+                if !beautyOnly { controller.setBackground(.image(url)) }
                 pickBg = false
             }
         }

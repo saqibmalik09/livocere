@@ -46,6 +46,7 @@ import app.xani.core.net.RewardLedger
 import app.xani.core.net.RewardSummary
 import app.xani.core.net.Xani
 import app.xani.feature.call.LiveSession
+import app.xani.feature.pkrank.PkRankPane
 import app.xani.i18n.Copy
 import app.xani.ui.components.Spinner
 import app.xani.ui.components.XaniText
@@ -70,8 +71,8 @@ import java.util.UUID
  */
 @Composable
 internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
-    // Two programs share this screen: live-time rewards and creator (post
-    // gift) rewards. The switch below flips panes; the live half is untouched.
+    // Live-time, PK ranking, and creator (post gift) rewards share this
+    // Income screen so a claimable grant is never only in the side drawer.
     var mode by remember { mutableStateOf("live") }
     var range by remember { mutableStateOf("today") }
     var filter by remember { mutableStateOf("") }
@@ -87,6 +88,7 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
     var key by remember { mutableIntStateOf(0) }
     var detailId by remember { mutableStateOf(0L) }
     var toast by remember { mutableStateOf("") }
+    var pkClaimCoins by remember { mutableStateOf(0L) }
 
     // One coroutine per (range, filter, refresh): header and first page together.
     LaunchedEffect(range, filter, key) {
@@ -123,6 +125,10 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
     // A reward landed on the hub while this screen is open: re-read, never patch.
     LaunchedEffect(Unit) {
         LiveFeed.rewards.collect { key++ }
+    }
+    LaunchedEffect(key) {
+        val ov = Xani.pkRank.me().value ?: return@LaunchedEffect
+        pkClaimCoins = ov.claimableCoins.takeIf { it > 0L } ?: ov.claimables.sumOf { it.amount }
     }
     // On stage right now (this device is the host / a co-host): the range's
     // live time is moving on the server, so re-read the header every 10 s
@@ -208,11 +214,11 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
                 if (loading) Spinner(rdp(18), ProfileTokens.Accent)
             }
 
-            // Live-time rewards | Creator rewards
+            // Live-time | PK ranking | Creator
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = rdp(16)).clip(RoundedCornerShape(rdp(14))).background(ProfileTokens.Bg2).padding(rdp(3)),
             ) {
-                listOf("live" to Copy.CreatorTabLive, "creator" to Copy.CreatorTabCreator).forEach { (k, label) ->
+                listOf("live" to Copy.CreatorTabLive, "pk" to Copy.CreatorTabPk, "creator" to Copy.CreatorTabCreator).forEach { (k, label) ->
                     val on = mode == k
                     Box(
                         Modifier.weight(1f).clip(RoundedCornerShape(rdp(11)))
@@ -229,6 +235,8 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
 
             if (mode == "creator") {
                 CreatorRewardsPane(copy)
+            } else if (mode == "pk") {
+                PkRankPane(copy = copy, modifier = Modifier.fillMaxSize(), selfLoad = true)
             } else {
 
             // Today / Week / Month / All
@@ -255,6 +263,27 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
             ) {
                 item(key = "hero") {
                     HeroCard(copy = copy, summary = summary, enabled = enabled)
+                }
+                if (pkClaimCoins > 0L) {
+                    item(key = "pk-claim") {
+                        Spacer(Modifier.height(rdp(10)))
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(rdp(14)))
+                                .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
+                                .pressable(onClick = { mode = "pk" })
+                                .padding(horizontal = rdp(14), vertical = rdp(12)),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                XaniText(copy.t(Copy.PkRankTitle), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                                XaniText(
+                                    copy.t(Copy.PkRankClaimCta, "n" to pkClaimCoins.toString()),
+                                    Type.Caption, color = Color.White.copy(alpha = 0.9f), fontSizeOverride = 12f,
+                                )
+                            }
+                            XaniText(copy.t(Copy.RewardsClaim, "amt" to fmtAmount("coins", pkClaimCoins)), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                        }
+                    }
                 }
                 if (claimable.any { it.amount > 0L || it.waitingAmount > 0L }) {
                     item(key = "claim") {
@@ -338,7 +367,14 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
                     }
                     d.rewards.forEach { r ->
                         item(key = "r-${r.id}") {
-                            RewardRow(copy = copy, r = r, zone = zone, timeFmt = timeFmt, onClick = { detailId = r.id })
+                            RewardRow(
+                                copy = copy,
+                                r = r,
+                                zone = zone,
+                                timeFmt = timeFmt,
+                                onClick = { detailId = r.id },
+                                onClaimed = { key++ },
+                            )
                         }
                     }
                 }
@@ -502,7 +538,24 @@ private fun DayHeader(copy: Copy, d: DayCard, label: String) {
 }
 
 @Composable
-private fun RewardRow(copy: Copy, r: RewardLedger, zone: ZoneId, timeFmt: DateTimeFormatter, onClick: () -> Unit) {
+private fun RewardRow(
+    copy: Copy,
+    r: RewardLedger,
+    zone: ZoneId,
+    timeFmt: DateTimeFormatter,
+    onClick: () -> Unit,
+    onClaimed: () -> Unit = {},
+) {
+    var busy by remember(r.id) { mutableStateOf(false) }
+    var attempt by remember(r.id) { mutableIntStateOf(0) }
+    var idem by remember(r.id) { mutableStateOf("") }
+    LaunchedEffect(attempt) {
+        if (attempt == 0 || r.status != "claimable") return@LaunchedEffect
+        busy = true
+        val got = Xani.rewards.claim(r.asset, idem).value
+        busy = false
+        if (got != null) onClaimed()
+    }
     Row(
         Modifier.fillMaxWidth().padding(bottom = rdp(6)).clip(RoundedCornerShape(rdp(14))).background(ProfileTokens.Bg2)
             .pressable(onClick = onClick).padding(horizontal = rdp(14), vertical = rdp(12)),
@@ -545,7 +598,22 @@ private fun RewardRow(copy: Copy, r: RewardLedger, zone: ZoneId, timeFmt: DateTi
             }
         }
         Spacer(Modifier.width(rdp(6)))
-        ProfileIco.Chevron(Color(0xFFBBBBBB), rdp(15))
+        if (r.status == "claimable") {
+            Box(
+                Modifier.clip(RoundedCornerShape(rdp(12))).background(ProfileTokens.Text)
+                    .pressable(enabled = !busy) {
+                        if (idem.isEmpty()) idem = UUID.randomUUID().toString().replace("-", "")
+                        attempt++
+                    }
+                    .padding(horizontal = rdp(12), vertical = rdp(7)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (busy) Spinner(rdp(12), Color.White)
+                else XaniText(copy.t(Copy.RewardsClaim, "amt" to fmtAmount(r.asset, r.amount)), Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
+            }
+        } else {
+            ProfileIco.Chevron(Color(0xFFBBBBBB), rdp(15))
+        }
     }
 }
 

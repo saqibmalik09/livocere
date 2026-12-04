@@ -95,7 +95,7 @@ fun LensTray(
     var cat by remember { mutableStateOf(if (beautyOnly) LensCatalog.Category.Beauty else initial) }
     var channel by remember { mutableStateOf<BeautyChannel?>(null) }
     val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) controller.setBackground(Background.Image(uri))
+        if (uri != null && !beautyOnly) controller.setBackground(Background.Image(uri))
     }
     val chip = if (compact) rdp(56) else rdp(68)
     // Post gets a single Beauty toggle (no separate Auto chip, no dev tools);

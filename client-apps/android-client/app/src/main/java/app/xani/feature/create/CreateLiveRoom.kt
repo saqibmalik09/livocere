@@ -13,13 +13,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.Image
@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import app.xani.core.lens.Background
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCatalog
 import app.xani.core.lens.LensTray
@@ -252,11 +253,12 @@ internal fun CreateLiveRoom(
         LiveSession.setLiveMusic(uri, liveMusicTitle(ctx, uri))
         musicSheet = true
     }
-    // Audio: the host's mid-broadcast background pick (premium tinted washes).
+    // Audio only: mid-broadcast room backdrop (gallery photo + tint washes).
+    // Video never opens this sheet and cannot upload a picture as the room bg.
     var styleSheet by remember { mutableStateOf(false) }
     var bgUploading by remember { mutableStateOf(false) }
     val pickRoomBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || config.isVideo) return@rememberLauncherForActivityResult
         bgUploading = true
         scope.launch {
             val jpeg = withContext(Dispatchers.IO) {
@@ -268,6 +270,12 @@ internal fun CreateLiveRoom(
             if (jpeg != null) LiveSession.setRoomBg(jpeg)
             bgUploading = false
             if (jpeg != null) styleSheet = false
+        }
+    }
+    LaunchedEffect(config.isVideo) {
+        if (config.isVideo) {
+            styleSheet = false
+            Lens.live.setBackground(Background.None)
         }
     }
     // Audio: the empty seat the host tapped — move there, hold it, or sweep the row. -1 = closed.
@@ -691,12 +699,12 @@ internal fun CreateLiveRoom(
                         isHost = true,
                         mediaRev = live?.mediaRev ?: 0,
                         copy = copy,
-                        // Two 9:16 halves plus the score bar: the arena is about as
-                        // tall as it is wide, chat and gifts take the rest.
+                        // Leftover height only — chat and the mute/gift/comment
+                        // bar keep their size so the circles stay round.
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = rdp(8), vertical = rdp(6))
-                            .aspectRatio(1.04f),
+                            .weight(1f),
                         localHostView = {
                             if (hostView != null) {
                                 VideoSurface(hostView, Modifier.fillMaxSize())
@@ -719,7 +727,8 @@ internal fun CreateLiveRoom(
                 }
             } else {
                 // Circular wells: host prominent, guests around. Leftover
-                // height is this stage (scrolls), so chat stays put.
+                // height is this stage (scrolls). Hearts overlay so they
+                // never steal rows from the grid.
                 Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                     AudioStage(
                         stage = if (stage.seats > 0) stage else stage.copy(seats = config.seats.coerceIn(2, StageData.AudioSeatMax)),
@@ -727,8 +736,7 @@ internal fun CreateLiveRoom(
                         speaking = live?.speaking ?: emptySet(),
                         seatBounds = seatStickers.bounds,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.Center)
+                            .fillMaxSize()
                             .padding(horizontal = rdp(10), vertical = rdp(8)),
                         // A taken seat opens that person. An empty one opens the
                         // hold sheet: move here, or lock the row. Chair 01
@@ -742,13 +750,18 @@ internal fun CreateLiveRoom(
                     // Same Box as the grid, so the seat registry and the
                     // drawing share one coordinate space.
                     SeatStickerLayer(seatStickers, Modifier.matchParentSize())
+                    if (!composing) {
+                        LiveHeartsLayer(hearts, Modifier.matchParentSize())
+                    }
                 }
             }
             StageNotices(copy, Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(4)))
 
-            if (config.isVideo) Spacer(Modifier.weight(1f))
+            if (config.isVideo && !(inPk && pk != null)) Spacer(Modifier.weight(1f))
 
-            if (!composing) LiveHeartsLayer(hearts, Modifier.fillMaxWidth().height(rdp(96)))
+            // Video: hearts sit in the column under the picture. Audio already
+            // paints them over the seat grid so the wells keep their height.
+            if (!composing && config.isVideo) LiveHeartsLayer(hearts, Modifier.fillMaxWidth().height(rdp(96)))
 
             // Co-hosts: 1 2 3 4 down the right edge, the last tile just above
             // the chat, so they sit opposite the comments rather than over my
@@ -768,6 +781,9 @@ internal fun CreateLiveRoom(
             }
 
             val shownChat = remember(chat, chatTab) { chat.forTab(chatTab) }
+            // Audio + keyboard: drop the comment block so the seat grid keeps
+            // its height instead of being squashed into ovals.
+            if (config.isVideo || !composing) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -854,6 +870,7 @@ internal fun CreateLiveRoom(
                         )
                     }
                 }
+            }
             }
 
             if (lensOpen && config.isVideo) {
@@ -1096,7 +1113,8 @@ internal fun CreateLiveRoom(
         // Audio background: the twelve premium washes, each swatch drawn as
         // the gradient it would paint. A pick repaints this room for everyone
         // in it and the Live tab's card follows on the directory frame.
-        if (styleSheet) {
+        // Video has no room photo wall — never show the gallery row here.
+        if (styleSheet && !config.isVideo) {
             LiveSheet(onClose = { styleSheet = false }, background = SolidColor(Color(0xFF17112B))) { _ ->
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = rdp(20)).padding(bottom = rdp(28)),
@@ -1683,7 +1701,7 @@ private fun LiveTool(
 ) {
     Box(
         Modifier
-            .size(rdp(if (circled) 42 else 36))
+            .requiredSize(rdp(if (circled) 42 else 36))
             .then(
                 if (circled) {
                     Modifier
