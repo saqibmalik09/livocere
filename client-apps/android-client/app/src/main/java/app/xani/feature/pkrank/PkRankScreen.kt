@@ -337,9 +337,23 @@ private fun PkRankHero(copy: Copy, ov: PkRankOverview) {
         XaniText(progress, Type.Caption, color = Color.White.copy(alpha = 0.85f), fontSizeOverride = 12f)
         Spacer(Modifier.height(rdp(12)))
         Row(horizontalArrangement = Arrangement.spacedBy(rdp(14))) {
-            HeroStat(copy.t(Copy.PkRankWinsLabel), formatNumber(ov.streak.lifetimeWins.toLong()))
+            val winsLabel = if (ov.cycleDays <= 1) {
+                copy.t(Copy.PkRankWinsLabel)
+            } else {
+                copy.t(Copy.PkRankCycleWinsLabel)
+            }
+            HeroStat(winsLabel, formatNumber(ov.streak.lifetimeWins.toLong()))
             HeroStat(copy.t(Copy.PkRankStreakLabel), "${ov.streak.days}d")
             HeroStat(copy.t(Copy.PkRankMonthlyLabel), formatNumber(ov.streak.monthlyWins.toLong()))
+        }
+        if (ov.cycleDays <= 1) {
+            Spacer(Modifier.height(rdp(10)))
+            XaniText(
+                copy.t(Copy.PkRankDailyReset),
+                Type.Caption,
+                color = Color.White.copy(alpha = 0.8f),
+                fontSizeOverride = 11f,
+            )
         }
     }
 }
@@ -400,6 +414,7 @@ private fun PkRankRules(copy: Copy) {
         XaniText(copy.t(Copy.PkRankIntro), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
         Spacer(Modifier.height(rdp(10)))
         listOf(
+            Copy.PkRankRuleDaily,
             Copy.PkRankRuleRandom,
             Copy.PkRankRuleDuration,
             Copy.PkRankRuleWin,

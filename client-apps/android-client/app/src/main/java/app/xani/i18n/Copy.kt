@@ -874,6 +874,9 @@ class Copy(private val lang: String) {
         const val PkRankRuleWin = "pk.rank_rule_win"
         const val PkRankRuleGifts = "pk.rank_rule_gifts"
         const val PkRankRuleStreak = "pk.rank_rule_streak"
+        const val PkRankRuleDaily = "pk.rank_rule_daily"
+        const val PkRankCycleWinsLabel = "pk.rank_cycle_wins_label"
+        const val PkRankDailyReset = "pk.rank_daily_reset"
         const val PkRankBadgeStreak = "pk.rank_badge_streak"
         const val PkRankBadgeMonth = "pk.rank_badge_month"
         const val PkRankLadderTitle = "pk.rank_ladder_title"
@@ -2640,12 +2643,14 @@ private val En = mapOf(
     Copy.PkRandomPairing to "Finding an opponent…",
     Copy.PkRandomHint to "Fixed 5-minute fight · counts for your PK rank",
     Copy.PkRankTitle to "PK Ranking",
-    Copy.PkRankIntro to "Climb the ladder by winning Random PKs. Only wins count — a loss or draw never resets your progress.",
+    Copy.PkRankIntro to "Climb today's stages by winning Random PKs. You are paid for the highest stage you reach today. Tomorrow starts again at Stage 1.",
     Copy.PkRankStage to "Stage {n} · {title}",
     Copy.PkRankBelowStage to "Below Stage 1 · {wins} wins",
     Copy.PkRankTopStage to "Top stage reached",
     Copy.PkRankRemaining to "{n} more wins for Stage {next}",
-    Copy.PkRankWinsLabel to "Lifetime wins",
+    Copy.PkRankWinsLabel to "Today's wins",
+    Copy.PkRankCycleWinsLabel to "This cycle",
+    Copy.PkRankDailyReset to "When today ends you are paid for the highest stage you reached. Tomorrow starts at Stage 1.",
     Copy.PkRankStreakLabel to "Daily streak",
     Copy.PkRankMonthlyLabel to "This month",
     Copy.PkRankClaimCta to "Claim {n} coins",
@@ -2656,6 +2661,7 @@ private val En = mapOf(
     Copy.PkRankRuleWin to "You have to win — a loss or draw doesn't count",
     Copy.PkRankRuleGifts to "Each stage has its own gift gates (received / sent)",
     Copy.PkRankRuleStreak to "Streak breaks on a loss or on a day with no counted win",
+    Copy.PkRankRuleDaily to "Stages reset every day. You are paid once for the highest stage you reached, then tomorrow starts at Stage 1.",
     Copy.PkRankBadgeStreak to "{n}d streak",
     Copy.PkRankBadgeMonth to "{n} PK wins this month",
     Copy.PkRankLadderTitle to "Stages",

@@ -61,10 +61,10 @@ type Overview struct {
 	// non-empty. ClaimableCoins is the sum for a one-tap claim-all UI.
 	Claimables     []store.PkRankReward `json:"claimables"`
 	ClaimableCoins int64                `json:"claimable_coins"`
-	// Cycle is the ranking period the standing above belongs to. Progress
-	// resets when it rolls over and the stage reached is paid once; the
-	// client draws the countdown from CycleEndsMs so it never has to guess
-	// when "this month" ends.
+	// Cycle is the ranking period the standing above belongs to (default:
+	// one live-time day). Progress resets when it rolls over and the stage
+	// reached is paid once; the client draws the countdown from CycleEndsMs
+	// so it never has to guess when today ends.
 	CycleNo      int   `json:"cycle_no"`
 	CycleDays    int   `json:"cycle_days"`
 	CycleStartMs int64 `json:"cycle_start_ms"`

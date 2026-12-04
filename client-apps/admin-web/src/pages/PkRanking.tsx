@@ -6,14 +6,15 @@ import { PageLoader } from '../ui/Loader'
 
 /**
  * PK winning ranking: stages on Random-PK wins. A stage is "cleared" when
- * the host crosses its `wins_at_least` (lifetime eligible wins). Eligibility
+ * the host crosses its `wins_at_least` (wins in the current cycle). Eligibility
  * is enforced server-side: Random PK (not Friend), full 5-minute duration,
  * win (not loss or draw), AND gift gates per stage — minimum diamonds
  * received net of the gift split, AND gross coins sent during the fight.
  *
- * Stages pay on a cycle: one reward per host per cycle, for the highest
- * stage they reached, granted when the cycle closes. Rewards credit through
- * the same ledger path as game-ranking, so a double-tap pays exactly once.
+ * Stages pay on a cycle (default: one live-time day): one reward per host
+ * per day, for the highest stage they reached, granted when the day closes.
+ * Tomorrow starts at Stage 1. Rewards credit through the same ledger path
+ * as game-ranking, so a double-tap pays exactly once.
  *
  * Edits reshape future grants only. A reward a player already earned keeps
  * its original amount and status.
@@ -170,14 +171,14 @@ export function PkRankingPage() {
           <p>
             Hosts climb stages by winning Random PKs. Only wins count: a loss or a draw never
             moves the ladder, and a PK that was cancelled before the 5-minute mark is ignored.
-            Each stage carries a minimum "diamonds received inside the fight" gate — measured
-            net, after the gift split (default 4,500) — and an optional "coins sent inside the
-            fight" gate, measured gross. Only wins where BOTH gates clear count toward that
-            stage. Progress runs in cycles: nothing pays out mid-cycle, and when a cycle ends
-            each host is paid once for the highest stage they reached, then starts again from
-            zero. Rewards credit directly or wait as a claim, the same path as every other
-            ledger reward. The payout policy below sets whether those grants land as coins,
-            diamonds or beans — or stay on each stage&apos;s own wallet.
+            Each stage carries a minimum &quot;diamonds received inside the fight&quot; gate — measured
+            net, after the gift split (default 4,500) — and an optional &quot;coins sent inside the
+            fight&quot; gate, measured gross. Only wins where BOTH gates clear count toward that
+            stage. The ladder is daily by default: nothing pays out mid-day, and when the day
+            ends each host is paid once for the highest stage they reached, then tomorrow
+            starts at Stage 1. Rewards credit directly or wait as a claim, the same path as
+            every other ledger reward. The payout policy below sets the day length and whether
+            those grants land as coins, diamonds or beans — or stay on each stage&apos;s own wallet.
           </p>
         </div>
         <Button onClick={() => setDraft(emptyDraft(nextLevelNo))}>New stage</Button>
@@ -495,7 +496,7 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0, flex: 1 }}>Hosts in progress</h2>
         <Field
-          label="Minimum lifetime wins"
+          label="Minimum cycle wins"
           type="number"
           min={0}
           value={minWins}
@@ -503,8 +504,8 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
         />
       </div>
       <p className="muted" style={{ fontSize: 12 }}>
-        Most lifetime wins first. Stage and distance to the next stage are calculated against the stages above as they
-        stand right now, so a threshold change shows here immediately.
+        Most wins in the current day (or cycle) first. Stage and distance to the next stage are calculated against the
+        stages above as they stand right now, so a threshold change shows here immediately.
       </p>
       {error ? <div className="err-banner">{error}</div> : null}
       {loading && rows.length === 0 ? (
@@ -520,7 +521,7 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
           <thead>
             <tr>
               <th>Host</th>
-              <th>Lifetime wins</th>
+              <th>Today&apos;s wins</th>
               <th>This month</th>
               <th>Streak</th>
               <th>Stage / next</th>
@@ -636,17 +637,18 @@ const PAY_IN: { value: string; label: string }[] = [
 ]
 
 type PkRankSettings = {
-  values: { enabled?: boolean; reward_currency?: string }
+  values: { enabled?: boolean; reward_currency?: string; cycle_days?: number }
   controls: { name: string; kind: string; label: string; help: string; options?: string[] }[]
 }
 
 /**
- * Operator policy for this ladder: on/off, and which wallet cycle grants
- * credit. Same keys as Settings → PK ranking.
+ * Operator policy for this ladder: on/off, how many days a climb lasts,
+ * and which wallet cycle grants credit. Same keys as Settings → PK ranking.
  */
 function PolicyCard({ onError, onSaved }: { onError: (msg: string) => void; onSaved: (msg: string) => void }) {
   const [enabled, setEnabled] = useState(true)
   const [currency, setCurrency] = useState('stage')
+  const [cycleDays, setCycleDays] = useState(1)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
@@ -660,14 +662,18 @@ function PolicyCard({ onError, onSaved }: { onError: (msg: string) => void; onSa
       }
       setEnabled(!!r.data.values?.enabled)
       setCurrency(r.data.values?.reward_currency || 'stage')
+      const n = Number(r.data.values?.cycle_days)
+      setCycleDays(Number.isFinite(n) && n >= 1 ? Math.min(366, Math.floor(n)) : 1)
     })()
   }, [onError])
 
   const save = async () => {
     setSaving(true)
+    const days = Math.min(366, Math.max(1, Math.floor(Number(cycleDays) || 1)))
     const r = await put<PkRankSettings>('/v1/admin/settings/pk-rank', {
       enabled,
       reward_currency: currency,
+      cycle_days: days,
     })
     setSaving(false)
     if (!r.ok) {
@@ -676,10 +682,14 @@ function PolicyCard({ onError, onSaved }: { onError: (msg: string) => void; onSa
     }
     setEnabled(!!r.data.values?.enabled)
     setCurrency(r.data.values?.reward_currency || 'stage')
+    const saved = Number(r.data.values?.cycle_days)
+    setCycleDays(Number.isFinite(saved) && saved >= 1 ? Math.floor(saved) : days)
+    const ladder =
+      days === 1 ? 'daily (pay the highest stage at day end, Stage 1 tomorrow)' : `every ${days} days`
     onSaved(
       currency === 'stage'
-        ? 'Policy saved. Each stage still pays in its own wallet.'
-        : `Policy saved. Cycle grants now credit ${currency}. Already-paid rewards stay as they were.`,
+        ? `Policy saved. Ladder is ${ladder}. Each stage still pays in its own wallet.`
+        : `Policy saved. Ladder is ${ladder}. Grants now credit ${currency}. Already-paid rewards stay as they were.`,
     )
   }
 
@@ -701,6 +711,22 @@ function PolicyCard({ onError, onSaved }: { onError: (msg: string) => void; onSa
               <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
               <span style={{ fontSize: 13 }}>{enabled ? 'Enabled' : 'Off (no new wins graded, no cycle grant)'}</span>
             </label>
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Ladder length (days)</span>
+            <input
+              type="number"
+              min={1}
+              max={366}
+              step={1}
+              value={cycleDays}
+              onChange={(e) => setCycleDays(Number(e.target.value))}
+              style={{ ...selectStyle, height: 36 }}
+            />
+            <span className="muted" style={{ fontSize: 12 }}>
+              1 = daily. Hosts climb stages during the day; when it ends they are paid once
+              for the highest stage they reached and tomorrow starts at Stage 1.
+            </span>
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Stage rewards paid in</span>

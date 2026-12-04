@@ -29,8 +29,8 @@ type SettingsPayload = {
 }
 
 /**
- * PK ranking operator policy: master switch and which wallet cycle grants
- * credit (coins, diamonds, beans, or each stage's own Paid-in field).
+ * PK ranking operator policy: master switch, how many days a climb lasts
+ * (1 = daily, Stage 1 tomorrow), and which wallet cycle grants credit.
  * Stage amounts and gift gates stay on PK ranking.
  */
 export function SettingsPkRank() {
@@ -80,7 +80,7 @@ export function SettingsPkRank() {
       return
     }
     setValues(r.data.values || {})
-    setOk('Saved. The next cycle grant uses this wallet; already-paid rewards stay as they were.')
+    setOk('Saved. The next cycle uses this length and wallet; already-paid rewards stay as they were.')
   }
 
   if (loading) {
@@ -99,8 +99,8 @@ export function SettingsPkRank() {
         </Link>
         <h1>PK ranking</h1>
         <p>
-          Master switch and payout wallet for Random-PK stage grants. Stage amounts, gift
-          gates and the ladder itself are edited under{' '}
+          Master switch, daily vs multi-day ladder, and payout wallet for Random-PK stage
+          grants. Stage amounts, gift gates and the ladder itself are edited under{' '}
           <Link to="/pk-ranking">PK ranking</Link>.
         </p>
       </div>

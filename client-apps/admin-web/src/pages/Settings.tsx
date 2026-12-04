@@ -235,7 +235,7 @@ function SettingsHub() {
         </Link>
         <Link to="/settings/pk-rank" className="settings-hub-card">
           <strong>PK ranking</strong>
-          <span>Master switch and which wallet stage rewards credit — coins, diamonds, beans, or each stage’s own setting.</span>
+          <span>Master switch, daily vs multi-day ladder, and which wallet stage rewards credit — coins, diamonds, beans, or each stage’s own setting.</span>
           <em>Open →</em>
         </Link>
         <Link to="/settings/faces" className="settings-hub-card">

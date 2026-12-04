@@ -15,6 +15,9 @@ var pkRankControls = []sellerControl{
 	{Key: settings.KeyPkRankEnabled, Name: "enabled", Kind: "bool", Def: true,
 		Label: "PK ranking enabled",
 		Help:  "Master switch for the Random-PK ladder. Off: no new wins are graded and no cycle grant is paid. Streak chips already on a profile stay."},
+	{Key: settings.KeyPkRankCycleDays, Name: "cycle_days", Kind: "int", Def: 1, Min: 1, Max: 366,
+		Label: "Ladder length (days)",
+		Help:  "1 = daily. Hosts climb stages during the window; when it ends they are paid once for the highest stage they reached and the next window starts at Stage 1."},
 	{Key: settings.KeyPkRankRewardCurrency, Name: "reward_currency", Kind: "enum", Def: "stage",
 		Enum:  []string{"stage", "coins", "diamonds", "beans"},
 		Label: "Stage rewards paid in",
@@ -28,10 +31,15 @@ func (h *handlers) writePkRankSettings(w http.ResponseWriter) {
 		switch c.Kind {
 		case "bool":
 			values[c.Name] = h.settings.Bool(c.Key, c.Def.(bool))
+		case "int":
+			values[c.Name] = h.settings.Int(c.Key, c.Def.(int))
 		default:
 			values[c.Name] = h.settings.String(c.Key, c.Def.(string))
 		}
 		m := map[string]any{"name": c.Name, "kind": c.Kind, "label": c.Label, "help": c.Help}
+		if c.Kind == "int" {
+			m["min"], m["max"] = c.Min, c.Max
+		}
 		if len(c.Enum) > 0 {
 			m["options"] = c.Enum
 		}

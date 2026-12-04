@@ -130,6 +130,7 @@ const (
 	// seeded by 00104_pk_rank.sql; admins can override each from the dashboard.
 	KeyPkRankEnabled          = "pk.rank.enabled"
 	KeyPkRankRewardCurrency   = "pk.rank.reward_currency"
+	KeyPkRankCycleDays        = "pk.rank.cycle_days"
 	KeyPkRandomDurationSec    = "pk.random.duration_sec"
 	KeyPkRandomPairTimeoutSec = "pk.random.pair_timeout_sec"
 	KeyPkRandomPoolSize       = "pk.random.pool_size"

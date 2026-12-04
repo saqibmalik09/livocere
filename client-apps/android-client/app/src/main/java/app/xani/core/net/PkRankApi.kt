@@ -162,6 +162,9 @@ data class PkRankOverview(
     val levels: List<PkRankLevel>,
     val claimables: List<PkRankReward>,
     val claimableCoins: Long,
+    /** 1 = daily ladder: pay highest stage at day end, Stage 1 tomorrow. */
+    val cycleDays: Int = 1,
+    val cycleEndsMs: Long = 0L,
 ) {
     companion object {
         fun from(json: JSONObject) = PkRankOverview(
@@ -171,6 +174,8 @@ data class PkRankOverview(
             levels = json.objects("levels").map(PkRankLevel::from),
             claimables = json.objects("claimables").map(PkRankReward::from),
             claimableCoins = json.long("claimable_coins"),
+            cycleDays = json.int("cycle_days", 1).coerceAtLeast(1),
+            cycleEndsMs = json.long("cycle_ends_ms"),
         )
     }
 }

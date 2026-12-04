@@ -3,8 +3,7 @@
 // daily streak surfaced on the profile. The engine is modelled on
 // internal/gamerank: one ledger entry per rung with an idempotency ref, two
 // grading paths (on-demand from an API read, and a bounded sweeper) that
-// collide safely in the database, and a transparent monthly / lifetime
-// projection.
+// collide safely in the database, and a daily (or N-day) cycle projection.
 //
 // Only Random PK counts. broadcast/pk.go marks a battle as random = true
 // when it was paired by PairRandomPk; a friend-PK finish flows through the
@@ -103,15 +102,15 @@ const (
 	MinRandomDurationGrace = 2
 	// LevelsMaxExpiryDays caps the per-level claim-expiry setting.
 	LevelsMaxExpiryDays = 3650
-	// CycleDaysDefault is the length of one ranking cycle. Hosts climb for
-	// this many days, are paid once for the stage they reached, then start
-	// again from zero.
-	CycleDaysDefault = 30
+	// CycleDaysDefault is the length of one ranking cycle. 1 = a daily
+	// ladder: hosts climb stages during the day, are paid once for the
+	// highest stage they reached, then start again at Stage 1 tomorrow.
+	CycleDaysDefault = 1
 	// CycleDaysMax bounds the setting so a typo cannot park every host on a
 	// cycle that never ends.
 	CycleDaysMax = 366
-	// cycleAnchorDefault is the UTC date cycle 1 begins on. Must match the
-	// seed in 00105_pk_rank_cycle.sql.
+	// cycleAnchorDefault is the date cycle 1 begins on (accounting-day
+	// label). Must match the seed in 00105_pk_rank_cycle.sql.
 	cycleAnchorDefault = "2026-01-01"
 	// settleEvery is how often the settlement sweeper looks for hosts still
 	// parked on a finished cycle. Settlement is idempotent, so a short period
@@ -240,34 +239,69 @@ func (s *Service) cycleAnchor() time.Time {
 	return t
 }
 
+// calendar is the live-time accounting day (IANA tz + day_start). "Today"
+// for the ladder is the same day hosts already see on live-time rewards.
+func (s *Service) calendar() livetime.Calendar {
+	if s.time != nil {
+		return s.time.Calendar()
+	}
+	return livetime.DefaultCalendar()
+}
+
+func (s *Service) cycleAnchorDay() livetime.Day {
+	t := s.cycleAnchor()
+	y, m, d := t.Date()
+	return livetime.Day{Y: y, M: int(m), D: d}
+}
+
+// daysBetween is the number of calendar labels from `from` to `to`. Labels
+// are compared as UTC midnights so DST does not stretch a day.
+func daysBetween(from, to livetime.Day) int {
+	a := time.Date(from.Y, time.Month(from.M), from.D, 0, 0, 0, 0, time.UTC)
+	b := time.Date(to.Y, time.Month(to.M), to.D, 0, 0, 0, 0, time.UTC)
+	return int(b.Sub(a).Hours() / 24)
+}
+
 // CycleNoAt is the cycle number covering `at`. Cycles are derived
-// arithmetically from the anchor instead of being scheduled, so there is no
-// timer state to drift, a restart resumes on exactly the same boundary, and
-// every node agrees on the current cycle without coordination.
+// arithmetically from the anchor's accounting day instead of being
+// scheduled, so there is no timer state to drift, a restart resumes on
+// exactly the same boundary, and every node agrees on the current cycle
+// without coordination.
+//
+// With cycle_days = 1 this is just "which live-time day is it": hosts
+// climb stages during that day, settlement pays the highest stage once,
+// and the next day is Stage 1 again.
 //
 // Cycle 1 is the first window at or after the anchor; anything before the
 // anchor is cycle 0 and is never settled (it predates the feature).
 func (s *Service) CycleNoAt(at time.Time) int {
-	anchor := s.cycleAnchor()
-	at = at.UTC()
-	if at.Before(anchor) {
+	anchor := s.cycleAnchorDay()
+	atDay := s.calendar().DayOf(at)
+	if atDay.Before(anchor) {
 		return 0
 	}
-	days := int(at.Sub(anchor).Hours() / 24)
+	days := daysBetween(anchor, atDay)
+	if days < 0 {
+		return 0
+	}
 	return days/s.CycleDays() + 1
 }
 
 // CurrentCycle is the cycle number right now.
-func (s *Service) CurrentCycle() int { return s.CycleNoAt(time.Now().UTC()) }
+func (s *Service) CurrentCycle() int { return s.CycleNoAt(time.Now()) }
 
-// CycleWindow is the UTC start (inclusive) and end (exclusive) of a cycle.
+// CycleWindow is the start (inclusive) and end (exclusive) of a cycle in
+// the live-time calendar, so a daily ladder closes at day_start, not UTC
+// midnight.
 func (s *Service) CycleWindow(cycle int) (time.Time, time.Time) {
+	cal := s.calendar()
+	anchor := s.cycleAnchorDay()
 	if cycle < 1 {
-		return time.Time{}, s.cycleAnchor()
+		return time.Time{}, cal.Start(anchor)
 	}
 	days := s.CycleDays()
-	start := s.cycleAnchor().AddDate(0, 0, (cycle-1)*days)
-	return start, start.AddDate(0, 0, days)
+	startDay := anchor.AddDays((cycle - 1) * days)
+	return cal.Start(startDay), cal.Start(startDay.AddDays(days))
 }
 
 // Ladder returns enabled levels, lowest rung first, cached for a minute.
