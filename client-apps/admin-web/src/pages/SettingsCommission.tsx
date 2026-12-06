@@ -7,10 +7,11 @@ import { PageLoader } from '../ui/Loader'
 
 /**
  * Role commission programs: users holding the picked roles earn a
- * percentage of the gift diamonds their downline hosts receive each period.
- * The commission is platform-funded extra — hosts always keep 100% of their
- * gifts. Edits here only shape periods that close later; finalized periods
- * are immutable snapshots.
+ * percentage of gift diamonds their downline (and optionally their own id)
+ * receive. Each program has its own policy — Agency can use one team level
+ * paid daily; OT manager can keep per-host bands paid at period close.
+ * Hosts always keep 100% of their gifts; commission is platform-funded extra.
+ * Edits here only shape periods that close later; finalized periods stay.
  */
 
 type Tier = {
@@ -33,6 +34,11 @@ type Program = {
   claim_expiry_days: number
   /** What the downline base counts: gift diamonds, paid chat & call earnings, or both. */
   source?: 'gifts' | 'paid_contact' | 'both'
+  /** host = each member's own diamonds pick a rate; team = one rate for every host. */
+  rate_basis?: 'host' | 'team'
+  include_self?: boolean
+  payout_kind?: 'period' | 'daily'
+  level_lock?: boolean
   archived_at?: string
   tiers: Tier[]
 }
@@ -123,12 +129,26 @@ const emptyDraft = (): Draft => ({
   counted_role_ids: [],
   max_depth: 1,
   period_kind: 'month',
-  claim_required: true,
+  claim_required: false,
   auto_claim_day: 0,
   claim_expiry_days: 0,
   source: 'gifts',
+  rate_basis: 'team',
+  include_self: true,
+  payout_kind: 'daily',
+  level_lock: true,
   tiers: [{ min_diamonds: 0, max_diamonds: 0, rate_bps: 1000 }],
 })
+
+function policySummary(p: Program): string {
+  const bits = [
+    p.rate_basis === 'team' ? 'One team rate' : 'Per-host rate',
+    p.payout_kind === 'daily' ? 'Daily credit' : 'Pay at period close',
+  ]
+  if (p.include_self) bits.push('Includes own ID')
+  if (p.rate_basis === 'team' && p.level_lock) bits.push('Level locked for the period')
+  return bits.join(' · ')
+}
 
 const selectStyle: CSSProperties = {
   height: 36,
@@ -195,9 +215,10 @@ export function SettingsCommissionPage() {
         <div>
           <h1>Role commissions</h1>
           <p>
-            Pay users holding selected roles a percentage of the gift diamonds their downline hosts receive each
-            period. Hosts always keep 100% of their gifts — the commission is extra, funded by the platform. Edits
-            apply to future periods only; already-finalized periods never change.
+            Each program is its own policy: pick the roles that earn it, whether every host shares one team level
+            (Agency) or each host has its own band (OT manager and others), whether sending to the earner&apos;s own
+            ID counts, and whether commission credits daily or when the period closes. Hosts always keep 100% of
+            their gifts — the commission is extra, funded by the platform. Edits apply to future periods only.
           </p>
         </div>
         <Button onClick={() => setDraft(emptyDraft())}>New program</Button>
@@ -231,6 +252,7 @@ export function SettingsCommissionPage() {
                 <th>Program</th>
                 <th>Roles</th>
                 <th>Period</th>
+                <th>Policy</th>
                 <th>Levels</th>
                 <th>Claim</th>
                 <th>Status</th>
@@ -248,6 +270,7 @@ export function SettingsCommissionPage() {
                       {SOURCE_LABEL[p.source || 'gifts']}
                     </div>
                   </td>
+                  <td style={{ fontSize: 12 }}>{policySummary(p)}</td>
                   <td>
                     {p.tiers.map((t) => (
                       <div key={`${t.min_diamonds}-${t.max_diamonds}`} style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
@@ -320,6 +343,11 @@ function checkLine(c: Check, row: LiveRow, program: Program, roles: RoleView[]):
     case 'received_since_start':
       return `${SOURCE_LABEL[program.source || 'gifts']} received since start: ${fmt.format(c.value)}`
     case 'level_reached':
+      if (program.rate_basis === 'team') {
+        return c.ok
+          ? `Team is at a paying level`
+          : `Team sending has not reached Level 1 (min ${fmt.format(c.need || 0)} diamonds for the whole team)`
+      }
       return c.ok
         ? `Hosts at a paying level: ${fmt.format(c.value)}`
         : `No host has reached Level 1 (min ${fmt.format(c.need || 0)} diamonds per host)`
@@ -559,6 +587,10 @@ function ProgramEditor({
       auto_claim_day: d.claim_required ? d.auto_claim_day : 0,
       claim_expiry_days: d.claim_required ? d.claim_expiry_days : 0,
       source: d.source || 'gifts',
+      rate_basis: d.rate_basis === 'team' ? 'team' : 'host',
+      include_self: !!d.include_self,
+      payout_kind: d.payout_kind === 'daily' ? 'daily' : 'period',
+      level_lock: d.rate_basis === 'team' && !!d.level_lock,
       tiers: d.tiers.map((t) => ({
         min_diamonds: Math.max(0, Math.floor(t.min_diamonds)),
         max_diamonds: Math.max(0, Math.floor(t.max_diamonds)),
@@ -622,7 +654,9 @@ function ProgramEditor({
             <option value="day">Daily</option>
           </select>
           <span className="muted" style={{ fontSize: 12 }}>
-            Commission is calculated and locked when each period ends.
+            {d.payout_kind === 'daily'
+              ? 'This is the level window (about 28–29 days for monthly). Commission itself credits every day.'
+              : 'Commission is calculated and locked when each period ends.'}
           </span>
         </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -652,7 +686,61 @@ function ProgramEditor({
         />
 
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Payout mode</span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Commission rate</span>
+          <select
+            style={selectStyle}
+            value={d.rate_basis === 'team' ? 'team' : 'host'}
+            onChange={(e) => {
+              const v = e.target.value as Draft['rate_basis']
+              setD((old) => ({ ...old, rate_basis: v, level_lock: v === 'team' ? old.level_lock : false }))
+            }}
+          >
+            <option value="team">One team rate (Agency) — every host + own ID use the same %</option>
+            <option value="host">Per-host rate — each member&apos;s own diamonds pick a band</option>
+          </select>
+          <span className="muted" style={{ fontSize: 12 }}>
+            Team rate fixes the bug where one big host paid 20% and the rest of the same agency paid 4%. Other roles
+            (OT manager, …) can stay on per-host if that is their policy.
+          </span>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Own ID sending</span>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 36 }}>
+            <input type="checkbox" checked={!!d.include_self} onChange={(e) => set('include_self', e.target.checked)} />
+            <span style={{ fontSize: 13 }}>
+              {d.include_self
+                ? 'Count sending that lands on this earner’s own ID (Agency ID) at the same rate'
+                : 'Only downline hosts count — sending to the earner’s own ID is ignored'}
+            </span>
+          </label>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>When commission is paid</span>
+          <select
+            style={selectStyle}
+            value={d.payout_kind === 'daily' ? 'daily' : 'period'}
+            onChange={(e) => set('payout_kind', e.target.value as Draft['payout_kind'])}
+          >
+            <option value="daily">Every day — yesterday’s sending × current level, after the day closes</option>
+            <option value="period">When the period ends — one snapshot for the whole window</option>
+          </select>
+        </label>
+        {d.rate_basis === 'team' ? (
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Keep level for the period</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 36 }}>
+              <input type="checkbox" checked={!!d.level_lock} onChange={(e) => set('level_lock', e.target.checked)} />
+              <span style={{ fontSize: 13 }}>
+                {d.level_lock
+                  ? 'Pay this window at last window’s level. If the target is missed, the level drops next window.'
+                  : 'Rate follows this window’s team total as it climbs (still one rate for every host)'}
+              </span>
+            </label>
+          </label>
+        ) : null}
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>How diamonds arrive</span>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 36 }}>
             <input
               type="checkbox"
@@ -662,7 +750,9 @@ function ProgramEditor({
             <span style={{ fontSize: 13 }}>
               {d.claim_required
                 ? 'User claims in the app (diamonds credit on claim)'
-                : 'Direct credit: diamonds land automatically when the period closes'}
+                : d.payout_kind === 'daily'
+                  ? 'Direct credit: yesterday’s commission lands in the wallet after the day closes'
+                  : 'Direct credit: diamonds land automatically when the period closes'}
             </span>
           </label>
         </label>
@@ -694,9 +784,9 @@ function ProgramEditor({
 
       <h3>Levels</h3>
       <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-        Each downline host lands in one level by their own period diamonds; the level's rate is paid on that host's
-        amount. Levels must not overlap. Min can be 0. Max 0 = no upper limit. Example: 0 – 4,000,000 at 12%;
-        4,000,001 – 10,000,000 at 15%.
+        {d.rate_basis !== 'team'
+          ? 'Each downline host lands in one level by their own period diamonds; that host is paid that level’s rate. Levels must not overlap. Min can be 0. Max 0 = no upper limit.'
+          : 'The earner’s TEAM total (all counted hosts, plus own ID if enabled) lands in one level. Every host and own-ID sending is paid that same percentage. Levels must not overlap. Min can be 0. Max 0 = no upper limit. Example: 0 – 4,000,000 at 12%; 4,000,001 – 10,000,000 at 15% — if the agency is on 15%, every host pays 15%.'}
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {d.tiers.map((t, i) => (

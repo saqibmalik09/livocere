@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -23,19 +24,32 @@ type CommissionTier struct {
 
 // CommissionProgram is one labelled upline scheme.
 type CommissionProgram struct {
-	ID              int64            `json:"id,string"`
-	Label           string           `json:"label"`
-	Enabled         bool             `json:"enabled"`
-	RoleIDs         []int16          `json:"role_ids"`
-	CountedRoleIDs  []int16          `json:"counted_role_ids"`
-	MaxDepth        int16            `json:"max_depth"`
-	PeriodKind      string           `json:"period_kind"`
-	ClaimRequired   bool             `json:"claim_required"`
-	AutoClaimDay    int16            `json:"auto_claim_day"`
-	ClaimExpiryDays int              `json:"claim_expiry_days"`
+	ID              int64   `json:"id,string"`
+	Label           string  `json:"label"`
+	Enabled         bool    `json:"enabled"`
+	RoleIDs         []int16 `json:"role_ids"`
+	CountedRoleIDs  []int16 `json:"counted_role_ids"`
+	MaxDepth        int16   `json:"max_depth"`
+	PeriodKind      string  `json:"period_kind"`
+	ClaimRequired   bool    `json:"claim_required"`
+	AutoClaimDay    int16   `json:"auto_claim_day"`
+	ClaimExpiryDays int     `json:"claim_expiry_days"`
 	// Source is what the downline's base is counted from: gifts (received
 	// gift diamonds), paid_contact (paid chat & call earnings) or both.
-	Source     string           `json:"source"`
+	Source string `json:"source"`
+	// RateBasis is how a percentage is picked: host = each member's own
+	// diamonds (legacy); team = the earner's team total picks ONE rate for
+	// every member (Agency: same % on every host).
+	RateBasis string `json:"rate_basis"`
+	// IncludeSelf counts sending that lands on the earner's own id
+	// (Agency ID) alongside their downline.
+	IncludeSelf bool `json:"include_self"`
+	// PayoutKind is when money moves: period = when the level window
+	// closes; daily = each live-time day at the current level rate.
+	PayoutKind string `json:"payout_kind"`
+	// LevelLock (team only) holds last window's level for the whole next
+	// window. Missing the target drops the level next window, not mid-way.
+	LevelLock  bool             `json:"level_lock"`
 	ArchivedAt *time.Time       `json:"archived_at,omitempty"`
 	CreatedAt  time.Time        `json:"created_at"`
 	UpdatedAt  time.Time        `json:"updated_at"`
@@ -47,15 +61,21 @@ const (
 	CommissionSourceGifts       = "gifts"
 	CommissionSourcePaidContact = "paid_contact"
 	CommissionSourceBoth        = "both"
+	CommissionRateHost          = "host"
+	CommissionRateTeam          = "team"
+	CommissionPayoutPeriod      = "period"
+	CommissionPayoutDaily       = "daily"
 )
 
 const commissionProgramCols = `id, label, enabled, role_ids, counted_role_ids, max_depth, period_kind,
-	claim_required, auto_claim_day, claim_expiry_days, source, archived_at, created_at, updated_at`
+	claim_required, auto_claim_day, claim_expiry_days, source, rate_basis, include_self, payout_kind,
+	level_lock, archived_at, created_at, updated_at`
 
 func scanCommissionProgram(row pgx.Row) (CommissionProgram, error) {
 	var p CommissionProgram
 	err := row.Scan(&p.ID, &p.Label, &p.Enabled, &p.RoleIDs, &p.CountedRoleIDs, &p.MaxDepth, &p.PeriodKind,
-		&p.ClaimRequired, &p.AutoClaimDay, &p.ClaimExpiryDays, &p.Source, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+		&p.ClaimRequired, &p.AutoClaimDay, &p.ClaimExpiryDays, &p.Source, &p.RateBasis, &p.IncludeSelf,
+		&p.PayoutKind, &p.LevelLock, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
 	if noRows(err) {
 		return CommissionProgram{}, ErrNotFound
 	}
@@ -133,10 +153,12 @@ func (s *Store) CreateCommissionProgram(ctx context.Context, p CommissionProgram
 	defer tx.Rollback(ctx) //nolint:errcheck
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO commission_programs (id, label, enabled, role_ids, counted_role_ids, max_depth,
-		   period_kind, claim_required, auto_claim_day, claim_expiry_days, source)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		   period_kind, claim_required, auto_claim_day, claim_expiry_days, source,
+		   rate_basis, include_self, payout_kind, level_lock)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		p.ID, p.Label, p.Enabled, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth,
 		p.PeriodKind, p.ClaimRequired, p.AutoClaimDay, p.ClaimExpiryDays, commissionSource(p.Source),
+		commissionRateBasis(p.RateBasis), p.IncludeSelf, commissionPayoutKind(p.PayoutKind), p.LevelLock,
 	); err != nil {
 		return err
 	}
@@ -157,10 +179,12 @@ func (s *Store) UpdateCommissionProgram(ctx context.Context, p CommissionProgram
 	tag, err := tx.Exec(ctx,
 		`UPDATE commission_programs SET label = $2, enabled = $3, role_ids = $4, counted_role_ids = $5,
 		   max_depth = $6, period_kind = $7, claim_required = $8, auto_claim_day = $9,
-		   claim_expiry_days = $10, source = $11, updated_at = now()
+		   claim_expiry_days = $10, source = $11, rate_basis = $12, include_self = $13,
+		   payout_kind = $14, level_lock = $15, updated_at = now()
 		 WHERE id = $1 AND archived_at IS NULL`,
 		p.ID, p.Label, p.Enabled, p.RoleIDs, p.CountedRoleIDs,
 		p.MaxDepth, p.PeriodKind, p.ClaimRequired, p.AutoClaimDay, p.ClaimExpiryDays, commissionSource(p.Source),
+		commissionRateBasis(p.RateBasis), p.IncludeSelf, commissionPayoutKind(p.PayoutKind), p.LevelLock,
 	)
 	if err != nil {
 		return err
@@ -352,28 +376,26 @@ type CommissionHostTotal struct {
 // CommissionHostTotals sums gifting.user_daily received diamonds per
 // downline member of one beneficiary over [fromDay, toDay] (business-day
 // labels, inclusive). countedRoleIDs empty = every downline role counts.
-// Hosts with zero diamonds in the window are included (diamonds = 0) so the
-// app can show the full roster; callers that only want earners filter.
-func (s *Store) CommissionHostTotals(ctx context.Context, userID int64, roleIDs, countedRoleIDs []int16, maxDepth int16, fromDay, toDay, source string) ([]CommissionHostTotal, error) {
+// includeSelf adds the earner's own id (Agency ID sending). Hosts with zero
+// diamonds in the window are included so the app can show the full roster.
+func (s *Store) CommissionHostTotals(ctx context.Context, userID int64, roleIDs, countedRoleIDs []int16, maxDepth int16, fromDay, toDay, source string, includeSelf bool) ([]CommissionHostTotal, error) {
 	if maxDepth <= 0 {
 		maxDepth = 1
 	}
 	args := []any{userID, roleIDs, maxDepth, fromDay, toDay}
-	// The base is a scalar per downline member so adding a second source
-	// never multiplies rows.
-	sql := `SELECT m.user_id, u.username, COALESCE(p.full_name, ''), COALESCE(p.avatar_url, ''),
-	           (` + commissionBaseExpr(source) + `) AS d
-	        FROM memberships am
-	        JOIN membership_paths tp ON tp.ancestor_id = am.id AND tp.depth BETWEEN 1 AND $3
-	        JOIN memberships m ON m.id = tp.descendant_id AND m.status IN (2, 3)
-	        JOIN users u ON u.id = m.user_id
-	        LEFT JOIN profiles p ON p.user_id = m.user_id
-	        WHERE am.user_id = $1 AND am.status IN (2, 3) AND am.role_id = ANY($2)`
+	countedArg := 6
 	if len(countedRoleIDs) > 0 {
 		args = append(args, countedRoleIDs)
-		sql += ` AND m.role_id = ANY($6)`
 	}
-	sql += ` GROUP BY m.user_id, u.username, p.full_name, p.avatar_url
+	// The base is a scalar per downline member so adding a second source
+	// never multiplies rows. includeSelf adds depth 0 (the earner's own id).
+	sql := `SELECT m.user_id, u.username, COALESCE(p.full_name, ''), COALESCE(p.avatar_url, ''),
+	           (` + commissionBaseExpr(source) + `) AS d
+	        ` + commissionDownlineFrom(includeSelf) + `
+	        JOIN users u ON u.id = m.user_id
+	        LEFT JOIN profiles p ON p.user_id = m.user_id
+	        ` + commissionDownlineWhere(includeSelf, countedRoleIDs, countedArg) + `
+	        GROUP BY m.user_id, u.username, p.full_name, p.avatar_url
 	         ORDER BY d DESC, m.user_id LIMIT ` + strconv.Itoa(CommissionHostTotalsCap)
 	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
@@ -401,6 +423,43 @@ func commissionSource(s string) string {
 	return CommissionSourceGifts
 }
 
+func commissionRateBasis(s string) string {
+	if s == CommissionRateTeam {
+		return s
+	}
+	return CommissionRateHost
+}
+
+func commissionPayoutKind(s string) string {
+	if s == CommissionPayoutDaily {
+		return s
+	}
+	return CommissionPayoutPeriod
+}
+
+// commissionDownlineFrom yields downline memberships `m` of beneficiary $1
+// ($2 who-earns roles, $3 max depth). includeSelf adds depth 0 (own id).
+func commissionDownlineFrom(includeSelf bool) string {
+	minDepth := 1
+	if includeSelf {
+		minDepth = 0
+	}
+	return fmt.Sprintf(`FROM memberships am
+	        JOIN membership_paths tp ON tp.ancestor_id = am.id AND tp.depth BETWEEN %d AND $3
+	        JOIN memberships m ON m.id = tp.descendant_id AND m.status IN (2, 3)`, minDepth)
+}
+
+func commissionDownlineWhere(includeSelf bool, countedRoleIDs []int16, countedArg int) string {
+	sql := `WHERE am.user_id = $1 AND am.status IN (2, 3) AND am.role_id = ANY($2)`
+	if len(countedRoleIDs) == 0 {
+		return sql
+	}
+	if includeSelf {
+		return sql + fmt.Sprintf(` AND (tp.depth = 0 OR m.role_id = ANY($%d))`, countedArg)
+	}
+	return sql + fmt.Sprintf(` AND m.role_id = ANY($%d)`, countedArg)
+}
+
 // commissionBaseExpr is the per-member base for one source, as a scalar over
 // the surrounding query's `m` (memberships) row and $4/$5 day bounds.
 func commissionBaseExpr(source string) string {
@@ -426,19 +485,16 @@ type CommissionDayTotal struct {
 	Diamonds int64  `json:"diamonds"`
 }
 
-func (s *Store) CommissionDailyBase(ctx context.Context, userID int64, roleIDs, countedRoleIDs []int16, maxDepth int16, fromDay, toDay, source string) ([]CommissionDayTotal, error) {
+func (s *Store) CommissionDailyBase(ctx context.Context, userID int64, roleIDs, countedRoleIDs []int16, maxDepth int16, fromDay, toDay, source string, includeSelf bool) ([]CommissionDayTotal, error) {
 	if maxDepth <= 0 {
 		maxDepth = 1
 	}
 	args := []any{userID, roleIDs, maxDepth, fromDay, toDay}
-	downline := `SELECT m.user_id FROM memberships am
-	        JOIN membership_paths tp ON tp.ancestor_id = am.id AND tp.depth BETWEEN 1 AND $3
-	        JOIN memberships m ON m.id = tp.descendant_id AND m.status IN (2, 3)
-	        WHERE am.user_id = $1 AND am.status IN (2, 3) AND am.role_id = ANY($2)`
+	countedArg := 6
 	if len(countedRoleIDs) > 0 {
 		args = append(args, countedRoleIDs)
-		downline += ` AND m.role_id = ANY($6)`
 	}
+	downline := `SELECT m.user_id ` + commissionDownlineFrom(includeSelf) + ` ` + commissionDownlineWhere(includeSelf, countedRoleIDs, countedArg)
 	gifts := `SELECT ud.day AS day, ud.diamonds AS v FROM gifting.user_daily ud
 	          WHERE ud.user_id IN (SELECT user_id FROM dl) AND ud.direction = 1 AND ud.day >= $4::date AND ud.day <= $5::date`
 	paid := `SELECT pd.day AS day, pd.amount AS v FROM paid_contact_daily pd
@@ -735,4 +791,57 @@ func (s *Store) CommissionClaimedTotal(ctx context.Context, userID int64) (int64
 		`SELECT COALESCE(sum(commission_diamonds), 0) FROM commission_periods
 		 WHERE user_id = $1 AND status IN ('claimed', 'paid')`, userID).Scan(&total)
 	return total, err
+}
+
+// CommissionHolding is the level locked onto one beneficiary for one
+// level-window (the period_key of that window, not a daily payout key).
+type CommissionHolding struct {
+	ProgramID          int64  `json:"program_id,string"`
+	UserID             int64  `json:"user_id,string"`
+	PeriodKey          string `json:"period_key"`
+	LevelNo            int    `json:"level_no"`
+	RateBps            int    `json:"rate_bps"`
+	QualifyingDiamonds int64  `json:"qualifying_diamonds"`
+}
+
+func scanCommissionHolding(row pgx.Row) (CommissionHolding, error) {
+	var h CommissionHolding
+	err := row.Scan(&h.ProgramID, &h.UserID, &h.PeriodKey, &h.LevelNo, &h.RateBps, &h.QualifyingDiamonds)
+	if noRows(err) {
+		return CommissionHolding{}, ErrNotFound
+	}
+	return h, err
+}
+
+const commissionHoldingCols = `program_id, user_id, period_key, level_no, rate_bps, qualifying_diamonds`
+
+// GetCommissionHolding loads the lock for one window. ErrNotFound = none.
+func (s *Store) GetCommissionHolding(ctx context.Context, programID, userID int64, periodKey string) (CommissionHolding, error) {
+	return scanCommissionHolding(s.pool.QueryRow(ctx,
+		`SELECT `+commissionHoldingCols+` FROM commission_holdings
+		 WHERE program_id = $1 AND user_id = $2 AND period_key = $3`,
+		programID, userID, periodKey))
+}
+
+// LatestCommissionHolding is the most recently written lock for this
+// earner — used to carry last window's rate into the next one until that
+// window's own row is written at close.
+func (s *Store) LatestCommissionHolding(ctx context.Context, programID, userID int64) (CommissionHolding, error) {
+	return scanCommissionHolding(s.pool.QueryRow(ctx,
+		`SELECT `+commissionHoldingCols+` FROM commission_holdings
+		 WHERE program_id = $1 AND user_id = $2
+		 ORDER BY updated_at DESC LIMIT 1`, programID, userID))
+}
+
+// UpsertCommissionHolding writes the lock for one window. Re-runs of the
+// closer replace the row with the same numbers (idempotent).
+func (s *Store) UpsertCommissionHolding(ctx context.Context, h CommissionHolding) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO commission_holdings (program_id, user_id, period_key, level_no, rate_bps, qualifying_diamonds, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, now())
+		 ON CONFLICT (program_id, user_id, period_key) DO UPDATE SET
+		   level_no = EXCLUDED.level_no, rate_bps = EXCLUDED.rate_bps,
+		   qualifying_diamonds = EXCLUDED.qualifying_diamonds, updated_at = now()`,
+		h.ProgramID, h.UserID, h.PeriodKey, h.LevelNo, h.RateBps, h.QualifyingDiamonds)
+	return err
 }

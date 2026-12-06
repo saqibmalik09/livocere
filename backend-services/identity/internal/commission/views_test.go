@@ -40,7 +40,7 @@ func barFill(diamonds, start, next int64) float64 {
 
 func TestHostFromTotalEightPercentBand(t *testing.T) {
 	const diamonds int64 = 2_400_000
-	h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: diamonds}, exampleBands())
+	h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: diamonds}, exampleBands(), payPlan{})
 	if h.Level != 2 || h.RateBps != 800 {
 		t.Fatalf("2.4M host level=%d rate=%d want level 2 at 8%%", h.Level, h.RateBps)
 	}
@@ -57,7 +57,7 @@ func TestHostFromTotalEightPercentBand(t *testing.T) {
 }
 
 func TestHostFromTotalTopBandRemainingZero(t *testing.T) {
-	h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: 150_000_000}, exampleBands())
+	h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: 150_000_000}, exampleBands(), payPlan{})
 	if h.Level != 5 || h.RateBps != 2000 {
 		t.Fatalf("top host level=%d rate=%d", h.Level, h.RateBps)
 	}
@@ -74,7 +74,7 @@ func TestHostFromTotalBelowFirstMin(t *testing.T) {
 		{MinDiamonds: 1_000_000, MaxDiamonds: 1_999_999, RateBps: 400},
 		{MinDiamonds: 2_000_000, MaxDiamonds: 0, RateBps: 800},
 	}
-	h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: 0}, tiers)
+	h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: 0}, tiers, payPlan{})
 	if h.Level != 0 {
 		t.Fatalf("below first min: level %d — levelOf meaning must not change", h.Level)
 	}
@@ -92,7 +92,7 @@ func TestTeamStandingUsesTeamTotalNotPerHost(t *testing.T) {
 		BaseDiamonds: 2_400_000 + 100_000,
 		Estimate:     commissionOf(2_400_000, 800) + commissionOf(100_000, 400),
 	}
-	applyTeamStanding(&view, tiers)
+	applyTeamStanding(&view, tiers, payPlan{})
 	if view.CurrentLevel != 2 || view.CurrentRateBps != 800 {
 		t.Fatalf("team 2.5M display level=%d rate=%d want 8%% band", view.CurrentLevel, view.CurrentRateBps)
 	}
@@ -115,7 +115,7 @@ func TestAssembleHostsPageTeamTotalIsVisibleRangeSum(t *testing.T) {
 		{HostUserID: 1, Username: "a", Diamonds: 50_000},
 		{HostUserID: 2, Username: "b", Diamonds: 7_000},
 	}
-	page := assembleHostsPage(period, window, tiers, "day", "2026-11-01", "2026-11-01")
+	page := assembleHostsPage(period, window, tiers, payPlan{}, "day", "2026-11-01", "2026-11-01")
 	if page.TeamDiamonds != 57_000 {
 		t.Fatalf("team_diamonds %d want 57000 (visible range sum)", page.TeamDiamonds)
 	}
@@ -182,7 +182,7 @@ func TestNextRateFollowsNextLevelFloor(t *testing.T) {
 		{150_000_000, 5, 0, 0, 0},
 	}
 	for _, c := range cases {
-		h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: c.diamonds}, tiers)
+		h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: c.diamonds}, tiers, payPlan{})
 		if h.Level != c.level || h.NextTierMin != c.next || h.NextRateBps != c.nextRate || h.Remaining != c.remaining {
 			t.Fatalf("%d: level=%d next=%d nextRate=%d remaining=%d want %d/%d/%d/%d",
 				c.diamonds, h.Level, h.NextTierMin, h.NextRateBps, h.Remaining, c.level, c.next, c.nextRate, c.remaining)
@@ -272,5 +272,58 @@ func TestProgramAdmitsIsIntersectionNotSetEquality(t *testing.T) {
 	}
 	if programAdmits([]int16{0}, []int16{0, x}) {
 		t.Fatal("role id 0 is not a live role")
+	}
+}
+
+func TestTeamRateSameForEveryHost(t *testing.T) {
+	tiers := exampleBands()
+	// One host at 20% band volume, one at the 4% band. Team total 2.5M is 8%.
+	plan := teamPayPlan(tiers, 2_400_000+100_000, store.CommissionHolding{}, false)
+	big := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: 2_400_000}, tiers, plan)
+	small := hostFromTotal(store.CommissionHostTotal{HostUserID: 2, Diamonds: 100_000}, tiers, plan)
+	if plan.bps != 800 {
+		t.Fatalf("team 2.5M rate %d want 8%%", plan.bps)
+	}
+	if big.RateBps != 800 || small.RateBps != 800 {
+		t.Fatalf("hosts must share the team rate, got %d and %d", big.RateBps, small.RateBps)
+	}
+	if big.CommissionDiamonds != commissionOf(2_400_000, 800) {
+		t.Fatalf("big host commission %d", big.CommissionDiamonds)
+	}
+	if small.CommissionDiamonds != commissionOf(100_000, 800) {
+		t.Fatalf("small host commission %d — must not stay on 4%%", small.CommissionDiamonds)
+	}
+	if small.CommissionDiamonds == commissionOf(100_000, 400) {
+		t.Fatal("legacy per-host 4% on the small host")
+	}
+}
+
+func TestLockedLevelPaysHeldRateEvenWhenTeamIsLow(t *testing.T) {
+	tiers := exampleBands()
+	held := store.CommissionHolding{LevelNo: 5, RateBps: 2000, QualifyingDiamonds: 150_000_000}
+	plan := teamPayPlan(tiers, 100_000, held, true)
+	h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: 100_000}, tiers, plan)
+	if h.RateBps != 2000 {
+		t.Fatalf("locked 20%%, got %d bps", h.RateBps)
+	}
+	if h.CommissionDiamonds != commissionOf(100_000, 2000) {
+		t.Fatalf("commission %d", h.CommissionDiamonds)
+	}
+	// This period is below the held min: remaining is what they still need to keep it.
+	if plan.lv.Remaining != 150_000_000-100_000 {
+		t.Fatalf("maintain remaining %d", plan.lv.Remaining)
+	}
+}
+
+func TestTeamStandingEstimateIsTeamTimesRate(t *testing.T) {
+	tiers := exampleBands()
+	plan := teamPayPlan(tiers, 2_500_000, store.CommissionHolding{}, false)
+	view := ProgramView{BaseDiamonds: 2_500_000, Estimate: commissionOf(2_500_000, 800)}
+	applyTeamStanding(&view, tiers, plan)
+	if view.CurrentLevel != 2 || view.CurrentRateBps != 800 {
+		t.Fatalf("team standing level=%d rate=%d", view.CurrentLevel, view.CurrentRateBps)
+	}
+	if view.Estimate != commissionOf(view.BaseDiamonds, view.CurrentRateBps) {
+		t.Fatal("team-basis estimate must be team total × the one rate")
 	}
 }

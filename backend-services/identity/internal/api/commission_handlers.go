@@ -15,8 +15,10 @@ import (
 )
 
 // Role commission: users holding admin-selected roles earn a tiered share of
-// their downline hosts' gift diamonds, platform-funded. The console owns the
-// programs; the app reads progress, history and claims.
+// their downline hosts' gift diamonds, platform-funded. Each program picks
+// its own policy (per-host vs one team rate, daily vs period payout, whether
+// own-id sending counts) so Agency and OT manager can differ. The console
+// owns the programs; the app reads progress, history and claims.
 
 const permCommission = "commission.manage"
 
@@ -165,7 +167,11 @@ type commissionProgramReq struct {
 	ClaimRequired   bool       `json:"claim_required"`
 	AutoClaimDay    int16      `json:"auto_claim_day"`
 	ClaimExpiryDays int        `json:"claim_expiry_days"`
-	Source          string     `json:"source"` // gifts | paid_contact | both (empty = gifts)
+	Source          string     `json:"source"`     // gifts | paid_contact | both (empty = gifts)
+	RateBasis       string     `json:"rate_basis"` // host | team
+	IncludeSelf     bool       `json:"include_self"`
+	PayoutKind      string     `json:"payout_kind"` // period | daily
+	LevelLock       bool       `json:"level_lock"`
 	Tiers           []struct {
 		MinDiamonds int64 `json:"min_diamonds"`
 		MaxDiamonds int64 `json:"max_diamonds"`
@@ -231,9 +237,17 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 		MaxDepth: req.MaxDepth, PeriodKind: strings.TrimSpace(req.PeriodKind),
 		ClaimRequired: req.ClaimRequired, AutoClaimDay: req.AutoClaimDay,
 		ClaimExpiryDays: req.ClaimExpiryDays, Source: strings.TrimSpace(req.Source),
+		RateBasis: strings.TrimSpace(req.RateBasis), IncludeSelf: req.IncludeSelf,
+		PayoutKind: strings.TrimSpace(req.PayoutKind), LevelLock: req.LevelLock,
 	}
 	if p.Source == "" {
 		p.Source = store.CommissionSourceGifts
+	}
+	if p.RateBasis == "" {
+		p.RateBasis = store.CommissionRateHost
+	}
+	if p.PayoutKind == "" {
+		p.PayoutKind = store.CommissionPayoutPeriod
 	}
 	if p.RoleIDs == nil {
 		p.RoleIDs = []int16{}
@@ -256,6 +270,10 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 		return p, httpx.E(http.StatusBadRequest, "invalid_period", "period_kind must be day, week or month.")
 	case p.Source != store.CommissionSourceGifts && p.Source != store.CommissionSourcePaidContact && p.Source != store.CommissionSourceBoth:
 		return p, httpx.E(http.StatusBadRequest, "invalid_source", "source must be gifts, paid_contact or both.")
+	case p.RateBasis != store.CommissionRateHost && p.RateBasis != store.CommissionRateTeam:
+		return p, httpx.E(http.StatusBadRequest, "invalid_rate_basis", "rate_basis must be host (per member) or team (one rate for every host).")
+	case p.PayoutKind != store.CommissionPayoutPeriod && p.PayoutKind != store.CommissionPayoutDaily:
+		return p, httpx.E(http.StatusBadRequest, "invalid_payout", "payout_kind must be period or daily.")
 	case p.MaxDepth < 1 || p.MaxDepth > 10:
 		return p, httpx.E(http.StatusBadRequest, "invalid_depth", "max_depth must be between 1 and 10.")
 	case p.AutoClaimDay < 0 || p.AutoClaimDay > 31:
@@ -264,6 +282,9 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 		return p, httpx.E(http.StatusBadRequest, "invalid_expiry", "claim_expiry_days must be 0 (never) to 3650.")
 	case len(req.Tiers) == 0 || len(req.Tiers) > 20:
 		return p, httpx.E(http.StatusBadRequest, "invalid_tiers", "Add between 1 and 20 levels.")
+	}
+	if p.RateBasis != store.CommissionRateTeam {
+		p.LevelLock = false
 	}
 	p.Tiers = make([]store.CommissionTier, 0, len(req.Tiers))
 	for _, t := range req.Tiers {
@@ -284,7 +305,7 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 	for i := 1; i < len(p.Tiers); i++ {
 		prev := p.Tiers[i-1]
 		if prev.MaxDiamonds == 0 || p.Tiers[i].MinDiamonds <= prev.MaxDiamonds {
-			return p, httpx.E(http.StatusBadRequest, "overlapping_tiers", "Levels must not overlap; a host lands in exactly one band.")
+			return p, httpx.E(http.StatusBadRequest, "overlapping_tiers", "Levels must not overlap; sending lands in exactly one band.")
 		}
 	}
 	return p, nil

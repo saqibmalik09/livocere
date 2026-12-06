@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/store"
 )
 
@@ -33,6 +34,9 @@ func (s *Service) finalizeTick(ctx context.Context) {
 		if !p.Enabled || len(p.RoleIDs) == 0 || len(p.Tiers) == 0 {
 			continue
 		}
+		if p.PayoutKind == store.CommissionPayoutDaily {
+			s.settleDailyIfDue(ctx, p, today, now)
+		}
 		prev := s.prevPeriod(p.PeriodKind, today)
 		// The period closed when its last day ended; give late writes a beat.
 		if now.Before(cal.End(prev.To).Add(closeLag)) {
@@ -56,11 +60,83 @@ func (s *Service) finalizeTick(ctx context.Context) {
 		if done {
 			continue
 		}
-		if err := s.finalizeProgramPeriod(ctx, p, prev, now); err != nil {
-			logErr("finalize "+prev.Key, err)
-			continue // marker not written; next tick retries
+		// Daily programs already moved money per day; the window close only
+		// re-grades the locked level for the next window.
+		if p.PayoutKind != store.CommissionPayoutDaily {
+			if err := s.finalizeProgramPeriod(ctx, p, prev, now); err != nil {
+				logErr("finalize "+prev.Key, err)
+				continue // marker not written; next tick retries
+			}
+		}
+		if p.LevelLock {
+			nextKey := s.currentPeriod(p.PeriodKind, today).Key
+			if err := s.evaluateHoldings(ctx, p, prev, nextKey); err != nil {
+				logErr("holdings "+prev.Key, err)
+				continue
+			}
 		}
 		logErr("mark finalized", s.st.MarkCommissionFinalized(ctx, p.ID, prev.Key))
+	}
+}
+
+// settleDailyIfDue pays yesterday at the current level rate. Idempotent on
+// the day key (d:YYYY-MM-DD), same snapshot path as a period close.
+func (s *Service) settleDailyIfDue(ctx context.Context, p store.CommissionProgram, today livetime.Day, now time.Time) {
+	cal := s.Calendar()
+	y := today.Prev()
+	if now.Before(cal.End(y).Add(closeLag)) || cal.End(y).Before(p.CreatedAt) {
+		return
+	}
+	if start := s.countsFrom(p); y.Before(start) {
+		return
+	}
+	key := "d:" + y.String()
+	done, err := s.st.CommissionPeriodFinalized(ctx, p.ID, key)
+	if err != nil {
+		logErr("daily finalized check", err)
+		return
+	}
+	if done {
+		return
+	}
+	if err := s.finalizeProgramPeriod(ctx, p, period{Key: key, From: y, To: y}, now); err != nil {
+		logErr("daily "+key, err)
+		return
+	}
+	logErr("mark daily finalized", s.st.MarkCommissionFinalized(ctx, p.ID, key))
+}
+
+// evaluateHoldings writes next window's locked level from this window's
+// TEAM total. Missing the current level's min drops the rate next window;
+// beating a higher band promotes. Runs once per window (caller marks).
+func (s *Service) evaluateHoldings(ctx context.Context, p store.CommissionProgram, closed period, nextKey string) error {
+	after := int64(0)
+	for {
+		users, err := s.st.ListCommissionBeneficiaries(ctx, p.RoleIDs, after, 200)
+		if err != nil {
+			return err
+		}
+		if len(users) == 0 {
+			return nil
+		}
+		for _, userID := range users {
+			totals, err := s.hostTotals(ctx, p, userID, closed.From, closed.To)
+			if err != nil {
+				return err
+			}
+			base := sumHostDiamonds(totals)
+			lv := levelOf(p.Tiers, base)
+			if err := s.st.UpsertCommissionHolding(ctx, store.CommissionHolding{
+				ProgramID: p.ID, UserID: userID, PeriodKey: nextKey,
+				LevelNo: lv.No, RateBps: rateFor(p.Tiers, base), QualifyingDiamonds: base,
+			}); err != nil {
+				return err
+			}
+		}
+		after = users[len(users)-1]
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 	}
 }
 
@@ -89,22 +165,24 @@ func (s *Service) finalizeProgramPeriod(ctx context.Context, p store.CommissionP
 }
 
 func (s *Service) finalizeUser(ctx context.Context, p store.CommissionProgram, pd period, userID int64, now time.Time) error {
-	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, pd.From.String(), pd.To.String(), p.Source)
+	totals, err := s.hostTotals(ctx, p, userID, pd.From, pd.To)
 	if err != nil {
 		return err
 	}
+	team := sumHostDiamonds(totals)
+	levelKey := s.currentPeriod(p.PeriodKind, pd.To).Key
+	plan := s.payPlanFor(ctx, p, userID, levelKey, team)
 	var base, commission int64
 	hosts := make([]store.CommissionPeriodHost, 0, len(totals))
 	for _, h := range totals {
 		if h.Diamonds <= 0 {
 			continue
 		}
-		bps := rateFor(p.Tiers, h.Diamonds)
-		c := commissionOf(h.Diamonds, bps)
-		base += h.Diamonds
-		commission += c
+		row := hostFromTotal(h, p.Tiers, plan)
+		base += row.Diamonds
+		commission += row.CommissionDiamonds
 		hosts = append(hosts, store.CommissionPeriodHost{
-			HostUserID: h.HostUserID, Diamonds: h.Diamonds, RateBps: bps, CommissionDiamonds: c,
+			HostUserID: h.HostUserID, Diamonds: row.Diamonds, RateBps: row.RateBps, CommissionDiamonds: row.CommissionDiamonds,
 		})
 	}
 	// Nothing earned: no snapshot row — the history list stays meaningful.

@@ -122,9 +122,10 @@ func (s *Service) AdminLiveHosts(ctx context.Context, programID, userID int64) (
 	today := cal.DayOf(now)
 	from, to, _ := hostRangeWindow(cal, today, "period", p.PeriodKind)
 	from = s.clipFrom(p, from)
-	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, from.String(), to.String(), p.Source)
+	totals, err := s.hostTotals(ctx, p, userID, from, to)
 	if err != nil {
 		return HostsPage{}, err
 	}
-	return assembleHostsPage(totals, totals, p.Tiers, "period", from.String(), to.String()), nil
+	plan := s.payPlanFor(ctx, p, userID, s.currentPeriod(p.PeriodKind, today).Key, sumHostDiamonds(totals))
+	return assembleHostsPage(totals, totals, p.Tiers, plan, "period", from.String(), to.String()), nil
 }

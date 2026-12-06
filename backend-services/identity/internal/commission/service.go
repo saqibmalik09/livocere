@@ -260,6 +260,75 @@ func commissionOf(diamonds int64, bps int) int64 {
 	return diamonds * int64(bps) / 10_000
 }
 
+func sumHostDiamonds(totals []store.CommissionHostTotal) int64 {
+	var n int64
+	for _, h := range totals {
+		n += h.Diamonds
+	}
+	return n
+}
+
+func (s *Service) hostTotals(ctx context.Context, p store.CommissionProgram, userID int64, from, to livetime.Day) ([]store.CommissionHostTotal, error) {
+	return s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, from.String(), to.String(), p.Source, p.IncludeSelf)
+}
+
+// payPlan is how one program prices a host: per-host bands, or one team
+// rate applied to every member (optionally locked for the level window).
+type payPlan struct {
+	team bool
+	bps  int
+	lv   hostLevel
+}
+
+func teamPayPlan(tiers []store.CommissionTier, teamDiamonds int64, held store.CommissionHolding, lock bool) payPlan {
+	plan := payPlan{team: true, bps: rateFor(tiers, teamDiamonds), lv: levelOf(tiers, teamDiamonds)}
+	if !lock || held.LevelNo <= 0 {
+		return plan
+	}
+	plan.bps = held.RateBps
+	plan.lv = levelFromHolding(tiers, held, teamDiamonds)
+	return plan
+}
+
+func levelFromHolding(tiers []store.CommissionTier, held store.CommissionHolding, teamDiamonds int64) hostLevel {
+	lv := hostLevel{No: held.LevelNo}
+	if held.LevelNo >= 1 && held.LevelNo <= len(tiers) {
+		lv.CurrentMin = tiers[held.LevelNo-1].MinDiamonds
+	}
+	live := levelOf(tiers, teamDiamonds)
+	if teamDiamonds < lv.CurrentMin && lv.CurrentMin > 0 {
+		lv.NextMin = lv.CurrentMin
+		lv.NextRateBps = rateFor(tiers, lv.CurrentMin)
+		lv.Remaining = lv.CurrentMin - teamDiamonds
+		return lv
+	}
+	lv.NextMin = live.NextMin
+	lv.NextRateBps = live.NextRateBps
+	lv.Remaining = live.Remaining
+	return lv
+}
+
+func (s *Service) holdingFor(ctx context.Context, programID, userID int64, periodKey string) store.CommissionHolding {
+	if h, err := s.st.GetCommissionHolding(ctx, programID, userID, periodKey); err == nil {
+		return h
+	}
+	if h, err := s.st.LatestCommissionHolding(ctx, programID, userID); err == nil {
+		return h
+	}
+	return store.CommissionHolding{}
+}
+
+func (s *Service) payPlanFor(ctx context.Context, p store.CommissionProgram, userID int64, levelKey string, teamDiamonds int64) payPlan {
+	if p.RateBasis != store.CommissionRateTeam {
+		return payPlan{}
+	}
+	var held store.CommissionHolding
+	if p.LevelLock {
+		held = s.holdingFor(ctx, p.ID, userID, levelKey)
+	}
+	return teamPayPlan(p.Tiers, teamDiamonds, held, p.LevelLock)
+}
+
 func fmtID(id int64) string { return strconv.FormatInt(id, 10) }
 
 func logErr(what string, err error) {
