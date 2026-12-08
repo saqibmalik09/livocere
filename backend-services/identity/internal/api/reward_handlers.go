@@ -953,7 +953,8 @@ func (h *handlers) adminRewardVersionCreate(w http.ResponseWriter, r *http.Reque
 }
 
 // adminRewardVersionUpdate: PUT /v1/admin/rewards/versions/{id} — rewrite a
-// draft in place (same version number). Activated versions are refused.
+// version in place (same version number). Drafts, validated drafts and the
+// campaign's active policy are all accepted; retired versions are refused.
 func (h *handlers) adminRewardVersionUpdate(w http.ResponseWriter, r *http.Request, p principal) {
 	if !h.rewardsOn(w) {
 		return
@@ -973,7 +974,11 @@ func (h *handlers) adminRewardVersionUpdate(w http.ResponseWriter, r *http.Reque
 		rewardErr(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, "Draft updated.", versionJSON(v))
+	msg := "Draft updated."
+	if v.Status == "active" {
+		msg = "Policy saved. Live evaluation uses the new rule now — no new version."
+	}
+	httpx.WriteJSON(w, http.StatusOK, msg, versionJSON(v))
 }
 
 // adminRewardVersionValidate: POST /v1/admin/rewards/campaigns/{id}/versions/validate — dry validation + simulation.
@@ -1170,11 +1175,11 @@ func (h *handlers) adminRewardReverseBulk(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req struct {
-		CampaignID string  `json:"campaign_id"`
-		From       string  `json:"from"`
-		To         string  `json:"to"`
+		CampaignID string   `json:"campaign_id"`
+		From       string   `json:"from"`
+		To         string   `json:"to"`
 		UserIDs    []string `json:"user_ids"`
-		Note       string  `json:"note"`
+		Note       string   `json:"note"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)

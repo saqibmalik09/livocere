@@ -570,6 +570,42 @@ data class DownlineSummaryRow(val role: RoleBrief, val status: Int, val count: I
     }
 }
 
+/** One role's downline earnings in the revenue window (gifting + live reward). */
+@Immutable
+data class RoleRevenueRow(val role: RoleBrief, val giftDiamonds: Long, val rewardDiamonds: Long) {
+    val totalDiamonds: Long get() = giftDiamonds + rewardDiamonds
+
+    companion object {
+        fun from(json: JSONObject) = RoleRevenueRow(
+            role = RoleBrief.from(json.obj("role")),
+            giftDiamonds = json.long("gift_diamonds"),
+            rewardDiamonds = json.long("reward_diamonds"),
+        )
+    }
+}
+
+/** The downline-revenue panel: the window, per-role rows, and grand totals. */
+@Immutable
+data class DownlineRevenueData(
+    val from: String,
+    val to: String,
+    val items: List<RoleRevenueRow>,
+    val totalGiftDiamonds: Long,
+    val totalRewardDiamonds: Long,
+) {
+    val totalDiamonds: Long get() = totalGiftDiamonds + totalRewardDiamonds
+
+    companion object {
+        fun from(json: JSONObject) = DownlineRevenueData(
+            from = json.str("from"),
+            to = json.str("to"),
+            items = json.objects("items").map(RoleRevenueRow::from),
+            totalGiftDiamonds = json.long("total_gift_diamonds"),
+            totalRewardDiamonds = json.long("total_reward_diamonds"),
+        )
+    }
+}
+
 /**
  * Organisation roles for the signed-in account: what they hold, who is above
  * and below them, codes they can share, requests in flight and — for uplines —
@@ -713,11 +749,19 @@ class RolesApi internal constructor(private val api: ApiClient) {
     suspend fun summary(id: Long): ApiResponse<List<DownlineSummaryRow>> =
         api.get("/v1/memberships/$id/summary", authenticated = true) { it.objects("items").map(DownlineSummaryRow::from) }
 
-    /** [depth] 1 = direct only; 0 = everyone below (server caps the walk). */
-    suspend fun downline(id: Long, depth: Int, cursor: String, query: String = ""): ApiResponse<MembershipPage> {
+    /** Per-role gifting + live-reward earnings of the subtree, current month. */
+    suspend fun revenue(id: Long): ApiResponse<DownlineRevenueData> =
+        api.get("/v1/memberships/$id/revenue", authenticated = true, map = DownlineRevenueData::from)
+
+    /**
+     * [depth] 1 = direct only; 0 = everyone below (server caps the walk).
+     * [roleSlug] narrows the page to one role — the counts the summary shows.
+     */
+    suspend fun downline(id: Long, depth: Int, cursor: String, query: String = "", roleSlug: String = ""): ApiResponse<MembershipPage> {
         val q = HashMap(page(cursor))
         if (depth > 0) q["depth"] = depth.toString()
         if (query.isNotBlank()) q["q"] = query.trim()
+        if (roleSlug.isNotBlank()) q["role"] = roleSlug.trim()
         return api.get("/v1/memberships/$id/downline", q, authenticated = true, map = MembershipPage::from)
     }
 

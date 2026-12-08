@@ -48,6 +48,7 @@ type LevelStat struct {
 	MinDiamonds        int64 `json:"min_diamonds"`
 	MaxDiamonds        int64 `json:"max_diamonds"`
 	RateBps            int   `json:"rate_bps"`
+	MinMembers         int   `json:"min_members,omitempty"`
 	Hosts              int   `json:"hosts"`
 	Diamonds           int64 `json:"diamonds"`
 	CommissionDiamonds int64 `json:"commission_diamonds"`
@@ -87,15 +88,27 @@ type ProgramView struct {
 	// campaign bands. When rate_basis=team, payment uses this same rate on
 	// every host (and on own-id sending if include_self). When rate_basis=host,
 	// payment stays per-host and this card is display-only.
-	CurrentLevel   int             `json:"current_level"`
-	CurrentMin     int64           `json:"current_min"`
-	NextTierMin    int64           `json:"next_tier_min"`
-	NextRateBps    int             `json:"next_rate_bps"`
-	Remaining      int64           `json:"remaining"`
-	CurrentRateBps int             `json:"current_rate_bps"`
-	TopHosts       []HostView      `json:"top_hosts"`
-	Claimables     []ClaimableView `json:"claimables"`
-	ClaimableSum   int64           `json:"claimable_sum"`
+	CurrentLevel   int   `json:"current_level"`
+	CurrentMin     int64 `json:"current_min"`
+	NextTierMin    int64 `json:"next_tier_min"`
+	NextRateBps    int   `json:"next_rate_bps"`
+	Remaining      int64 `json:"remaining"`
+	CurrentRateBps int   `json:"current_rate_bps"`
+	// TargetEnabled means levels also need an active team. ActiveMembers is
+	// how many downline members qualify right now and TargetMembers is what
+	// the next level asks for (0 = nothing further to reach) — the two
+	// numbers behind the app's progress bar. A member counts when their
+	// role is in TargetRoleIDs (empty = any) and they received at least
+	// TargetMinDiamonds this period (0 = receiving is not required).
+	TargetEnabled     bool    `json:"target_enabled,omitempty"`
+	ActiveMembers     int64   `json:"active_members,omitempty"`
+	TargetMembers     int64   `json:"target_members,omitempty"`
+	TargetRoleIDs     []int16 `json:"target_role_ids,omitempty"`
+	TargetMinDiamonds int64   `json:"target_min_diamonds,omitempty"`
+
+	TopHosts     []HostView      `json:"top_hosts"`
+	Claimables   []ClaimableView `json:"claimables"`
+	ClaimableSum int64           `json:"claimable_sum"`
 	// CountsFrom is the first counted day of this period (the program's
 	// creation day for its first period); SettlesAt is when it locks.
 	CountsFrom     string    `json:"counts_from,omitempty"`
@@ -115,7 +128,10 @@ const (
 	CheckDownline       = "downline_in_depth"
 	CheckCountedRoles   = "counted_roles"
 	CheckReceived       = "received_since_start"
-	CheckLevelReached   = "level_reached"
+	// CheckActiveTeam is listed only by programs with an active-team
+	// target: how many members qualify against what level 1 asks for.
+	CheckActiveTeam   = "active_team"
+	CheckLevelReached = "level_reached"
 )
 
 // Check is one criterion: OK, the measured Value, the Need to pass (when
@@ -143,6 +159,10 @@ type checkFacts struct {
 	Received        int64
 	PayingHosts     int64
 	FirstLevelMin   int64
+	TargetOn        bool
+	ActiveMembers   int64
+	ActiveAtLeast   bool
+	FirstLevelTeam  int64
 }
 
 func boolVal(b bool) int64 {
@@ -160,8 +180,16 @@ func buildChecks(f checkFacts) ([]Check, string) {
 		{Code: CheckDownline, OK: f.Downline > 0, Value: f.Downline, Need: 1, AtLeast: f.DownlineAtLeast},
 		{Code: CheckCountedRoles, OK: f.Counted > 0, Value: f.Counted, Need: 1, AtLeast: f.CountedAtLeast},
 		{Code: CheckReceived, OK: f.Received > 0, Value: f.Received, Need: 1},
-		{Code: CheckLevelReached, OK: f.PayingHosts > 0, Value: f.PayingHosts, Need: f.FirstLevelMin},
 	}
+	if f.TargetOn {
+		checks = append(checks, Check{
+			Code: CheckActiveTeam, OK: f.ActiveMembers >= f.FirstLevelTeam,
+			Value: f.ActiveMembers, Need: f.FirstLevelTeam, AtLeast: f.ActiveAtLeast,
+		})
+	}
+	checks = append(checks, Check{
+		Code: CheckLevelReached, OK: f.PayingHosts > 0, Value: f.PayingHosts, Need: f.FirstLevelMin,
+	})
 	for _, c := range checks {
 		if !c.OK {
 			return checks, c.Code
@@ -175,6 +203,15 @@ func firstLevelMin(tiers []store.CommissionTier) int64 {
 		return 0
 	}
 	return tiers[0].MinDiamonds
+}
+
+// firstLevelMembers is the active team level 1 asks for — the entry bar of a
+// targeted program, below which nothing is earned.
+func firstLevelMembers(tiers []store.CommissionTier) int64 {
+	if len(tiers) == 0 {
+		return 0
+	}
+	return int64(tiers[0].MinMembers)
 }
 
 func matchedRoleIDs(programRoleIDs, userRoleIDs []int16) []int16 {
@@ -348,7 +385,8 @@ func levelStats(tiers []store.CommissionTier) []LevelStat {
 	out := make([]LevelStat, len(tiers))
 	for i, t := range tiers {
 		out[i] = LevelStat{
-			Level: i + 1, MinDiamonds: t.MinDiamonds, MaxDiamonds: t.MaxDiamonds, RateBps: t.RateBps,
+			Level: i + 1, MinDiamonds: t.MinDiamonds, MaxDiamonds: t.MaxDiamonds,
+			RateBps: t.RateBps, MinMembers: t.MinMembers,
 		}
 	}
 	return out
@@ -379,11 +417,19 @@ func (s *Service) programView(ctx context.Context, p store.CommissionProgram, us
 	if err != nil {
 		return ProgramView{}, err
 	}
+	// graded holds only the levels the active-team target lets this earner
+	// reach; p keeps the full ladder so the app can draw every level and
+	// its member requirement, including the ones still ahead of them.
+	graded := p
+	graded.Tiers, view.ActiveMembers, err = s.tiersFor(ctx, p, userID, cur.From, cur.To)
+	if err != nil {
+		return ProgramView{}, err
+	}
 	team := sumHostDiamonds(totals)
-	plan := s.payPlanFor(ctx, p, userID, cur.Key, team)
+	plan := s.payPlanFor(ctx, graded, userID, cur.Key, team)
 	var paying int64
 	for _, h := range totals {
-		row := hostFromTotal(h, p.Tiers, plan)
+		row := hostFromTotal(h, graded.Tiers, plan)
 		view.BaseDiamonds += row.Diamonds
 		view.Estimate += row.CommissionDiamonds
 		view.HostCount++
@@ -409,11 +455,17 @@ func (s *Service) programView(ctx context.Context, p store.CommissionProgram, us
 		})
 		view.ClaimableSum += c.CommissionDiamonds
 	}
-	applyTeamStanding(&view, p.Tiers, plan)
+	applyTeamStanding(&view, graded.Tiers, plan)
 	if plan.team && view.BaseDiamonds > 0 && view.CurrentRateBps > 0 {
 		paying = 1
 	}
-	facts, err := s.checkFacts(ctx, p, userID, today, len(view.MatchedRoleIDs), totals, view.BaseDiamonds, paying)
+	if p.TargetEnabled {
+		view.TargetEnabled = true
+		view.TargetRoleIDs = p.TargetRoleIDs
+		view.TargetMinDiamonds = p.TargetMinDiamonds
+		view.TargetMembers = memberTarget(p.Tiers, view.CurrentLevel)
+	}
+	facts, err := s.checkFacts(ctx, p, userID, today, len(view.MatchedRoleIDs), totals, view.BaseDiamonds, paying, view.ActiveMembers)
 	if err != nil {
 		return ProgramView{}, err
 	}
@@ -424,14 +476,18 @@ func (s *Service) programView(ctx context.Context, p store.CommissionProgram, us
 // checkFacts derives the criteria from totals the view already loaded. The
 // tree-shape read runs only when no counted member came back, so anyone
 // with a counted downline costs nothing extra.
-func (s *Service) checkFacts(ctx context.Context, p store.CommissionProgram, userID int64, today livetime.Day, matched int, totals []store.CommissionHostTotal, received, paying int64) (checkFacts, error) {
+func (s *Service) checkFacts(ctx context.Context, p store.CommissionProgram, userID int64, today livetime.Day, matched int, totals []store.CommissionHostTotal, received, paying, members int64) (checkFacts, error) {
 	f := checkFacts{
-		Running:       p.Enabled && !today.Before(s.countsFrom(p)),
-		MatchedRoles:  matched,
-		CountedFilter: len(p.CountedRoleIDs) > 0,
-		Received:      received,
-		PayingHosts:   paying,
-		FirstLevelMin: firstLevelMin(p.Tiers),
+		Running:        p.Enabled && !today.Before(s.countsFrom(p)),
+		MatchedRoles:   matched,
+		CountedFilter:  len(p.CountedRoleIDs) > 0,
+		Received:       received,
+		PayingHosts:    paying,
+		FirstLevelMin:  firstLevelMin(p.Tiers),
+		TargetOn:       p.TargetEnabled,
+		ActiveMembers:  members,
+		ActiveAtLeast:  members >= store.CommissionActiveMembersCap,
+		FirstLevelTeam: firstLevelMembers(p.Tiers),
 	}
 	if n := int64(len(totals)); n > 0 {
 		capped := n >= store.CommissionHostTotalsCap
@@ -487,8 +543,15 @@ func (s *Service) Hosts(ctx context.Context, userID, programID, periodID int64, 
 			return HostsPage{}, err
 		}
 	}
-	plan := s.payPlanFor(ctx, p, userID, s.currentPeriod(p.PeriodKind, today).Key, sumHostDiamonds(periodTotals))
-	return assembleHostsPage(periodTotals, window, p.Tiers, plan, bucketName, rangeFrom.String(), rangeTo.String()), nil
+	// Same grading as the pay path, so the team screen never shows a level
+	// the active-team target has not unlocked.
+	graded := p
+	graded.Tiers, _, err = s.tiersFor(ctx, p, userID, periodFrom, periodTo)
+	if err != nil {
+		return HostsPage{}, err
+	}
+	plan := s.payPlanFor(ctx, graded, userID, s.currentPeriod(p.PeriodKind, today).Key, sumHostDiamonds(periodTotals))
+	return assembleHostsPage(periodTotals, window, graded.Tiers, plan, bucketName, rangeFrom.String(), rangeTo.String()), nil
 }
 
 func (s *Service) hostsSnapshot(ctx context.Context, userID, periodID int64) (HostsPage, error) {

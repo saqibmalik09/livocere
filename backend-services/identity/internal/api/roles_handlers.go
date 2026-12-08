@@ -373,6 +373,20 @@ func (h *handlers) membershipSummary(w http.ResponseWriter, r *http.Request, p p
 	writePage(w, out, "")
 }
 
+func (h *handlers) membershipRevenue(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	out, err := h.roles.Revenue(r.Context(), h.actor(p), id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", out)
+}
+
 type reasonBody struct {
 	Reason string `json:"reason"`
 	Note   string `json:"note"`

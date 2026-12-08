@@ -229,6 +229,61 @@ func nextTierMin(tiers []store.CommissionTier, diamonds int64) int64 {
 	return 0
 }
 
+// reachableTiers applies a program's active-team target to its levels.
+//
+// Targets are a ladder: levels are climbed in order, so the first level whose
+// MinMembers the earner has not met stops the climb. Everything above it is
+// out of reach this period and the highest reachable band is opened at the
+// top, so an earner whose diamonds land in level 3 while their team only
+// meets level 2's target is graded at level 2 — never dropped out of the
+// bands and paid nothing. Meeting no target at all pays nothing.
+//
+// Tiers with no member condition (every program before the target existed,
+// and every program with the target off) come back unchanged.
+func reachableTiers(tiers []store.CommissionTier, members int64) []store.CommissionTier {
+	reached := 0
+	for _, t := range tiers {
+		if t.MinMembers > 0 && members < int64(t.MinMembers) {
+			break
+		}
+		reached++
+	}
+	if reached == len(tiers) {
+		return tiers
+	}
+	if reached == 0 {
+		return nil
+	}
+	out := append(make([]store.CommissionTier, 0, reached), tiers[:reached]...)
+	out[reached-1].MaxDiamonds = 0
+	return out
+}
+
+// tiersFor grades one beneficiary's levels for a window, counting their
+// active team only when the program asks for a target. Programs without one
+// run no extra query and get their tiers back untouched.
+func (s *Service) tiersFor(ctx context.Context, p store.CommissionProgram, userID int64, from, to livetime.Day) ([]store.CommissionTier, int64, error) {
+	if !p.TargetEnabled || len(p.Tiers) == 0 {
+		return p.Tiers, 0, nil
+	}
+	members, err := s.st.CommissionActiveMembers(ctx, userID, p.RoleIDs, p.TargetRoleIDs, p.MaxDepth,
+		from.String(), to.String(), p.Source, p.TargetMinDiamonds)
+	if err != nil {
+		return nil, 0, err
+	}
+	return reachableTiers(p.Tiers, members), members, nil
+}
+
+// memberTarget is the active-member count the next level asks for, and the
+// count the earner has — the two numbers behind the app's progress bar.
+// Zero target = no further level to climb, or no target at all.
+func memberTarget(tiers []store.CommissionTier, reached int) int64 {
+	if reached < 0 || reached >= len(tiers) {
+		return 0
+	}
+	return int64(tiers[reached].MinMembers)
+}
+
 // hostLevel is where one downline member sits on the program's levels.
 // No 0 = below the first level (rate 0). Remaining is only to the next
 // level, never skipped ahead.

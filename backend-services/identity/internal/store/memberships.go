@@ -580,6 +580,60 @@ type RoleCount struct {
 	Count  int64 `json:"count"`
 }
 
+// RoleRevenue is one line of the downline-revenue panel: gifting diamonds
+// received and live-reward diamonds earned by everyone holding one role in a
+// subtree, over a day window.
+type RoleRevenue struct {
+	RoleID         int16
+	GiftDiamonds   int64
+	RewardDiamonds int64
+}
+
+// DownlineRevenue sums, per role in the subtree under ancestorID, the gifting
+// diamonds received and live-reward diamonds earned over [fromDay, toDay]. It
+// reads the daily rollups (gifting.user_daily, reward_daily) the commission
+// engine already uses, joined through membership_paths, so it is one bounded
+// query — never a scan of raw gifts or the reward ledger. A user holding two
+// seats in the subtree is counted under each of those roles (same per-seat
+// basis as DownlineSummary's counts); the grand total is summed client-side
+// from these rows, which is why callers treat it as a per-role attribution.
+func (s *Store) DownlineRevenue(ctx context.Context, ancestorID int64, maxDepth int16, fromDay, toDay string) ([]RoleRevenue, error) {
+	if maxDepth <= 0 {
+		maxDepth = 64
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT m.role_id,
+		        COALESCE(SUM(g.d), 0) AS gift_diamonds,
+		        COALESCE(SUM(r.e), 0) AS reward_diamonds
+		 FROM membership_paths tp
+		 JOIN memberships m ON m.id = tp.descendant_id AND m.status IN (2, 3)
+		 LEFT JOIN LATERAL (
+		     SELECT sum(ud.diamonds) AS d FROM gifting.user_daily ud
+		      WHERE ud.user_id = m.user_id AND ud.direction = 1
+		        AND ud.day >= $3::date AND ud.day <= $4::date
+		 ) g ON TRUE
+		 LEFT JOIN LATERAL (
+		     SELECT GREATEST(sum(rd.earned_amt) - sum(rd.reversed_amt), 0) AS e FROM reward_daily rd
+		      WHERE rd.user_id = m.user_id AND rd.asset = 'diamonds'
+		        AND rd.day >= $3::date AND rd.day <= $4::date
+		 ) r ON TRUE
+		 WHERE tp.ancestor_id = $1 AND tp.depth BETWEEN 1 AND $2
+		 GROUP BY m.role_id ORDER BY m.role_id`, ancestorID, maxDepth, fromDay, toDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RoleRevenue, 0, 8)
+	for rows.Next() {
+		var rr RoleRevenue
+		if err := rows.Scan(&rr.RoleID, &rr.GiftDiamonds, &rr.RewardDiamonds); err != nil {
+			return nil, err
+		}
+		out = append(out, rr)
+	}
+	return out, rows.Err()
+}
+
 // DownlineSummary groups the whole subtree by role and status in one query.
 func (s *Store) DownlineSummary(ctx context.Context, ancestorID int64, maxDepth int16) ([]RoleCount, error) {
 	if maxDepth <= 0 {

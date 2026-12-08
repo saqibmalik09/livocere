@@ -1142,6 +1142,13 @@ class Copy(private val lang: String) {
         const val CommissionCheckReceivedMiss = "commission.check.received_miss"
         const val CommissionCheckLevelOk = "commission.check.level_ok"
         const val CommissionCheckLevelMiss = "commission.check.level_miss"
+        const val CommissionCheckActiveOk = "commission.check.active_ok"
+        const val CommissionCheckActiveMiss = "commission.check.active_miss"
+        const val CommissionActiveTeam = "commission.active_team"
+        const val CommissionTargetTop = "commission.target_top"
+        const val CommissionTargetMet = "commission.target_met"
+        const val CommissionTargetNeed = "commission.target_need"
+        const val CommissionTargetNeedActive = "commission.target_need_active"
 
 
         const val ProfileDrawerAccount = "profile.drawer_account"
@@ -1309,6 +1316,19 @@ class Copy(private val lang: String) {
         const val RolesShiftCodeRequired = "roles.shift_code_required"
         const val RolesTopOfTree = "roles.top_of_tree"
         const val RolesDownline = "roles.downline"
+        const val RolesPortalTitle = "roles.portal_title"
+        const val RolesQuickManagement = "roles.quick_management"
+        const val RolesOverview = "roles.overview"
+        const val RolesTotalMembers = "roles.total_members"
+        const val RolesViewAll = "roles.view_all"
+        const val RolesRevenueTitle = "roles.revenue_title"
+        const val RolesRevenueThisMonth = "roles.revenue_this_month"
+        const val RolesRevenueTotal = "roles.revenue_total"
+        const val RolesGifting = "roles.gifting"
+        const val RolesLiveReward = "roles.live_reward"
+        const val RolesCommissionDownline = "roles.commission_downline"
+        const val RolesCommissionBase = "roles.commission_base"
+        const val RolesCommissionClaimable = "roles.commission_claimable"
         const val RolesDirect = "roles.direct"
         const val RolesWhole = "roles.whole"
         const val RolesDownlineEmpty = "roles.downline_empty"
@@ -3021,6 +3041,19 @@ private val En = mapOf(
     Copy.RolesUpline to "Upline",
     Copy.RolesTopOfTree to "Top of the tree",
     Copy.RolesDownline to "Downline",
+    Copy.RolesPortalTitle to "{role} Portal",
+    Copy.RolesQuickManagement to "Quick Management",
+    Copy.RolesOverview to "Network Overview",
+    Copy.RolesTotalMembers to "Total members",
+    Copy.RolesViewAll to "View all",
+    Copy.RolesRevenueTitle to "Downline revenue",
+    Copy.RolesRevenueThisMonth to "This month",
+    Copy.RolesRevenueTotal to "Total",
+    Copy.RolesGifting to "Gifting",
+    Copy.RolesLiveReward to "Live reward",
+    Copy.RolesCommissionDownline to "Downline commission",
+    Copy.RolesCommissionBase to "{n} diamonds from your team",
+    Copy.RolesCommissionClaimable to "{n} to claim",
     Copy.RolesDirect to "Direct",
     Copy.RolesWhole to "Everyone",
     Copy.RolesDownlineEmpty to "Nobody under you yet. Share your referral code.",
@@ -3512,6 +3545,13 @@ private val En = mapOf(
     Copy.CommissionCheckReceivedMiss to "Your team has received nothing since the start",
     Copy.CommissionCheckLevelOk to "Hosts at a paying level: {n}",
     Copy.CommissionCheckLevelMiss to "No host has reached Level 1 yet ({n} diamonds needed)",
+    Copy.CommissionCheckActiveOk to "Active team members: {n}",
+    Copy.CommissionCheckActiveMiss to "You need {n} active team members for Level 1",
+    Copy.CommissionActiveTeam to "Active team",
+    Copy.CommissionTargetTop to "Your team has reached the top target",
+    Copy.CommissionTargetMet to "Target reached — keep your team active to hold this level",
+    Copy.CommissionTargetNeed to "{n} more active members for the next level",
+    Copy.CommissionTargetNeedActive to "{n} more members receiving {d}+ this period for the next level",
     Copy.PaidRulePay to "you pay when contacting {to}",
     Copy.PaidRuleEarn to "you earn when {from} contact you",
     Copy.PaidRuleBoth to "applies both ways",
@@ -4014,6 +4054,19 @@ private val Ar = mapOf(
     Copy.RolesLinkCopied to "تم نسخ الرابط",
     Copy.RolesUpline to "المسؤول",
     Copy.RolesDownline to "الفريق",
+    Copy.RolesPortalTitle to "بوابة {role}",
+    Copy.RolesQuickManagement to "إدارة سريعة",
+    Copy.RolesOverview to "نظرة عامة على الشبكة",
+    Copy.RolesTotalMembers to "إجمالي الأعضاء",
+    Copy.RolesViewAll to "عرض الكل",
+    Copy.RolesRevenueTitle to "إيرادات الفريق",
+    Copy.RolesRevenueThisMonth to "هذا الشهر",
+    Copy.RolesRevenueTotal to "الإجمالي",
+    Copy.RolesGifting to "الهدايا",
+    Copy.RolesLiveReward to "مكافأة البث",
+    Copy.RolesCommissionDownline to "عمولة الفريق",
+    Copy.RolesCommissionBase to "{n} ماسة من فريقك",
+    Copy.RolesCommissionClaimable to "{n} للمطالبة",
     Copy.RolesDirect to "المباشرون",
     Copy.RolesWhole to "الجميع",
     Copy.RolesDownlineEmpty to "لا أحد تحتك بعد. شارك رمز الدعوة.",
@@ -4677,6 +4730,19 @@ private val Bn = mapOf(
     Copy.RolesLinkCopied to "লিংক কপি হয়েছে",
     Copy.RolesUpline to "আপলাইন",
     Copy.RolesDownline to "ডাউনলাইন",
+    Copy.RolesPortalTitle to "{role} পোর্টাল",
+    Copy.RolesQuickManagement to "দ্রুত ব্যবস্থাপনা",
+    Copy.RolesOverview to "নেটওয়ার্ক সারসংক্ষেপ",
+    Copy.RolesTotalMembers to "মোট সদস্য",
+    Copy.RolesViewAll to "সব দেখুন",
+    Copy.RolesRevenueTitle to "ডাউনলাইন আয়",
+    Copy.RolesRevenueThisMonth to "এই মাসে",
+    Copy.RolesRevenueTotal to "মোট",
+    Copy.RolesGifting to "গিফটিং",
+    Copy.RolesLiveReward to "লাইভ রিওয়ার্ড",
+    Copy.RolesCommissionDownline to "ডাউনলাইন কমিশন",
+    Copy.RolesCommissionBase to "আপনার দল থেকে {n} ডায়মন্ড",
+    Copy.RolesCommissionClaimable to "{n} দাবি করতে",
     Copy.RolesDirect to "সরাসরি",
     Copy.RolesWhole to "সবাই",
     Copy.RolesDownlineEmpty to "এখনো কেউ নেই। রেফারেল কোড শেয়ার করুন।",
@@ -5430,6 +5496,19 @@ private val Fil = mapOf(
     Copy.RolesLinkCopied to "Nakopya ang link",
     Copy.RolesUpline to "Upline",
     Copy.RolesDownline to "Downline",
+    Copy.RolesPortalTitle to "{role} Portal",
+    Copy.RolesQuickManagement to "Mabilisang Pamamahala",
+    Copy.RolesOverview to "Pangkalahatang-tanaw ng Network",
+    Copy.RolesTotalMembers to "Kabuuang miyembro",
+    Copy.RolesViewAll to "Tingnan lahat",
+    Copy.RolesRevenueTitle to "Kita ng downline",
+    Copy.RolesRevenueThisMonth to "Ngayong buwan",
+    Copy.RolesRevenueTotal to "Kabuuan",
+    Copy.RolesGifting to "Gifting",
+    Copy.RolesLiveReward to "Live reward",
+    Copy.RolesCommissionDownline to "Komisyon ng downline",
+    Copy.RolesCommissionBase to "{n} diamonds mula sa iyong team",
+    Copy.RolesCommissionClaimable to "{n} ang maa-claim",
     Copy.RolesDirect to "Direkta",
     Copy.RolesWhole to "Lahat",
     Copy.RolesDownlineEmpty to "Wala pang nasa ilalim mo. Ibahagi ang referral code.",

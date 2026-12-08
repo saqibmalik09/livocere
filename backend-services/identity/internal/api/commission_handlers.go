@@ -172,10 +172,16 @@ type commissionProgramReq struct {
 	IncludeSelf     bool       `json:"include_self"`
 	PayoutKind      string     `json:"payout_kind"` // period | daily
 	LevelLock       bool       `json:"level_lock"`
-	Tiers           []struct {
+	// Active-team target (opt-in). Off = min_members on every level is
+	// ignored and the program grades on diamonds alone, as before.
+	TargetEnabled     bool       `json:"target_enabled"`
+	TargetRoleIDs     flexInt16s `json:"target_role_ids"`
+	TargetMinDiamonds int64      `json:"target_min_diamonds"` // 0 = receiving not required
+	Tiers             []struct {
 		MinDiamonds int64 `json:"min_diamonds"`
 		MaxDiamonds int64 `json:"max_diamonds"`
 		RateBps     int   `json:"rate_bps"`
+		MinMembers  int   `json:"min_members"`
 	} `json:"tiers"`
 }
 
@@ -239,6 +245,8 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 		ClaimExpiryDays: req.ClaimExpiryDays, Source: strings.TrimSpace(req.Source),
 		RateBasis: strings.TrimSpace(req.RateBasis), IncludeSelf: req.IncludeSelf,
 		PayoutKind: strings.TrimSpace(req.PayoutKind), LevelLock: req.LevelLock,
+		TargetEnabled: req.TargetEnabled, TargetRoleIDs: []int16(req.TargetRoleIDs),
+		TargetMinDiamonds: req.TargetMinDiamonds,
 	}
 	if p.Source == "" {
 		p.Source = store.CommissionSourceGifts
@@ -254,6 +262,13 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 	}
 	if p.CountedRoleIDs == nil {
 		p.CountedRoleIDs = []int16{}
+	}
+	if p.TargetRoleIDs == nil {
+		p.TargetRoleIDs = []int16{}
+	}
+	if !p.TargetEnabled {
+		// Keep a disabled target inert in storage: nothing to misread later.
+		p.TargetRoleIDs, p.TargetMinDiamonds = []int16{}, 0
 	}
 	if p.MaxDepth == 0 {
 		p.MaxDepth = 1
@@ -282,6 +297,8 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 		return p, httpx.E(http.StatusBadRequest, "invalid_expiry", "claim_expiry_days must be 0 (never) to 3650.")
 	case len(req.Tiers) == 0 || len(req.Tiers) > 20:
 		return p, httpx.E(http.StatusBadRequest, "invalid_tiers", "Add between 1 and 20 levels.")
+	case p.TargetMinDiamonds < 0:
+		return p, httpx.E(http.StatusBadRequest, "invalid_target", "Diamonds to count a member as active cannot be negative (0 = not required).")
 	}
 	if p.RateBasis != store.CommissionRateTeam {
 		p.LevelLock = false
@@ -291,8 +308,16 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 		if t.MinDiamonds < 0 || (t.MaxDiamonds != 0 && t.MaxDiamonds < t.MinDiamonds) || t.RateBps < 0 || t.RateBps > 10000 {
 			return p, httpx.E(http.StatusBadRequest, "invalid_tier", "Each level needs min ≤ max (min 0 is allowed; max 0 = no cap) and a rate between 0% and 100%.")
 		}
+		if t.MinMembers < 0 || t.MinMembers > 100000 {
+			return p, httpx.E(http.StatusBadRequest, "invalid_tier_members", "Active members per level must be between 0 and 100000.")
+		}
+		members := t.MinMembers
+		if !p.TargetEnabled {
+			members = 0
+		}
 		p.Tiers = append(p.Tiers, store.CommissionTier{
-			ID: h.ids(), MinDiamonds: t.MinDiamonds, MaxDiamonds: t.MaxDiamonds, RateBps: t.RateBps,
+			ID: h.ids(), MinDiamonds: t.MinDiamonds, MaxDiamonds: t.MaxDiamonds,
+			RateBps: t.RateBps, MinMembers: members,
 		})
 	}
 	for i := 0; i < len(p.Tiers); i++ {
@@ -306,6 +331,11 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 		prev := p.Tiers[i-1]
 		if prev.MaxDiamonds == 0 || p.Tiers[i].MinDiamonds <= prev.MaxDiamonds {
 			return p, httpx.E(http.StatusBadRequest, "overlapping_tiers", "Levels must not overlap; sending lands in exactly one band.")
+		}
+		// Member targets are climbed in order: a level asking for fewer
+		// active members than the one below it could never be reached.
+		if p.TargetEnabled && p.Tiers[i].MinMembers < prev.MinMembers {
+			return p, httpx.E(http.StatusBadRequest, "decreasing_members", "Active members per level must not go down as levels go up.")
 		}
 	}
 	return p, nil

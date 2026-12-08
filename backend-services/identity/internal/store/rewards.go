@@ -244,10 +244,12 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 	return s.insertRewardLevels(ctx, db, v)
 }
 
-// UpdateRewardDraftVersion rewrites a never-activated version in place
-// (same id and version_no) and replaces its levels. Levels cascade from the
-// version row, so the DELETE here is only the per-level rows. Activated or
-// retired versions are immutable: zero rows affected → ErrNotFound.
+// UpdateRewardDraftVersion rewrites a version in place (same id and
+// version_no) and replaces its levels. Levels cascade from the version
+// row, so the DELETE here is only the per-level rows. Drafts, validated
+// drafts and the one ACTIVE version of a campaign can all be saved this
+// way — already-issued payouts keep their version_id and are never
+// rewritten. Retired versions are history: zero rows affected → ErrNotFound.
 func (s *Store) UpdateRewardDraftVersion(ctx context.Context, db DB, v RewardVersion) error {
 	if v.EligibleRoles == nil {
 		v.EligibleRoles = []int16{}
@@ -280,7 +282,7 @@ func (s *Store) UpdateRewardDraftVersion(ctx context.Context, db DB, v RewardVer
 		   cycle_weekdays = $41, cycle_days_of_month = $42, cycle_every_days = $43, cycle_anchor = $44,
 		   reset_to_level_no = $45, rate_tiers = $46, cycle_per_host = $47, tiers_weekly_on = $48, tiers_new_host_on = $49,
 		   max_per_day_audio = $50, max_per_day_video = $51
-		 WHERE id = $1 AND status IN ('draft','validated')`,
+		 WHERE id = $1 AND status IN ('draft','validated','active')`,
 		v.ID, v.Status, v.ChangeBehavior, v.EligibleRoles, v.ModeRule, v.TimeRequirement, v.MinSessionMs,
 		v.PeriodKind, v.RollingDays, v.IncludeHistorical, v.RewardMode, v.RepeatIntervalMs,
 		v.RepeatAsset, v.RepeatAmount, v.RepeatAmountCohost, v.MaxTotal, v.MaxPerDay,
@@ -304,11 +306,11 @@ func (s *Store) UpdateRewardDraftVersion(ctx context.Context, db DB, v RewardVer
 	return s.insertRewardLevels(ctx, db, v)
 }
 
-// SetRewardLadderToggles flips the two ladder group switches. This is the
-// one narrow write allowed on an ACTIVE version — only these two booleans,
-// nothing else of the rule — so an operator can pause the weekly levels or
-// the new-signup rate at any time without a new version. Archived versions
-// are read-only.
+// SetRewardLadderToggles flips the two ladder group switches on a draft,
+// validated, or ACTIVE version — only these two booleans, so an operator
+// can pause the weekly levels or the new-signup rate from the campaign
+// page without opening the editor. A full rewrite of the live policy goes
+// through UpdateRewardDraftVersion. Retired versions are read-only.
 func (s *Store) SetRewardLadderToggles(ctx context.Context, db DB, id int64, weeklyOn, newHostOn bool) error {
 	tag, err := db.Exec(ctx,
 		`UPDATE reward_policy_versions SET tiers_weekly_on = $2, tiers_new_host_on = $3

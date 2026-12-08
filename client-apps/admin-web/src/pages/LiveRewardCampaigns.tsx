@@ -10,9 +10,11 @@ import { EngineBanner, StatusPill } from './LiveRewards'
 
 /**
  * Campaign editor. The vocabulary (roles, modes, periods, conditions,
- * limits) comes from the server; the operator composes, the server
- * validates, and a version is immutable once active — changing anything
- * means a new version with an explicit change behaviour.
+ * limits) comes from the server; the operator composes and the server
+ * validates. A version can be saved in place while it is a draft, a
+ * validated draft, or the campaign's active policy (same version number,
+ * live evaluation picks the new rule up immediately). Retired versions
+ * are history — copy those to a new version instead.
  */
 
 type Vocab = {
@@ -1042,8 +1044,9 @@ function CampaignDetail() {
     setMsg(r.message)
     void load()
   }
-  // The one runtime switch a version has: weekly levels and the new-signup
-  // rate on/off, flippable while ACTIVE (audited, takes effect immediately).
+  // Ladder group switches: weekly levels and the new-signup rate on/off,
+  // flippable while ACTIVE without opening the editor (audited, takes
+  // effect immediately). A full rewrite of the live policy is Edit.
   const flipLadder = async (v: Version, key: 'weekly_on' | 'new_host_on', on: boolean) => {
     const what = key === 'weekly_on' ? 'the weekly levels' : 'the new-signup rate'
     if (!on && !window.confirm(`Switch ${what} OFF now? ${key === 'weekly_on' ? 'Hours outside the new-signup window stop paying until it is switched back on.' : 'Young hosts go by the weekly levels from day one.'}`)) return
@@ -1093,6 +1096,16 @@ function CampaignDetail() {
         const active = versions.find((x) => x.status === 'active')
         return active ? (
           <Card title={`Policy now in force (v${active.version_no})`}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => navigate(`/live-rewards/campaigns/${id}/edit/${active.id}`)}
+                disabled={c.status === 'archived'}
+              >
+                Edit & save (no new version)
+              </Button>
+            </div>
             <PolicyText v={active} vocab={vocab} userRoles={userRoles} />
             {hasLadder(active) ? (
               <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line)', display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1189,6 +1202,15 @@ function CampaignDetail() {
                         </Button>{' '}
                         <Button size="sm" variant="ghost" onClick={() => void remove(v)}>
                           Delete
+                        </Button>
+                      </>
+                    ) : v.status === 'active' ? (
+                      <>
+                        <Button size="sm" variant="secondary" onClick={() => navigate(`/live-rewards/campaigns/${id}/edit/${v.id}`)} disabled={c.status === 'archived'}>
+                          Edit
+                        </Button>{' '}
+                        <Button size="sm" variant="ghost" onClick={() => navigate(`/live-rewards/campaigns/${id}/new/${v.id}`)}>
+                          Copy to new
                         </Button>
                       </>
                     ) : (
@@ -1429,8 +1451,9 @@ function VersionEditor() {
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
   const [busy, setBusy] = useState(false)
-  // Edit mode: the draft is rewritten in place under the same version number.
-  // Loading is tracked so the form never shows a blank rule for a split second.
+  // Edit mode: the version is rewritten in place under the same version
+  // number (draft, validated, or the live policy). Loading is tracked so
+  // the form never shows a blank rule for a split second.
   const [loading, setLoading] = useState(Boolean(fromVersion || editVersion))
   // account_age_days defaults to 400 so the simulation shows the regular
   // (non-new-signup) answer unless the operator asks about a young account.
@@ -1452,8 +1475,8 @@ function VersionEditor() {
       if (!src) {
         setError('Version not found.')
       } else if (editVersion) {
-        if (src.status !== 'draft' && src.status !== 'validated') {
-          setError(`v${src.version_no} is ${src.status} and cannot be edited — use "Copy to new" instead.`)
+        if (src.status === 'retired') {
+          setError(`v${src.version_no} is retired and cannot be edited — use "Copy to new" instead.`)
         }
         setV({ ...src, rate_tiers: src.rate_tiers || [] })
       } else {
@@ -1462,7 +1485,8 @@ function VersionEditor() {
       setLoading(false)
     })()
   }, [id, fromVersion, editVersion])
-  const editable = !editVersion || v.status === 'draft' || v.status === 'validated'
+  const liveEdit = Boolean(editVersion) && v.status === 'active'
+  const editable = !editVersion || v.status === 'draft' || v.status === 'validated' || liveEdit
 
   const set = <K extends keyof Version>(k: K, val: Version[K]) => setV((p) => ({ ...p, [k]: val }))
   const setLevel = (i: number, patch: Partial<Level>) => setV((p) => ({ ...p, levels: p.levels.map((x, j) => (j === i ? { ...x, ...patch } : x)) }))
@@ -1524,11 +1548,19 @@ function VersionEditor() {
   return (
     <div>
       <div className="page-head">
-        <h1>{editVersion ? `Edit v${v.version_no || ''}` : 'New version'}</h1>
-        <p>
+        <h1>
           {editVersion
-            ? 'Change levels, checks and the ladder, then Update — the draft keeps its version number. Nothing pays until you activate.'
-            : 'Compose the rule; the server validates against its vocabulary. Nothing pays until you activate.'}
+            ? liveEdit
+              ? `Edit v${v.version_no || ''} (in force)`
+              : `Edit v${v.version_no || ''}`
+            : 'New version'}
+        </h1>
+        <p>
+          {liveEdit
+            ? 'Change levels, checks and the ladder, then Save — this is the live policy, same version number, no new version. Already-paid hours stay as they are; the next evaluation uses the new rule.'
+            : editVersion
+              ? 'Change levels, checks and the ladder, then Update — the draft keeps its version number. Nothing pays until you activate.'
+              : 'Compose the rule; the server validates against its vocabulary. Nothing pays until you activate.'}
         </p>
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0 16px' }}>
@@ -1857,7 +1889,7 @@ function VersionEditor() {
           Validate & simulate
         </Button>
         <Button disabled={busy || !editable} onClick={() => void save()}>
-          {editVersion ? `Update v${v.version_no || ''}` : 'Save draft'}
+          {liveEdit ? `Save v${v.version_no || ''} (no new version)` : editVersion ? `Update v${v.version_no || ''}` : 'Save draft'}
         </Button>
         {editVersion ? (
           <Button variant="ghost" disabled={busy} onClick={() => navigate(`/live-rewards/campaigns/${id}/new/${editVersion}`)}>

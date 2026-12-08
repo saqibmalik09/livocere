@@ -23,6 +23,8 @@ type LiveRow struct {
 	NextTierMin    int64   `json:"next_tier_min"`
 	NextRateBps    int     `json:"next_rate_bps"`
 	Remaining      int64   `json:"remaining"`
+	ActiveMembers  int64   `json:"active_members,omitempty"`
+	TargetMembers  int64   `json:"target_members,omitempty"`
 	Checks         []Check `json:"checks"`
 	Reason         string  `json:"reason,omitempty"`
 }
@@ -97,7 +99,8 @@ func (s *Service) AdminLive(ctx context.Context, programID, afterUserID int64, l
 			BaseDiamonds: view.BaseDiamonds, Estimate: view.Estimate,
 			CurrentLevel: view.CurrentLevel, CurrentRateBps: view.CurrentRateBps,
 			CurrentMin: view.CurrentMin, NextTierMin: view.NextTierMin, NextRateBps: view.NextRateBps,
-			Remaining: view.Remaining, Checks: view.Checks, Reason: view.Reason,
+			Remaining: view.Remaining, ActiveMembers: view.ActiveMembers, TargetMembers: view.TargetMembers,
+			Checks: view.Checks, Reason: view.Reason,
 		})
 	}
 	if len(users) == limit {
@@ -126,6 +129,12 @@ func (s *Service) AdminLiveHosts(ctx context.Context, programID, userID int64) (
 	if err != nil {
 		return HostsPage{}, err
 	}
-	plan := s.payPlanFor(ctx, p, userID, s.currentPeriod(p.PeriodKind, today).Key, sumHostDiamonds(totals))
-	return assembleHostsPage(totals, totals, p.Tiers, plan, "period", from.String(), to.String()), nil
+	// Graded like the pay path so admins preview what will actually settle.
+	graded := p
+	graded.Tiers, _, err = s.tiersFor(ctx, p, userID, from, to)
+	if err != nil {
+		return HostsPage{}, err
+	}
+	plan := s.payPlanFor(ctx, graded, userID, s.currentPeriod(p.PeriodKind, today).Key, sumHostDiamonds(totals))
+	return assembleHostsPage(totals, totals, graded.Tiers, plan, "period", from.String(), to.String()), nil
 }

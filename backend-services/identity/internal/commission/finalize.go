@@ -124,11 +124,18 @@ func (s *Service) evaluateHoldings(ctx context.Context, p store.CommissionProgra
 			if err != nil {
 				return err
 			}
+			// The level carried into the next window is graded on the closed
+			// window's team as well as its diamonds: missing the active-team
+			// target drops the level, exactly like missing the diamond min.
+			tiers, _, err := s.tiersFor(ctx, p, userID, closed.From, closed.To)
+			if err != nil {
+				return err
+			}
 			base := sumHostDiamonds(totals)
-			lv := levelOf(p.Tiers, base)
+			lv := levelOf(tiers, base)
 			if err := s.st.UpsertCommissionHolding(ctx, store.CommissionHolding{
 				ProgramID: p.ID, UserID: userID, PeriodKey: nextKey,
-				LevelNo: lv.No, RateBps: rateFor(p.Tiers, base), QualifyingDiamonds: base,
+				LevelNo: lv.No, RateBps: rateFor(tiers, base), QualifyingDiamonds: base,
 			}); err != nil {
 				return err
 			}
@@ -171,6 +178,19 @@ func (s *Service) finalizeUser(ctx context.Context, p store.CommissionProgram, p
 	}
 	team := sumHostDiamonds(totals)
 	levelKey := s.currentPeriod(p.PeriodKind, pd.To).Key
+	// Grade against the levels this earner can actually reach: a program
+	// with an active-team target pays the highest level whose member count
+	// they met. The target is measured over the LEVEL window up to the day
+	// being settled, not the payout window — a daily program still asks
+	// "how many were active this period". For period payouts the two
+	// windows are the same. An error here aborts this beneficiary rather
+	// than paying the ungated rate; the next tick retries and the period
+	// stays unmarked.
+	levelFrom := s.programPeriod(p, s.currentPeriod(p.PeriodKind, pd.To)).From
+	p.Tiers, _, err = s.tiersFor(ctx, p, userID, levelFrom, pd.To)
+	if err != nil {
+		return err
+	}
 	plan := s.payPlanFor(ctx, p, userID, levelKey, team)
 	var base, commission int64
 	hosts := make([]store.CommissionPeriodHost, 0, len(totals))

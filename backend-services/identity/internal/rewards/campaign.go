@@ -611,8 +611,10 @@ func (s *Service) SetCampaignStatus(ctx context.Context, actor, id int64, status
 	return s.Reload(ctx)
 }
 
-// SaveDraft validates and stores a new draft version (drafts are
-// immutable once activated; editing means a new draft).
+// SaveDraft validates and stores a new draft version. An already-active
+// version of the same campaign can still be rewritten in place via
+// UpdateDraft — a new draft is only needed when the operator wants a
+// successor (copy, then activate).
 func (s *Service) SaveDraft(ctx context.Context, actor int64, v store.RewardVersion) (store.RewardVersion, error) {
 	if _, err := s.st.GetRewardCampaign(ctx, v.CampaignID); err != nil {
 		return store.RewardVersion{}, err
@@ -647,26 +649,43 @@ func (s *Service) SaveDraft(ctx context.Context, actor int64, v store.RewardVers
 	return v, nil
 }
 
-// UpdateDraft rewrites a never-activated version in place so an admin can
-// keep refining levels, checks and the ladder under the same version
-// number. Identity fields (id, campaign, version_no, created_by) come from
-// the stored row, never from the request. Activated versions are immutable
-// — the store returns ErrNotFound for them and the caller gets "not a draft".
+// UpdateDraft rewrites a version in place so an admin can change levels,
+// checks and the ladder under the same version number — drafts, validated
+// drafts, and the campaign's ACTIVE policy. Identity fields (id, campaign,
+// version_no, created_by) and, for an active version, the activation window
+// come from the stored row, never from the request. Already-issued payouts
+// keep their version_id and are not rewritten; the next evaluation uses the
+// new rule. Retired versions are history — copy to a new version instead.
 func (s *Service) UpdateDraft(ctx context.Context, actor, id int64, in store.RewardVersion) (store.RewardVersion, error) {
 	old, err := s.st.GetRewardVersion(ctx, id)
 	if err != nil {
 		return store.RewardVersion{}, err
 	}
-	if old.Status != "draft" && old.Status != "validated" {
-		return store.RewardVersion{}, verr("status", "only a draft can be edited; copy v%d to a new version instead", old.VersionNo)
+	switch old.Status {
+	case "draft", "validated", "active":
+	default:
+		return store.RewardVersion{}, verr("status", "retired versions are history; copy v%d to a new version instead", old.VersionNo)
+	}
+	camp, err := s.st.GetRewardCampaign(ctx, old.CampaignID)
+	if err != nil {
+		return store.RewardVersion{}, err
+	}
+	if camp.Status == "archived" {
+		return store.RewardVersion{}, verr("status", "archived campaigns are read-only")
 	}
 	v := in
 	v.ID, v.CampaignID, v.VersionNo, v.CreatedBy, v.CreatedAt = old.ID, old.CampaignID, old.VersionNo, old.CreatedBy, old.CreatedAt
 	if err := s.Validate(&v); err != nil {
 		return store.RewardVersion{}, err
 	}
-	v.Status = "validated"
-	v.EffectiveFrom, v.EffectiveTo, v.ActivatedAt, v.ActivatedBy = nil, nil, nil, nil
+	if old.Status == "active" {
+		// Stay the live policy: same status, same window. Reloaded after commit.
+		v.Status = "active"
+		v.EffectiveFrom, v.EffectiveTo, v.ActivatedAt, v.ActivatedBy = old.EffectiveFrom, old.EffectiveTo, old.ActivatedAt, old.ActivatedBy
+	} else {
+		v.Status = "validated"
+		v.EffectiveFrom, v.EffectiveTo, v.ActivatedAt, v.ActivatedBy = nil, nil, nil, nil
+	}
 	for i := range v.Levels {
 		v.Levels[i].ID = s.ids()
 		v.Levels[i].VersionID = v.ID
@@ -678,7 +697,7 @@ func (s *Service) UpdateDraft(ctx context.Context, actor, id int64, in store.Rew
 	defer tx.Rollback(ctx) //nolint:errcheck
 	if err := s.st.UpdateRewardDraftVersion(ctx, tx, v); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return store.RewardVersion{}, verr("status", "version was activated meanwhile; copy it to a new version instead")
+			return store.RewardVersion{}, verr("status", "version was retired meanwhile; copy it to a new version instead")
 		}
 		return store.RewardVersion{}, err
 	}
@@ -688,17 +707,25 @@ func (s *Service) UpdateDraft(ctx context.Context, actor, id int64, in store.Rew
 	if err := tx.Commit(ctx); err != nil {
 		return store.RewardVersion{}, err
 	}
+	// The in-memory policy set prices every hour: an active rewrite must
+	// take effect now, not at the next periodic reload. Drafts are not in
+	// the set, so they skip this.
+	if v.Status == "active" {
+		if err := s.Reload(ctx); err != nil {
+			return store.RewardVersion{}, err
+		}
+	}
 	return v, nil
 }
 
 // SetLadderToggles flips the ladder's group switches — weekly levels and
 // the new-signup rate — independently, at any time, INCLUDING on the active
-// version (the one narrow exception to version immutability: two booleans,
-// nothing else of the rule). Weekly off blocks hours outside the new-signup
-// window with LADDER_OFF — they are re-judged on the next pass, so turning
-// the switch back on resumes them within the period's deadline. New-signup
-// off sends young hosts to the weekly ladder from day one. Every flip is
-// audited with the before/after state.
+// version (two booleans, nothing else of the rule; a full rewrite of the
+// active policy goes through UpdateDraft). Weekly off blocks hours outside
+// the new-signup window with LADDER_OFF — they are re-judged on the next
+// pass, so turning the switch back on resumes them within the period's
+// deadline. New-signup off sends young hosts to the weekly ladder from day
+// one. Every flip is audited with the before/after state.
 func (s *Service) SetLadderToggles(ctx context.Context, actor, id int64, weekly, newHost *bool) (store.RewardVersion, error) {
 	v, err := s.st.GetRewardVersion(ctx, id)
 	if err != nil {

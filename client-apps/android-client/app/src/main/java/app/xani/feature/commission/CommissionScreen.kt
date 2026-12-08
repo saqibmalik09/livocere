@@ -295,6 +295,12 @@ private fun MineTab(copy: Copy, p: CommissionProgram, onClaimed: () -> Unit) {
                     color = ProfileTokens.Sub,
                     fontSizeOverride = 12f,
                 )
+                // Programs with an active-team target need members as well as
+                // diamonds, so the level is only half told by the ladder.
+                if (p.targetEnabled) {
+                    Spacer(Modifier.height(rdp(14)))
+                    TeamTargetBar(copy, p)
+                }
             }
         }
 
@@ -473,8 +479,55 @@ private val CheckCopy = mapOf(
     "downline_in_depth" to (Copy.CommissionCheckDownlineOk to Copy.CommissionCheckDownlineMiss),
     "counted_roles" to (Copy.CommissionCheckCountedOk to Copy.CommissionCheckCountedMiss),
     "received_since_start" to (Copy.CommissionCheckReceivedOk to Copy.CommissionCheckReceivedMiss),
+    "active_team" to (Copy.CommissionCheckActiveOk to Copy.CommissionCheckActiveMiss),
     "level_reached" to (Copy.CommissionCheckLevelOk to Copy.CommissionCheckLevelMiss),
 )
+
+/**
+ * The active-team half of a level: how many downline members count right now
+ * against what the next level asks for. Only drawn by programs that set a
+ * target, so every other program's card is unchanged.
+ */
+@Composable
+private fun TeamTargetBar(copy: Copy, p: CommissionProgram) {
+    val target = p.targetMembers
+    val filled = if (target > 0L) (p.activeMembers.toFloat() / target.toFloat()).coerceIn(0f, 1f) else 1f
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            XaniText(copy.t(Copy.CommissionActiveTeam), Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f)
+            XaniText(
+                if (target > 0L) "${p.activeMembers} / $target" else p.activeMembers.toString(),
+                Type.LabelBold,
+                color = ProfileTokens.Text,
+                fontSizeOverride = 13f,
+            )
+        }
+        Spacer(Modifier.height(rdp(6)))
+        Box(Modifier.fillMaxWidth().height(rdp(8)).clip(RoundedCornerShape(rdp(4))).background(ProfileTokens.Border)) {
+            Box(
+                Modifier.fillMaxWidth(filled).height(rdp(8))
+                    .clip(RoundedCornerShape(rdp(4))).background(ProfileTokens.Cta),
+            )
+        }
+        Spacer(Modifier.height(rdp(5)))
+        XaniText(targetText(copy, p), Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f)
+    }
+}
+
+private fun targetText(copy: Copy, p: CommissionProgram): String = when {
+    p.targetMembers <= 0L -> copy.t(Copy.CommissionTargetTop)
+    p.activeMembers >= p.targetMembers -> copy.t(Copy.CommissionTargetMet)
+    p.targetMinDiamonds > 0L -> copy.t(
+        Copy.CommissionTargetNeedActive,
+        "n" to (p.targetMembers - p.activeMembers).toString(),
+        "d" to fmtDiamonds(p.targetMinDiamonds),
+    )
+    else -> copy.t(Copy.CommissionTargetNeed, "n" to (p.targetMembers - p.activeMembers).toString())
+}
 
 @Composable
 private fun LevelBar(diamonds: Long, currentMin: Long, nextMin: Long) {

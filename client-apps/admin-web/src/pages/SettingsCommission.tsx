@@ -19,6 +19,8 @@ type Tier = {
   min_diamonds: number
   max_diamonds: number
   rate_bps: number
+  /** Active downline members this level needs. Read only when the program's target is on. */
+  min_members?: number
 }
 
 type Program = {
@@ -39,6 +41,12 @@ type Program = {
   include_self?: boolean
   payout_kind?: 'period' | 'daily'
   level_lock?: boolean
+  /** Opt-in active-team target. Off = levels grade on diamonds alone, as before. */
+  target_enabled?: boolean
+  /** Downline roles counted toward the target; empty = every role counts. */
+  target_role_ids?: number[]
+  /** Diamonds a member must receive in the period to count as active; 0 = not required. */
+  target_min_diamonds?: number
   archived_at?: string
   tiers: Tier[]
 }
@@ -95,6 +103,8 @@ type LiveRow = {
   next_tier_min: number
   next_rate_bps: number
   remaining: number
+  active_members?: number
+  target_members?: number
   checks: Check[]
   reason?: string
 }
@@ -137,7 +147,10 @@ const emptyDraft = (): Draft => ({
   include_self: true,
   payout_kind: 'daily',
   level_lock: true,
-  tiers: [{ min_diamonds: 0, max_diamonds: 0, rate_bps: 1000 }],
+  target_enabled: false,
+  target_role_ids: [],
+  target_min_diamonds: 0,
+  tiers: [{ min_diamonds: 0, max_diamonds: 0, rate_bps: 1000, min_members: 0 }],
 })
 
 function policySummary(p: Program): string {
@@ -147,6 +160,7 @@ function policySummary(p: Program): string {
   ]
   if (p.include_self) bits.push('Includes own ID')
   if (p.rate_basis === 'team' && p.level_lock) bits.push('Level locked for the period')
+  if (p.target_enabled) bits.push('Needs an active team')
   return bits.join(' · ')
 }
 
@@ -276,6 +290,9 @@ export function SettingsCommissionPage() {
                       <div key={`${t.min_diamonds}-${t.max_diamonds}`} style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
                         {fmt.format(t.min_diamonds)} – {t.max_diamonds === 0 ? '∞' : fmt.format(t.max_diamonds)} →{' '}
                         {pct(t.rate_bps)}
+                        {p.target_enabled && (t.min_members || 0) > 0
+                          ? ` · ${fmt.format(t.min_members || 0)} active`
+                          : ''}
                       </div>
                     ))}
                   </td>
@@ -342,6 +359,18 @@ function checkLine(c: Check, row: LiveRow, program: Program, roles: RoleView[]):
         : `Counted members (${program.counted_role_ids.map((id) => roleTitle(roles, id)).join(', ')}): ${countText(c)}`
     case 'received_since_start':
       return `${SOURCE_LABEL[program.source || 'gifts']} received since start: ${fmt.format(c.value)}`
+    case 'active_team': {
+      const who =
+        (program.target_role_ids || []).length === 0
+          ? 'members'
+          : (program.target_role_ids || []).map((id) => roleTitle(roles, id)).join(', ')
+      const bar = (program.target_min_diamonds || 0) > 0
+        ? ` (active = received ${fmt.format(program.target_min_diamonds || 0)}+ this period)`
+        : ' (every live member counts)'
+      return c.ok
+        ? `Active ${who}: ${countText(c)}${bar}`
+        : `Active ${who}: ${countText(c)} of ${fmt.format(c.need || 0)} needed for Level 1${bar}`
+    }
     case 'level_reached':
       if (program.rate_basis === 'team') {
         return c.ok
@@ -360,6 +389,15 @@ function nextLevelText(level: number, rate: number, nextMin: number, nextRate: n
   const now = level > 0 ? `Level ${level} (${pct(rate)})` : 'Below Level 1'
   if (nextMin <= 0) return level > 0 ? `${now} · top level` : now
   return `${now} · ${fmt.format(remaining)} more to Level ${level + 1} (${pct(nextRate)})`
+}
+
+/** "7 / 10 active" — the member side of the next level, or '' when there is no target. */
+function activeTeamText(row: LiveRow, program: Program): string {
+  if (!program.target_enabled) return ''
+  const target = row.target_members || 0
+  const have = row.active_members || 0
+  if (target <= 0) return `${fmt.format(have)} active`
+  return `${fmt.format(have)} / ${fmt.format(target)} active`
 }
 
 function LiveProgressCard({ programs, roles }: { programs: Program[]; roles: RoleView[] }) {
@@ -474,6 +512,9 @@ function LiveProgressCard({ programs, roles }: { programs: Program[]; roles: Rol
                     <td style={{ fontWeight: 600 }}>{fmt.format(row.estimate_diamonds)}</td>
                     <td style={{ fontSize: 12 }}>
                       {nextLevelText(row.current_level, row.current_rate_bps, row.next_tier_min, row.next_rate_bps, row.remaining)}
+                      {program && activeTeamText(row, program) ? (
+                        <div className="muted">{activeTeamText(row, program)}</div>
+                      ) : null}
                     </td>
                     <td>
                       {failed && program ? (
@@ -591,10 +632,14 @@ function ProgramEditor({
       include_self: !!d.include_self,
       payout_kind: d.payout_kind === 'daily' ? 'daily' : 'period',
       level_lock: d.rate_basis === 'team' && !!d.level_lock,
+      target_enabled: !!d.target_enabled,
+      target_role_ids: d.target_enabled ? (d.target_role_ids || []).map(Number).filter((id) => id > 0) : [],
+      target_min_diamonds: d.target_enabled ? Math.max(0, Math.floor(d.target_min_diamonds || 0)) : 0,
       tiers: d.tiers.map((t) => ({
         min_diamonds: Math.max(0, Math.floor(t.min_diamonds)),
         max_diamonds: Math.max(0, Math.floor(t.max_diamonds)),
         rate_bps: Math.max(0, Math.min(10000, Math.floor(t.rate_bps))),
+        min_members: d.target_enabled ? Math.max(0, Math.floor(t.min_members || 0)) : 0,
       })),
     }
     const r = d.id
@@ -780,6 +825,43 @@ function ProgramEditor({
             />
           </>
         ) : null}
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6, gridColumn: '1 / -1' }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Active team target (optional)</span>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 36 }}>
+            <input
+              type="checkbox"
+              checked={!!d.target_enabled}
+              onChange={(e) => set('target_enabled', e.target.checked)}
+            />
+            <span style={{ fontSize: 13 }}>
+              {d.target_enabled
+                ? 'Each level also needs a number of active downline members — the app shows a progress bar toward the next one'
+                : 'Off — levels are reached on team diamonds alone (current behaviour)'}
+            </span>
+          </label>
+        </label>
+        {d.target_enabled ? (
+          <>
+            <RoleChips
+              label="Which members count toward the target"
+              help="Leave empty to count every downline member; pick roles (e.g. Host) to count only those. This is separate from which members' diamonds the commission is paid on."
+              value={d.target_role_ids || []}
+              roles={roles}
+              onChange={(v) => set('target_role_ids', v)}
+            />
+            <Field
+              label="Diamonds to count a member as active (0 = not required)"
+              hint="A member counts toward the target only if they received at least this much in the period. Set 0 for roles whose activity is not judged by receiving — then every live member counts."
+              type="number"
+              min={0}
+              step={1}
+              value={String(d.target_min_diamonds || 0)}
+              onChange={(e) =>
+                set('target_min_diamonds', Math.max(0, Math.floor(Number(e.target.value) || 0)))
+              }
+            />
+          </>
+        ) : null}
       </div>
 
       <h3>Levels</h3>
@@ -788,6 +870,13 @@ function ProgramEditor({
           ? 'Each downline host lands in one level by their own period diamonds; that host is paid that level’s rate. Levels must not overlap. Min can be 0. Max 0 = no upper limit.'
           : 'The earner’s TEAM total (all counted hosts, plus own ID if enabled) lands in one level. Every host and own-ID sending is paid that same percentage. Levels must not overlap. Min can be 0. Max 0 = no upper limit. Example: 0 – 4,000,000 at 12%; 4,000,001 – 10,000,000 at 15% — if the agency is on 15%, every host pays 15%.'}
       </p>
+      {d.target_enabled ? (
+        <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
+          Levels are climbed in order, so active members must not go down as levels go up. An earner whose diamonds
+          reach level 3 but whose active team only meets level 2 is paid at level 2 — they are never dropped to 0.
+          Missing level 1&apos;s member count pays nothing.
+        </p>
+      ) : null}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {d.tiers.map((t, i) => (
           <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -818,6 +907,17 @@ function ProgramEditor({
                 setTier(i, { rate_bps: Math.max(0, Math.min(10000, Math.round((Number(e.target.value) || 0) * 100))) })
               }
             />
+            {d.target_enabled ? (
+              <Field
+                label="Active members"
+                hint="0 = no member condition on this level."
+                type="number"
+                min={0}
+                step={1}
+                value={String(t.min_members || 0)}
+                onChange={(e) => setTier(i, { min_members: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+              />
+            ) : null}
             <Button variant="ghost" onClick={() => set('tiers', d.tiers.filter((_, j) => j !== i))}>
               Remove
             </Button>
@@ -830,7 +930,10 @@ function ProgramEditor({
           onClick={() => {
             const last = d.tiers[d.tiers.length - 1]
             const nextMin = last && last.max_diamonds > 0 ? last.max_diamonds + 1 : 0
-            set('tiers', [...d.tiers, { min_diamonds: nextMin, max_diamonds: 0, rate_bps: 1000 }])
+            set('tiers', [
+              ...d.tiers,
+              { min_diamonds: nextMin, max_diamonds: 0, rate_bps: 1000, min_members: last?.min_members || 0 },
+            ])
           }}
         >
           Add level

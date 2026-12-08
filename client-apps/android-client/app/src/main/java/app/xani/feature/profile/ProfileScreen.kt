@@ -628,6 +628,9 @@ fun ProfileScreen(
                     route = ProfileRoute.Home
                 },
                 startRequestId = roleRequestId,
+                // A seat's portal links to the money desks it owns (seller
+                // float, commission) through the same routes as the drawer.
+                onAction = { act(it) },
             )
             ProfileRoute.Face -> FaceStatusScreen(
                 copy = copy,

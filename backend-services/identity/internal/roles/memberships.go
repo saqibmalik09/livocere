@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -377,6 +378,73 @@ func (s *Service) Summary(ctx context.Context, a Actor, id int64) ([]SummaryRow,
 	out := make([]SummaryRow, 0, len(counts))
 	for _, c := range counts {
 		out = append(out, SummaryRow{Role: s.roleBrief(c.RoleID), Status: c.Status, Count: c.Count})
+	}
+	return out, nil
+}
+
+// RevenueRow is one role's gifting + live-reward earnings in the window.
+type RevenueRow struct {
+	Role           RoleBrief `json:"role"`
+	GiftDiamonds   int64     `json:"gift_diamonds"`
+	RewardDiamonds int64     `json:"reward_diamonds"`
+}
+
+// RevenueView is the downline-revenue panel: the window it covers, one row per
+// role below the seat, and the grand totals. Commission is NOT here — that is
+// the account's /v1/me/commission overview, already role-gated.
+type RevenueView struct {
+	From           string       `json:"from"`
+	To             string       `json:"to"`
+	Rows           []RevenueRow `json:"items"`
+	TotalGift      int64        `json:"total_gift_diamonds"`
+	TotalReward    int64        `json:"total_reward_diamonds"`
+}
+
+// Revenue sums the subtree's gifting received and live-reward earned for the
+// current calendar month (UTC), per role. Same visibility rule as Summary: own
+// seat or a hierarchy.view_* grant covering it; without descendants reach it
+// falls back to direct-only, so a number is always a number the caller may see.
+func (s *Service) Revenue(ctx context.Context, a Actor, id int64) (RevenueView, error) {
+	m, err := s.st.GetMembership(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return RevenueView{}, errNoMember
+	}
+	if err != nil {
+		return RevenueView{}, wrap("membership", err)
+	}
+	depth := wholeTree
+	own := m.UserID == a.UserID
+	ok, err := s.covers(ctx, a, "hierarchy.view_descendants", id)
+	if err != nil {
+		return RevenueView{}, wrap("authorize", err)
+	}
+	if !ok && own && a.Grants != nil && a.Grants.HasAny("hierarchy.view_descendants") {
+		ok = true
+	}
+	if !ok {
+		if !own {
+			okDirect, err := s.covers(ctx, a, "hierarchy.view_direct", id)
+			if err != nil {
+				return RevenueView{}, wrap("authorize", err)
+			}
+			if !okDirect {
+				return RevenueView{}, errForbidden
+			}
+		}
+		depth = 1
+	}
+	now := time.Now().UTC()
+	from := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	to := now.Format("2006-01-02")
+	rows, err := s.st.DownlineRevenue(ctx, id, depth, from, to)
+	if err != nil {
+		return RevenueView{}, wrap("revenue", err)
+	}
+	out := RevenueView{From: from, To: to, Rows: make([]RevenueRow, 0, len(rows))}
+	for _, r := range rows {
+		out.Rows = append(out.Rows, RevenueRow{Role: s.roleBrief(r.RoleID), GiftDiamonds: r.GiftDiamonds, RewardDiamonds: r.RewardDiamonds})
+		out.TotalGift += r.GiftDiamonds
+		out.TotalReward += r.RewardDiamonds
 	}
 	return out, nil
 }

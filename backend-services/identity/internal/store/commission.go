@@ -20,6 +20,9 @@ type CommissionTier struct {
 	MinDiamonds int64 `json:"min_diamonds"`
 	MaxDiamonds int64 `json:"max_diamonds"`
 	RateBps     int   `json:"rate_bps"`
+	// MinMembers is how many active downline members this level needs,
+	// read only when the program's target is on. 0 = no member condition.
+	MinMembers int `json:"min_members"`
 }
 
 // CommissionProgram is one labelled upline scheme.
@@ -49,11 +52,22 @@ type CommissionProgram struct {
 	PayoutKind string `json:"payout_kind"`
 	// LevelLock (team only) holds last window's level for the whole next
 	// window. Missing the target drops the level next window, not mid-way.
-	LevelLock  bool             `json:"level_lock"`
-	ArchivedAt *time.Time       `json:"archived_at,omitempty"`
-	CreatedAt  time.Time        `json:"created_at"`
-	UpdatedAt  time.Time        `json:"updated_at"`
-	Tiers      []CommissionTier `json:"tiers"`
+	LevelLock bool `json:"level_lock"`
+	// TargetEnabled turns on the active-team condition: a level is reached
+	// only when the earner also has its tier's MinMembers active members.
+	// Off (the default) ignores MinMembers entirely and costs no query.
+	TargetEnabled bool `json:"target_enabled"`
+	// TargetRoleIDs are the downline roles counted toward the target.
+	// Empty = every downline role counts.
+	TargetRoleIDs []int16 `json:"target_role_ids"`
+	// TargetMinDiamonds is what a member must RECEIVE over the period to
+	// count as active. 0 = every live member counts, for roles whose
+	// activity is not judged by receiving.
+	TargetMinDiamonds int64            `json:"target_min_diamonds"`
+	ArchivedAt        *time.Time       `json:"archived_at,omitempty"`
+	CreatedAt         time.Time        `json:"created_at"`
+	UpdatedAt         time.Time        `json:"updated_at"`
+	Tiers             []CommissionTier `json:"tiers"`
 }
 
 // Commission base sources.
@@ -69,13 +83,14 @@ const (
 
 const commissionProgramCols = `id, label, enabled, role_ids, counted_role_ids, max_depth, period_kind,
 	claim_required, auto_claim_day, claim_expiry_days, source, rate_basis, include_self, payout_kind,
-	level_lock, archived_at, created_at, updated_at`
+	level_lock, target_enabled, target_role_ids, target_min_diamonds, archived_at, created_at, updated_at`
 
 func scanCommissionProgram(row pgx.Row) (CommissionProgram, error) {
 	var p CommissionProgram
 	err := row.Scan(&p.ID, &p.Label, &p.Enabled, &p.RoleIDs, &p.CountedRoleIDs, &p.MaxDepth, &p.PeriodKind,
 		&p.ClaimRequired, &p.AutoClaimDay, &p.ClaimExpiryDays, &p.Source, &p.RateBasis, &p.IncludeSelf,
-		&p.PayoutKind, &p.LevelLock, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+		&p.PayoutKind, &p.LevelLock, &p.TargetEnabled, &p.TargetRoleIDs, &p.TargetMinDiamonds,
+		&p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
 	if noRows(err) {
 		return CommissionProgram{}, ErrNotFound
 	}
@@ -126,7 +141,7 @@ func (s *Store) GetCommissionProgram(ctx context.Context, id int64) (CommissionP
 
 func (s *Store) commissionTiers(ctx context.Context, programID int64) ([]CommissionTier, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, min_diamonds, max_diamonds, rate_bps FROM commission_tiers
+		`SELECT id, min_diamonds, max_diamonds, rate_bps, min_members FROM commission_tiers
 		 WHERE program_id = $1 ORDER BY min_diamonds`, programID)
 	if err != nil {
 		return nil, err
@@ -135,7 +150,7 @@ func (s *Store) commissionTiers(ctx context.Context, programID int64) ([]Commiss
 	out := make([]CommissionTier, 0, 4)
 	for rows.Next() {
 		var t CommissionTier
-		if err := rows.Scan(&t.ID, &t.MinDiamonds, &t.MaxDiamonds, &t.RateBps); err != nil {
+		if err := rows.Scan(&t.ID, &t.MinDiamonds, &t.MaxDiamonds, &t.RateBps, &t.MinMembers); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -154,11 +169,13 @@ func (s *Store) CreateCommissionProgram(ctx context.Context, p CommissionProgram
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO commission_programs (id, label, enabled, role_ids, counted_role_ids, max_depth,
 		   period_kind, claim_required, auto_claim_day, claim_expiry_days, source,
-		   rate_basis, include_self, payout_kind, level_lock)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		   rate_basis, include_self, payout_kind, level_lock,
+		   target_enabled, target_role_ids, target_min_diamonds)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
 		p.ID, p.Label, p.Enabled, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth,
 		p.PeriodKind, p.ClaimRequired, p.AutoClaimDay, p.ClaimExpiryDays, commissionSource(p.Source),
 		commissionRateBasis(p.RateBasis), p.IncludeSelf, commissionPayoutKind(p.PayoutKind), p.LevelLock,
+		p.TargetEnabled, commissionRoleIDs(p.TargetRoleIDs), commissionTargetMin(p.TargetMinDiamonds),
 	); err != nil {
 		return err
 	}
@@ -180,11 +197,13 @@ func (s *Store) UpdateCommissionProgram(ctx context.Context, p CommissionProgram
 		`UPDATE commission_programs SET label = $2, enabled = $3, role_ids = $4, counted_role_ids = $5,
 		   max_depth = $6, period_kind = $7, claim_required = $8, auto_claim_day = $9,
 		   claim_expiry_days = $10, source = $11, rate_basis = $12, include_self = $13,
-		   payout_kind = $14, level_lock = $15, updated_at = now()
+		   payout_kind = $14, level_lock = $15, target_enabled = $16, target_role_ids = $17,
+		   target_min_diamonds = $18, updated_at = now()
 		 WHERE id = $1 AND archived_at IS NULL`,
 		p.ID, p.Label, p.Enabled, p.RoleIDs, p.CountedRoleIDs,
 		p.MaxDepth, p.PeriodKind, p.ClaimRequired, p.AutoClaimDay, p.ClaimExpiryDays, commissionSource(p.Source),
 		commissionRateBasis(p.RateBasis), p.IncludeSelf, commissionPayoutKind(p.PayoutKind), p.LevelLock,
+		p.TargetEnabled, commissionRoleIDs(p.TargetRoleIDs), commissionTargetMin(p.TargetMinDiamonds),
 	)
 	if err != nil {
 		return err
@@ -203,15 +222,34 @@ func (s *Store) UpdateCommissionProgram(ctx context.Context, p CommissionProgram
 
 func insertCommissionTiers(ctx context.Context, db DB, programID int64, tiers []CommissionTier) error {
 	for _, t := range tiers {
+		if t.MinMembers < 0 {
+			t.MinMembers = 0
+		}
 		if _, err := db.Exec(ctx,
-			`INSERT INTO commission_tiers (id, program_id, min_diamonds, max_diamonds, rate_bps)
-			 VALUES ($1, $2, $3, $4, $5)`,
-			t.ID, programID, t.MinDiamonds, t.MaxDiamonds, t.RateBps,
+			`INSERT INTO commission_tiers (id, program_id, min_diamonds, max_diamonds, rate_bps, min_members)
+			 VALUES ($1, $2, $3, $4, $5, $6)`,
+			t.ID, programID, t.MinDiamonds, t.MaxDiamonds, t.RateBps, t.MinMembers,
 		); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// commissionRoleIDs keeps a role filter non-NULL: the columns are
+// NOT NULL DEFAULT '{}' and an empty set means "every role".
+func commissionRoleIDs(ids []int16) []int16 {
+	if ids == nil {
+		return []int16{}
+	}
+	return ids
+}
+
+func commissionTargetMin(n int64) int64 {
+	if n < 0 {
+		return 0
+	}
+	return n
 }
 
 // ArchiveCommissionProgram soft-deletes: the program stops being evaluated
@@ -357,6 +395,44 @@ func (s *Store) CommissionDownlineCheck(ctx context.Context, userID int64, roleI
 		userID, roleIDs, maxDepth, CommissionDownlineCap,
 	).Scan(&out.HasMembership, &out.Members)
 	return out, err
+}
+
+// CommissionActiveMembersCap bounds the active-team count. A target asking
+// for more members than this is unreachable by design; the cap exists so one
+// enormous tree cannot make the count unbounded.
+const CommissionActiveMembersCap = 100_000
+
+// CommissionActiveMembers counts the distinct downline members of one
+// beneficiary that the program's active-team target recognises: live
+// memberships at depth 1..maxDepth whose role is in targetRoleIDs (empty =
+// every role) and whose received base over [fromDay, toDay] reaches
+// minDiamonds. minDiamonds <= 0 counts every live member, for roles whose
+// activity is not judged by receiving.
+//
+// The earner's own id is never counted: the target is about the team.
+func (s *Store) CommissionActiveMembers(ctx context.Context, userID int64, roleIDs, targetRoleIDs []int16, maxDepth int16, fromDay, toDay, source string, minDiamonds int64) (int64, error) {
+	if maxDepth <= 0 {
+		maxDepth = 1
+	}
+	args := []any{userID, roleIDs, maxDepth, fromDay, toDay}
+	where := commissionDownlineWhere(false, targetRoleIDs, len(args)+1)
+	if len(targetRoleIDs) > 0 {
+		args = append(args, targetRoleIDs)
+	}
+	if minDiamonds > 0 {
+		args = append(args, minDiamonds)
+		where += fmt.Sprintf(` AND (%s) >= $%d`, commissionBaseExpr(source), len(args))
+	}
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM (
+		    SELECT m.user_id
+		    `+commissionDownlineFrom(false)+`
+		    `+where+`
+		     GROUP BY m.user_id
+		     LIMIT `+strconv.Itoa(CommissionActiveMembersCap)+`
+		 ) q`, args...).Scan(&n)
+	return n, err
 }
 
 // CommissionHostTotalsCap is the per-beneficiary row cap of

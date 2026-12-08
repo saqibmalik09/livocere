@@ -49,6 +49,8 @@ import app.xani.core.net.ApiResponse
 import app.xani.core.net.ApplicationFormData
 import app.xani.core.net.AuthState
 import app.xani.core.net.CodeInfoData
+import app.xani.core.net.DownlineRevenueData
+import app.xani.core.net.DownlineSummaryRow
 import app.xani.core.net.FormFieldData
 import app.xani.core.net.JoinLinkData
 import app.xani.core.net.MediaConfig
@@ -87,7 +89,7 @@ private enum class RolesTab { Mine, Requests, Approvals }
  * request the server may hold for approval; the response says which.
  */
 @Composable
-fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
+fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L, onAction: (String) -> Unit = {}) {
     BackHandler(onBack = onBack)
     val authState by Xani.session.state.collectAsState()
     val access = (authState as? AuthState.SignedIn)?.access
@@ -171,7 +173,7 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
         }
 
         openMembership?.let { m ->
-            MembershipDetail(copy, m, onBack = { openMembership = null }, onToast = { toast = it })
+            MembershipDetail(copy, m, onBack = { openMembership = null }, onToast = { toast = it }, onAction = onAction)
         }
         if (openRequestId > 0L) {
             RequestDetail(
@@ -624,8 +626,15 @@ private fun FaceGateCard(copy: Copy, verified: Boolean, onVerify: () -> Unit) {
 // ─── membership detail: upline + downline ────────────────────────────────────
 
 @Composable
-private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: () -> Unit, onToast: (String) -> Unit) {
+private fun MembershipDetail(
+    copy: Copy,
+    wm: WorkspaceMembershipData,
+    onBack: () -> Unit,
+    onToast: (String) -> Unit,
+    onAction: (String) -> Unit,
+) {
     val m = wm.membership
+    val context = LocalContext.current
     val canAdd = m.isActive && wm.recruit.any { it.canAssign }
     var adding by rememberSaveable(m.id) { mutableStateOf(false) }
     var managing by remember(m.id) { mutableStateOf<MembershipData?>(null) }
@@ -635,27 +644,61 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
     // the server re-checks both on submit.
     var selfAct by rememberSaveable(m.id) { mutableStateOf("") }
     var uplineKey by remember(m.id) { mutableStateOf(0) }
+    // The seat opens on its portal; the tree is one tap away and keeps every
+    // behaviour it had. A role tile opens the tree already filtered to it.
+    var portal by rememberSaveable(m.id) { mutableStateOf(true) }
+    var roleFilter by rememberSaveable(m.id) { mutableStateOf("") }
+    var roleFilterTitle by rememberSaveable(m.id) { mutableStateOf("") }
+    var summary by remember(m.id) { mutableStateOf<List<DownlineSummaryRow>?>(null) }
+    var revenue by remember(m.id) { mutableStateOf<DownlineRevenueData?>(null) }
+    var summaryKey by remember(m.id) { mutableStateOf(0) }
     var whole by rememberSaveable(m.id) { mutableStateOf(false) }
-    val items = remember(m.id, whole) { mutableStateListOf<MembershipData>() }
-    var cursor by remember(m.id, whole) { mutableStateOf("") }
-    var loaded by remember(m.id, whole) { mutableStateOf(false) }
-    var loading by remember(m.id, whole) { mutableStateOf(false) }
-    var failed by remember(m.id, whole) { mutableStateOf(false) }
+    val items = remember(m.id, whole, roleFilter) { mutableStateListOf<MembershipData>() }
+    var cursor by remember(m.id, whole, roleFilter) { mutableStateOf("") }
+    var loaded by remember(m.id, whole, roleFilter) { mutableStateOf(false) }
+    var loading by remember(m.id, whole, roleFilter) { mutableStateOf(false) }
+    var failed by remember(m.id, whole, roleFilter) { mutableStateOf(false) }
     // Server / transport message for the failed strip — never invent "offline"
     // when the phone actually got a 403/4xx/5xx (that was the Network-error bug).
-    var failMsg by remember(m.id, whole) { mutableStateOf("") }
+    var failMsg by remember(m.id, whole, roleFilter) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    val back: () -> Unit = { if (selfAct.isNotEmpty()) selfAct = "" else onBack() }
+    val back: () -> Unit = {
+        when {
+            selfAct.isNotEmpty() -> selfAct = ""
+            !portal -> {
+                roleFilter = ""
+                roleFilterTitle = ""
+                whole = false
+                portal = true
+            }
+            else -> onBack()
+        }
+    }
     BackHandler(onBack = back)
 
     LaunchedEffect(m.id, uplineKey) {
         upline = runFeature(emptyList()) { Xani.roles.upline(m.id).value ?: emptyList() }
     }
+    // One query on the server: the subtree counted per role and status. Every
+    // tile, badge and stat on the portal is drawn from it. The revenue panel is
+    // a second bounded read (this month's gifting + live reward per role).
+    LaunchedEffect(m.id, summaryKey) {
+        summary = runFeature(emptyList()) { Xani.roles.summary(m.id).value ?: emptyList() }
+    }
+    LaunchedEffect(m.id, summaryKey) {
+        revenue = runFeature(null as DownlineRevenueData?) { Xani.roles.revenue(m.id).value }
+    }
+
+    fun copyCode() {
+        val cm = context.getSystemService(ClipboardManager::class.java)
+        cm?.setPrimaryClip(ClipData.newPlainText("referral", m.referralCode))
+        onToast(copy.t(Copy.RolesCopied))
+    }
 
     suspend fun fetch(after: String) {
         loading = true
         val r = runFeature(null as ApiResponse<MembershipPage>?) {
-            Xani.roles.downline(m.id, if (whole) 0 else 1, after)
+            Xani.roles.downline(m.id, if (whole) 0 else 1, after, roleSlug = roleFilter)
         }
         val page = r?.value
         if (page == null) {
@@ -678,7 +721,9 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
         }
         loading = false
     }
-    LaunchedEffect(m.id, whole) { fetch("") }
+    // The list is only paid for when the tree is on screen; the portal runs on
+    // the summary alone.
+    LaunchedEffect(m.id, whole, roleFilter, portal) { if (!portal) fetch("") }
 
     Column(Modifier.fillMaxSize().background(ProfileTokens.Bg2).statusBarsPadding().navigationBarsPadding()) {
         Row(
@@ -689,23 +734,52 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
                 ProfileIco.Back(ProfileTokens.Text)
             }
             Column(Modifier.weight(1f)) {
-                XaniText(m.role.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 17f)
+                XaniText(
+                    roleFilterTitle.ifBlank { m.role.title },
+                    Type.LabelBold,
+                    color = ProfileTokens.Text,
+                    fontSizeOverride = 17f,
+                )
                 if (m.referralCode.isNotBlank()) {
                     XaniText("${copy.t(Copy.RolesYourCode)} ${m.referralCode}", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
                 }
             }
             if (canAdd && selfAct.isEmpty()) SmallButton("+ " + copy.t(Copy.RolesAddMember)) { adding = true }
         }
-        when (selfAct) {
-            "leave" -> LeaveUplineForm(copy, m.id, upline?.firstOrNull()) { msg ->
+        when {
+            selfAct == "leave" -> LeaveUplineForm(copy, m.id, upline?.firstOrNull()) { msg ->
                 selfAct = ""
                 uplineKey++
                 onToast(msg)
             }
-            "shift" -> ShiftUplineForm(copy, m.id) { msg ->
+            selfAct == "shift" -> ShiftUplineForm(copy, m.id) { msg ->
                 selfAct = ""
                 onToast(msg)
             }
+            portal -> MembershipPortal(
+                copy = copy,
+                wm = wm,
+                summary = summary,
+                revenue = revenue,
+                upline = upline,
+                onOpenRole = { role ->
+                    roleFilter = role.slug
+                    roleFilterTitle = role.title
+                    // The tile's number counts the whole subtree, so the list
+                    // behind it opens on the same reach.
+                    whole = true
+                    portal = false
+                },
+                onOpenTree = {
+                    roleFilter = ""
+                    roleFilterTitle = ""
+                    portal = false
+                },
+                onAddMember = { adding = true },
+                onShareCode = ::copyCode,
+                onSelfAction = { selfAct = it },
+                onAction = onAction,
+            )
             else -> LazyColumn(Modifier.fillMaxSize()) {
             item(key = "upline-title") { SectionTitle(copy.t(Copy.RolesUpline)) }
             item(key = "upline") {
@@ -796,6 +870,7 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
             onDone = { msg ->
                 adding = false
                 onToast(msg)
+                summaryKey++
                 scope.launch { fetch("") }
             },
         )
@@ -810,6 +885,7 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
             onChanged = { msg ->
                 managing = null
                 onToast(msg)
+                summaryKey++
                 scope.launch { fetch("") }
             },
         )

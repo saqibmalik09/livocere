@@ -18,6 +18,8 @@ data class CommissionLevel(
     val hosts: Int,
     val diamonds: Long,
     val commissionDiamonds: Long,
+    /** Active members this level needs; 0 = no member condition. */
+    val minMembers: Int = 0,
 ) {
     companion object {
         fun from(json: JSONObject) = CommissionLevel(
@@ -25,6 +27,7 @@ data class CommissionLevel(
             minDiamonds = json.long("min_diamonds"),
             maxDiamonds = json.long("max_diamonds"),
             rateBps = json.int("rate_bps"),
+            minMembers = json.int("min_members"),
             hosts = json.int("hosts"),
             diamonds = json.long("diamonds"),
             commissionDiamonds = json.long("commission_diamonds"),
@@ -166,6 +169,15 @@ data class CommissionProgram(
     val countsFrom: String = "",
     val checks: List<CommissionCheck> = emptyList(),
     val reason: String = "",
+    /**
+     * Active-team target. When [targetEnabled], a level also needs
+     * [targetMembers] active downline members; [activeMembers] is how many
+     * qualify right now. targetMembers 0 = nothing further to reach.
+     */
+    val targetEnabled: Boolean = false,
+    val activeMembers: Long = 0L,
+    val targetMembers: Long = 0L,
+    val targetMinDiamonds: Long = 0L,
 ) {
     companion object {
         fun from(json: JSONObject): CommissionProgram {
@@ -206,6 +218,10 @@ data class CommissionProgram(
                 countsFrom = json.str("counts_from"),
                 checks = json.objects("checks").map(CommissionCheck::from),
                 reason = json.str("reason"),
+                targetEnabled = json.bool("target_enabled"),
+                activeMembers = json.long("active_members"),
+                targetMembers = json.long("target_members"),
+                targetMinDiamonds = json.long("target_min_diamonds"),
             )
         }
     }

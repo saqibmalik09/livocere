@@ -599,6 +599,7 @@ func New(d Deps) http.Handler {
 	get("/v1/memberships/{id}/downline", readLimit, h.authed(h.membershipDownline))
 	get("/v1/memberships/{id}/upline", readLimit, h.authed(h.membershipUpline))
 	get("/v1/memberships/{id}/summary", readLimit, h.authed(h.membershipSummary))
+	get("/v1/memberships/{id}/revenue", readLimit, h.authed(h.membershipRevenue))
 	get("/v1/memberships/{id}/finance", readLimit, h.authed(h.membershipFinance))
 	post("/v1/memberships/{id}/suspend", loginLimit, h.authed(h.membershipTransition("suspend")))
 	post("/v1/memberships/{id}/reactivate", loginLimit, h.authed(h.membershipTransition("reactivate")))
