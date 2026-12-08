@@ -34,6 +34,7 @@ import (
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/rewards"
 	"xani.dev/identity/internal/roles"
+	"xani.dev/identity/internal/salary"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/identity/internal/stories"
@@ -62,6 +63,7 @@ type handlers struct {
 	gifting  *gifting.Service     // nil: gifting routes answer 503
 	creator  *creator.Service     // nil: creator-rewards routes answer 503
 	comm     *commission.Service  // nil: commission routes answer 503
+	salary   *salary.Service      // nil: salary routes answer 503
 	grank    *gamerank.Service    // nil: game-ranking routes answer 503
 	pkrank   *pkrank.Service      // nil: pk-ranking routes answer 503
 	paid     *paidcontact.Service // nil: paid chat & calls routes answer 503
@@ -109,6 +111,7 @@ type Deps struct {
 	Gifting     *gifting.Service
 	Creator     *creator.Service
 	Commission  *commission.Service
+	Salary      *salary.Service
 	GameRank    *gamerank.Service
 	PkRank      *pkrank.Service
 	PaidContact *paidcontact.Service
@@ -134,7 +137,7 @@ func New(d Deps) http.Handler {
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers, bgs: d.LiveBgs,
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
 		push:     d.Push,
-		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, creator: d.Creator, comm: d.Commission, paid: d.PaidContact,
+		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, creator: d.Creator, comm: d.Commission, salary: d.Salary, paid: d.PaidContact,
 		grank:     d.GameRank,
 		pkrank:    d.PkRank,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
@@ -923,6 +926,22 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/commission/periods/{id}/hosts", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionPeriodHosts)))
 	get("/v1/admin/commission/programs/{id}/live", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionLive)))
 	get("/v1/admin/commission/programs/{id}/live/{user_id}/hosts", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionLiveHosts)))
+
+	// Target salary: fixed diamonds when a downline hits X hosts / Y amount
+	// inside each team. Roles are picked from the existing list.
+	get("/v1/me/salary", readLimit, h.authed(h.mySalary))
+	get("/v1/me/salary/units", readLimit, h.authed(h.mySalaryUnits))
+	get("/v1/me/salary/history", readLimit, h.authed(h.mySalaryHistory))
+	post("/v1/me/salary/claim", loginLimit, h.authed(h.mySalaryClaim))
+	salaryAdmin := []string{permSalary, permWithdrawals, "admin.manage_settings"}
+	get("/v1/admin/salary/programs", readLimit, h.authed(h.requireAnyPerm(salaryAdmin, h.adminSalaryPrograms)))
+	post("/v1/admin/salary/programs", loginLimit, h.authed(h.requireAnyPerm(salaryAdmin, h.adminSalaryProgramCreate)))
+	put("/v1/admin/salary/programs/{id}", loginLimit, h.authed(h.requireAnyPerm(salaryAdmin, h.adminSalaryProgramUpdate)))
+	del("/v1/admin/salary/programs/{id}", loginLimit, h.authed(h.requireAnyPerm(salaryAdmin, h.adminSalaryProgramDelete)))
+	get("/v1/admin/salary/periods", readLimit, h.authed(h.requireAnyPerm(salaryAdmin, h.adminSalaryPeriods)))
+	get("/v1/admin/salary/periods/{id}/units", readLimit, h.authed(h.requireAnyPerm(salaryAdmin, h.adminSalaryPeriodUnits)))
+	get("/v1/admin/salary/programs/{id}/live", readLimit, h.authed(h.requireAnyPerm(salaryAdmin, h.adminSalaryLive)))
+	get("/v1/admin/salary/programs/{id}/live/{user_id}/units", readLimit, h.authed(h.requireAnyPerm(salaryAdmin, h.adminSalaryLiveUnits)))
 
 	// ─── game winning ranking (levels on game winnings, reward per level) ─────
 	get("/v1/me/game-rank", readLimit, h.authed(h.myGameRank))

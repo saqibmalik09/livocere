@@ -66,6 +66,11 @@ internal fun ProfileSettingsScreen(
             app.xani.feature.commission.CommissionGate.overview.value?.programs?.isNotEmpty() == true,
         )
     }
+    var salaryOn by remember {
+        mutableStateOf(
+            app.xani.feature.salary.SalaryGate.overview.value?.programs?.isNotEmpty() == true,
+        )
+    }
     // Face verification lives on this gear screen (there is no hamburger).
     // Show while the engine is on, or whenever the account already has a
     // record, so a verified host still sees their status if the feature
@@ -79,6 +84,9 @@ internal fun ProfileSettingsScreen(
     LaunchedEffect(Unit) { paidOn = PaidContactGate.enabled() == true }
     LaunchedEffect(Unit) {
         commissionOn = app.xani.feature.commission.CommissionGate.visible()
+    }
+    LaunchedEffect(Unit) {
+        salaryOn = app.xani.feature.salary.SalaryGate.visible()
     }
     LaunchedEffect(Unit) { face = Xani.face.status().value }
     // Accounts (capture, mic, warnings, block) and Live (pin, end any) are the
@@ -127,6 +135,7 @@ internal fun ProfileSettingsScreen(
                     if (transferOn) add(copy.t(Copy.TransferDrawer) to "transfer")
                     if (exchangeOn) add(copy.t(Copy.ExchangeDrawer) to "exchange")
                     if (commissionOn) add(copy.t(Copy.CommissionTitle) to "commission")
+                    if (salaryOn) add(copy.t(Copy.SalaryTitle) to "salary")
                     if (paidOn) add(copy.t(Copy.PaidTitle) to "paid_contact")
                 },
                 onAction = onAction,

@@ -137,6 +137,11 @@ const NAV: NavEntry[] = [
         anyOf: ['commission.manage', 'finance.manage_withdrawals', 'admin.manage_settings'],
       },
       {
+        to: '/settings/salary',
+        label: 'Target salary',
+        anyOf: ['salary.manage', 'finance.manage_withdrawals', 'admin.manage_settings'],
+      },
+      {
         to: '/settings/paid-contact',
         label: 'Paid chat & calls',
         anyOf: ['paid_contact.manage', 'finance.manage_withdrawals', 'admin.manage_settings'],

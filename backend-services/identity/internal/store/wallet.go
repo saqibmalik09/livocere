@@ -73,6 +73,10 @@ const (
 	// "grank:{user}:{level}" / "grankadm:{admin}:{client_id}" for a credit
 	// that needs no claim, "grclaim:{user}:{idem}" when the player claims.
 	WalletGameRankReward int16 = 28
+	// WalletSalary is a target-salary payout (fixed diamonds when a downline
+	// of admin-picked roles hits the program's bar). Refs "sal:{period_id}"
+	// for direct credit and auto-claim, "salclaim:{user}:{idem}" for claims.
+	WalletSalary int16 = 29
 )
 
 // Balance is the wallet row clients render.

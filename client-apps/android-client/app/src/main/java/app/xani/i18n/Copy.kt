@@ -1077,6 +1077,39 @@ class Copy(private val lang: String) {
         const val ProfileGenderFemale = "profile.gender_female"
         const val ProfileGenderPreferNot = "profile.gender_prefer_not"
         const val CommissionTitle = "commission.title"
+        const val SalaryTitle = "salary.title"
+        const val SalaryLoadFailed = "salary.load_failed"
+        const val SalaryEmpty = "salary.empty"
+        const val SalaryTabMine = "salary.tab.mine"
+        const val SalaryTabTeams = "salary.tab.teams"
+        const val SalaryTabHistory = "salary.tab.history"
+        const val SalaryThisPeriod = "salary.this_period"
+        const val SalaryAmountHint = "salary.amount_hint"
+        const val SalaryActiveTeams = "salary.active_teams"
+        const val SalaryTeams = "salary.teams"
+        const val SalaryNeedActive = "salary.need_active"
+        const val SalaryLevelMet = "salary.level_met"
+        const val SalaryClaimedTotal = "salary.claimed_total"
+        const val SalaryClaimable = "salary.claimable"
+        const val SalaryClaimBtn = "salary.claim_btn"
+        const val SalaryClaimed = "salary.claimed"
+        const val SalaryClaimLater = "salary.claim_later"
+        const val SalaryDirect = "salary.direct"
+        const val SalaryHistoryEmpty = "salary.history_empty"
+        const val SalaryLoadMore = "salary.load_more"
+        const val SalaryStatusClaimable = "salary.status.claimable"
+        const val SalaryStatusClaimed = "salary.status.claimed"
+        const val SalaryStatusPaid = "salary.status.paid"
+        const val SalaryStatusExpired = "salary.status.expired"
+        const val SalaryHostNeed = "salary.host_need"
+        const val SalaryDiamondNeed = "salary.diamond_need"
+        const val SalaryHostBar = "salary.host_bar"
+        const val SalaryDiamondBar = "salary.diamond_bar"
+        const val SalaryActive = "salary.active"
+        const val SalaryInactive = "salary.inactive"
+        const val SalaryNoTeams = "salary.no_teams"
+        const val SalarySeeTeams = "salary.see_teams"
+        const val SalaryHideTeams = "salary.hide_teams"
         const val CommissionLoadFailed = "commission.load_failed"
         const val CommissionEmpty = "commission.empty"
         const val CommissionTabMine = "commission.tab.mine"
@@ -1329,6 +1362,9 @@ class Copy(private val lang: String) {
         const val RolesCommissionDownline = "roles.commission_downline"
         const val RolesCommissionBase = "roles.commission_base"
         const val RolesCommissionClaimable = "roles.commission_claimable"
+        const val RolesSalaryDownline = "roles.salary_downline"
+        const val RolesSalaryBase = "roles.salary_base"
+        const val RolesSalaryClaimable = "roles.salary_claimable"
         const val RolesDirect = "roles.direct"
         const val RolesWhole = "roles.whole"
         const val RolesDownlineEmpty = "roles.downline_empty"
@@ -3054,6 +3090,9 @@ private val En = mapOf(
     Copy.RolesCommissionDownline to "Downline commission",
     Copy.RolesCommissionBase to "{n} diamonds from your team",
     Copy.RolesCommissionClaimable to "{n} to claim",
+    Copy.RolesSalaryDownline to "Target salary",
+    Copy.RolesSalaryBase to "{n} Active teams this period",
+    Copy.RolesSalaryClaimable to "{n} to claim",
     Copy.RolesDirect to "Direct",
     Copy.RolesWhole to "Everyone",
     Copy.RolesDownlineEmpty to "Nobody under you yet. Share your referral code.",
@@ -3479,6 +3518,39 @@ private val En = mapOf(
     Copy.PaidFeeLine to "Platform fee: {fee} (taken from the receiver's side).",
     Copy.PaidPayoutClaim to "Earnings wait here as {cur} until you claim them.",
     Copy.PaidPayoutDirect to "Earnings land in your wallet as {cur} immediately.",
+    Copy.SalaryTitle to "Salary",
+    Copy.SalaryLoadFailed to "Couldn't load salary. Pull to try again.",
+    Copy.SalaryEmpty to "No salary program matches your roles.",
+    Copy.SalaryTabMine to "Mine",
+    Copy.SalaryTabTeams to "Teams",
+    Copy.SalaryTabHistory to "History",
+    Copy.SalaryThisPeriod to "This period so far",
+    Copy.SalaryAmountHint to "Fixed amount when your teams hit the target. Locks when the period ends.",
+    Copy.SalaryActiveTeams to "Active teams",
+    Copy.SalaryTeams to "Teams",
+    Copy.SalaryNeedActive to "{n} more Active teams to the next salary",
+    Copy.SalaryLevelMet to "Salary target met for this period",
+    Copy.SalaryClaimedTotal to "Claimed all time",
+    Copy.SalaryClaimable to "Ready to claim",
+    Copy.SalaryClaimBtn to "Claim",
+    Copy.SalaryClaimed to "{n} diamonds added to your wallet",
+    Copy.SalaryClaimLater to "Nothing to claim yet. Claim opens when this period closes.",
+    Copy.SalaryDirect to "Diamonds land automatically when the period closes.",
+    Copy.SalaryHistoryEmpty to "No closed periods yet.",
+    Copy.SalaryLoadMore to "Load more",
+    Copy.SalaryStatusClaimable to "To claim",
+    Copy.SalaryStatusClaimed to "Claimed",
+    Copy.SalaryStatusPaid to "Paid",
+    Copy.SalaryStatusExpired to "Expired",
+    Copy.SalaryHostNeed to "Hosts per team",
+    Copy.SalaryDiamondNeed to "Diamonds per team",
+    Copy.SalaryHostBar to "{have} of {need} hosts",
+    Copy.SalaryDiamondBar to "{have} of {need} diamonds",
+    Copy.SalaryActive to "Active",
+    Copy.SalaryInactive to "Not yet",
+    Copy.SalaryNoTeams to "No teams in this program yet.",
+    Copy.SalarySeeTeams to "Teams",
+    Copy.SalaryHideTeams to "Hide",
     Copy.CommissionTitle to "Commission",
     Copy.CommissionLoadFailed to "Couldn't load commission. Pull to try again.",
     Copy.CommissionEmpty to "No commission program matches your roles.",
@@ -4067,6 +4139,9 @@ private val Ar = mapOf(
     Copy.RolesCommissionDownline to "عمولة الفريق",
     Copy.RolesCommissionBase to "{n} ماسة من فريقك",
     Copy.RolesCommissionClaimable to "{n} للمطالبة",
+    Copy.RolesSalaryDownline to "راتب الهدف",
+    Copy.RolesSalaryBase to "{n} فرق نشطة هذه الفترة",
+    Copy.RolesSalaryClaimable to "{n} للمطالبة",
     Copy.RolesDirect to "المباشرون",
     Copy.RolesWhole to "الجميع",
     Copy.RolesDownlineEmpty to "لا أحد تحتك بعد. شارك رمز الدعوة.",
@@ -4743,6 +4818,9 @@ private val Bn = mapOf(
     Copy.RolesCommissionDownline to "ডাউনলাইন কমিশন",
     Copy.RolesCommissionBase to "আপনার দল থেকে {n} ডায়মন্ড",
     Copy.RolesCommissionClaimable to "{n} দাবি করতে",
+    Copy.RolesSalaryDownline to "টার্গেট স্যালারি",
+    Copy.RolesSalaryBase to "এই সময়ে {n} সক্রিয় টিম",
+    Copy.RolesSalaryClaimable to "{n} দাবি করতে",
     Copy.RolesDirect to "সরাসরি",
     Copy.RolesWhole to "সবাই",
     Copy.RolesDownlineEmpty to "এখনো কেউ নেই। রেফারেল কোড শেয়ার করুন।",
@@ -5509,6 +5587,9 @@ private val Fil = mapOf(
     Copy.RolesCommissionDownline to "Komisyon ng downline",
     Copy.RolesCommissionBase to "{n} diamonds mula sa iyong team",
     Copy.RolesCommissionClaimable to "{n} ang maa-claim",
+    Copy.RolesSalaryDownline to "Target salary",
+    Copy.RolesSalaryBase to "{n} Active teams ngayong period",
+    Copy.RolesSalaryClaimable to "{n} ang maa-claim",
     Copy.RolesDirect to "Direkta",
     Copy.RolesWhole to "Lahat",
     Copy.RolesDownlineEmpty to "Wala pang nasa ilalim mo. Ibahagi ang referral code.",

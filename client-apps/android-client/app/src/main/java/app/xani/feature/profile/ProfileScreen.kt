@@ -267,6 +267,10 @@ fun ProfileScreen(
                 fromWallet = false
                 route = ProfileRoute.Commission
             }
+            "salary" -> {
+                fromWallet = false
+                route = ProfileRoute.Salary
+            }
             "pk_rank" -> route = ProfileRoute.PkRank
             "diamonds" -> route = ProfileRoute.Withdraw
             "help" -> {
@@ -511,6 +515,11 @@ fun ProfileScreen(
                     fromWithdraw = false
                     route = ProfileRoute.Commission
                 },
+                onSalary = {
+                    fromWallet = true
+                    fromWithdraw = false
+                    route = ProfileRoute.Salary
+                },
                 onTransfer = {
                     fromWallet = true
                     fromWithdraw = false
@@ -574,6 +583,13 @@ fun ProfileScreen(
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.Commission -> app.xani.feature.commission.CommissionScreen(
+                copy = copy,
+                onBack = {
+                    route = if (fromWallet) ProfileRoute.Balance else ProfileRoute.Home
+                    fromWallet = false
+                },
+            )
+            ProfileRoute.Salary -> app.xani.feature.salary.SalaryScreen(
                 copy = copy,
                 onBack = {
                     route = if (fromWallet) ProfileRoute.Balance else ProfileRoute.Home

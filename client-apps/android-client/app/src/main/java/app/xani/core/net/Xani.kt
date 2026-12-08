@@ -177,6 +177,9 @@ object Xani {
     /** Role commission: programs this account's roles qualify for, downline, claims. */
     val commission: CommissionApi get() = CommissionApi(api)
 
+    /** Target salary: fixed diamonds when a downline hits X hosts / Y amount per team. */
+    val salary: SalaryApi get() = SalaryApi(api)
+
     /** PK winning ranking: standing, ladder, streak, reward claim, public badge. */
     val pkRank: PkRankApi get() = PkRankApi(api)
 

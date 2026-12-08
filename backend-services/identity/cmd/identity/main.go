@@ -49,6 +49,7 @@ import (
 	"xani.dev/identity/internal/refdata"
 	"xani.dev/identity/internal/rewards"
 	"xani.dev/identity/internal/roles"
+	"xani.dev/identity/internal/salary"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/identity/internal/stories"
@@ -448,6 +449,14 @@ func serve() error {
 		Notifier: &rewards.HubNotifier{Store: st, Hub: hub, FCM: pushes, IDs: ids.Next},
 	})
 	go commissionSvc.Run(workersCtx)
+	// Target salary: fixed diamonds when a downline hits X members / Y
+	// amount inside each team. Same calendar and claim path as commission;
+	// never a percentage. Roles are picked from the existing list.
+	salarySvc := salary.New(salary.Deps{
+		Store: st, IDs: ids.Next, Time: timeSvc, Wallets: profiles,
+		Notifier: &rewards.HubNotifier{Store: st, Hub: hub, FCM: pushes, IDs: ids.Next},
+	})
+	go salarySvc.Run(workersCtx)
 	// Paid contact claim-expiry sweeper (idempotent; safe to re-run).
 	go paidSvc.Run(workersCtx)
 
@@ -499,6 +508,7 @@ func serve() error {
 			Gifting:        giftSvc,
 			Creator:        creatorSvc,
 			Commission:     commissionSvc,
+			Salary:         salarySvc,
 			GameRank:       gameRankSvc,
 			PkRank:         pkRankSvc,
 			PaidContact:    paidSvc,

@@ -95,6 +95,7 @@ enum class ProfileRoute {
     Exchange,
     PaidContact,
     Commission,
+    Salary,
     PkRank,
     Share,
     Notifications,

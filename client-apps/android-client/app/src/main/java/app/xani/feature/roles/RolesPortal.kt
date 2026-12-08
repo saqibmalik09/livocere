@@ -37,10 +37,12 @@ import app.xani.core.net.MembershipData
 import app.xani.core.net.MembershipStatus
 import app.xani.core.net.RecruitOptionData
 import app.xani.core.net.RoleBrief
+import app.xani.core.net.SalaryOverview
 import app.xani.core.net.SellerMeData
 import app.xani.core.net.WorkspaceMembershipData
 import app.xani.core.net.Xani
 import app.xani.feature.commission.CommissionGate
+import app.xani.feature.salary.SalaryGate
 import app.xani.feature.profile.ProfileIco
 import app.xani.feature.profile.ProfileTokens
 import app.xani.feature.profile.compact
@@ -214,6 +216,12 @@ internal fun MembershipPortal(
         commission = CommissionGate.overview.value
     }
     val commissionOn = commission?.programs?.isNotEmpty() == true
+    var salary by remember { mutableStateOf(SalaryGate.overview.value) }
+    LaunchedEffect(Unit) {
+        runFeature(Unit) { SalaryGate.load() }
+        salary = SalaryGate.overview.value
+    }
+    val salaryOn = salary?.programs?.isNotEmpty() == true
 
     val quick = buildList<QuickItem> {
         counts.forEachIndexed { i, rc ->
@@ -257,6 +265,9 @@ internal fun MembershipPortal(
         if (commissionOn) {
             tile("commission", copy.t(Copy.CommissionTitle), PortalGlyph.Trophy) { onAction("commission") }
         }
+        if (salaryOn) {
+            tile("salary", copy.t(Copy.SalaryTitle), PortalGlyph.Diamond) { onAction("salary") }
+        }
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
@@ -289,7 +300,8 @@ internal fun MembershipPortal(
         val rev = revenue
         val earners = rev?.items?.filter { it.totalDiamonds > 0 }.orEmpty()
         val comm = commission?.takeIf { commissionOn }
-        if (earners.isNotEmpty() || comm != null) {
+        val sal = salary?.takeIf { salaryOn }
+        if (earners.isNotEmpty() || comm != null || sal != null) {
             item(key = "revenue-title") { SectionTitle(copy.t(Copy.RolesRevenueTitle)) }
         }
         if (rev != null && earners.isNotEmpty()) {
@@ -301,6 +313,9 @@ internal fun MembershipPortal(
         // role that does not earn commission.
         if (comm != null) {
             item(key = "commission") { CommissionLine(copy, comm, onOpenCommission = { onAction("commission") }) }
+        }
+        if (sal != null) {
+            item(key = "salary") { SalaryLine(copy, sal, onOpenSalary = { onAction("salary") }) }
         }
         if (upline?.isNotEmpty() == true) {
             item(key = "upline-title") { SectionTitle(copy.t(Copy.RolesUpline)) }
@@ -600,6 +615,54 @@ private fun CommissionLine(copy: Copy, overview: CommissionOverview, onOpenCommi
             if (claimable > 0) {
                 XaniText(
                     copy.t(Copy.RolesCommissionClaimable, "n" to compact(claimable)),
+                    Type.Caption,
+                    color = ProfileTokens.Ok,
+                    fontSizeOverride = 10f,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SalaryLine(copy: Copy, overview: SalaryOverview, onOpenSalary: () -> Unit) {
+    val amount = overview.programs.sumOf { it.amount }
+    val active = overview.programs.sumOf { it.activeCount }
+    val claimable = overview.programs.sumOf { it.claimableSum }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = rdp(16))
+            .padding(top = rdp(4))
+            .clip(RoundedCornerShape(rdp(14)))
+            .background(ProfileTokens.AccentSoft)
+            .pressable(onClick = onOpenSalary)
+            .padding(rdp(14)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(rdp(36)).clip(RoundedCornerShape(rdp(10))).background(Color.White),
+            contentAlignment = Alignment.Center,
+        ) {
+            ProfileIco.Diamond(ProfileTokens.Accent, rdp(18))
+        }
+        Spacer(Modifier.width(rdp(10)))
+        Column(Modifier.weight(1f)) {
+            XaniText(copy.t(Copy.RolesSalaryDownline), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13f, maxLines = 1)
+            XaniText(
+                copy.t(Copy.RolesSalaryBase, "n" to compact(active.toLong())),
+                Type.Caption,
+                color = ProfileTokens.Sub,
+                fontSizeOverride = 11f,
+                maxLines = 1,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            XaniText(compact(amount), Type.LabelBold, color = ProfileTokens.Accent, fontSizeOverride = 16f, maxLines = 1)
+            if (claimable > 0) {
+                XaniText(
+                    copy.t(Copy.RolesSalaryClaimable, "n" to compact(claimable)),
                     Type.Caption,
                     color = ProfileTokens.Ok,
                     fontSizeOverride = 10f,
