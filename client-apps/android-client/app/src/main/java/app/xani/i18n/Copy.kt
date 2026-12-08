@@ -687,6 +687,13 @@ class Copy(private val lang: String) {
         const val RewardsLevels = "rewards.levels"
         const val RewardsConditions = "rewards.conditions"
         const val RewardsPendingWhy = "rewards.pending_why"
+        const val RewardsInProgress = "rewards.in_progress"
+        const val RewardsNextReward = "rewards.next_reward"
+        const val RewardsProgressOf = "rewards.progress_of"
+        const val RewardsPerDay = "rewards.per_day"
+        const val RewardsPerWeek = "rewards.per_week"
+        const val RewardsPerMonth = "rewards.per_month"
+        const val RewardsInProgressNone = "rewards.in_progress_none"
         const val LiveNoneLive = "live.none_live"
         const val LiveNoneLiveSub = "live.none_live_sub"
         const val LiveWatching = "live.watching"
@@ -1899,7 +1906,9 @@ private fun table(lang: String): Map<String, String> = when (lang) {
     else -> En
 }
 
-private val En = mapOf(
+private val En by lazy { enA() + enB() }
+
+private fun enA() = mapOf(
     Copy.TabHome to "Home",
     Copy.TabFeed to "Feed",
     Copy.TabGames to "Games",
@@ -2537,6 +2546,13 @@ private val En = mapOf(
     Copy.RewardsLevels to "Levels",
     Copy.RewardsConditions to "Conditions",
     Copy.RewardsPendingWhy to "Reached {t}, waiting: {r}",
+    Copy.RewardsInProgress to "In progress",
+    Copy.RewardsNextReward to "Next: {amt}",
+    Copy.RewardsProgressOf to "{done} / {total} live",
+    Copy.RewardsPerDay to "Daily",
+    Copy.RewardsPerWeek to "Weekly",
+    Copy.RewardsPerMonth to "Monthly",
+    Copy.RewardsInProgressNone to "Go live to start earning your next reward.",
     Copy.LiveNoneLive to "Nobody is live right now",
     Copy.LiveNoneLiveSub to "Go live and you'll show up here instantly.",
     Copy.LiveWatching to "{n} watching",
@@ -3034,6 +3050,9 @@ private val En = mapOf(
     Copy.ModBlocked to "Account blocked",
     Copy.ModUnblock to "Unblock",
     Copy.ModSaved to "Saved.",
+)
+
+private fun enB() = mapOf(
     Copy.RolesTitle to "My Family",
     Copy.RolesTabMine to "Roles",
     Copy.RolesTabRequests to "Requests",
@@ -3542,10 +3561,10 @@ private val En = mapOf(
     Copy.SalaryStatusClaimed to "Claimed",
     Copy.SalaryStatusPaid to "Paid",
     Copy.SalaryStatusExpired to "Expired",
-    Copy.SalaryHostNeed to "Hosts per team",
-    Copy.SalaryDiamondNeed to "Diamonds per team",
-    Copy.SalaryHostBar to "{have} of {need} hosts",
-    Copy.SalaryDiamondBar to "{have} of {need} diamonds",
+    Copy.SalaryHostNeed to "People needed per team",
+    Copy.SalaryDiamondNeed to "Gifts needed together",
+    Copy.SalaryHostBar to "{have} of {need} people",
+    Copy.SalaryDiamondBar to "{have} of {need} gifts together",
     Copy.SalaryActive to "Active",
     Copy.SalaryInactive to "Not yet",
     Copy.SalaryNoTeams to "No teams in this program yet.",
@@ -3727,7 +3746,7 @@ private val En = mapOf(
     Copy.NobelSlotCard to "BusinessCard",
 )
 
-private val Zh = mapOf(
+private val Zh by lazy { mapOf(
     Copy.SnapTermsTitle to "服务条款",
     Copy.SnapTermsAccept to "接受",
     Copy.SnapTermsDecline to "拒绝",
@@ -3847,9 +3866,10 @@ private val Zh = mapOf(
     Copy.LiveMusicLocal to "本机",
     Copy.LiveMusicLibrary to "音乐库",
     Copy.LiveMusicLibraryEmpty to "音乐库暂无歌曲",
-)
+    )
+}
 
-private val Ar = mapOf(
+private val Ar by lazy { mapOf(
     Copy.SnapTermsTitle to "شروط الخدمة",
     Copy.SnapTermsAccept to "قبول",
     Copy.SnapTermsDecline to "رفض",
@@ -4615,9 +4635,10 @@ private val Ar = mapOf(
     Copy.FacePermMsg to "يلزم الوصول إلى الكاميرا للتحقق من وجهك. لا يتم تسجيل أي شيء — تُفحص صورة واحدة فقط.",
     Copy.FacePermGrant to "السماح بالكاميرا",
     Copy.FacePermSettings to "فتح الإعدادات",
-)
+    )
+}
 
-private val Bn = mapOf(
+private val Bn by lazy { mapOf(
     Copy.SnapTermsTitle to "পরিষেবার শর্তাবলী",
     Copy.SnapTermsAccept to "গ্রহণ করুন",
     Copy.SnapTermsDecline to "প্রত্যাখ্যান",
@@ -5383,9 +5404,10 @@ private val Bn = mapOf(
     Copy.FacePermMsg to "মুখ যাচাইয়ের জন্য ক্যামেরার অনুমতি প্রয়োজন। কিছুই রেকর্ড হয় না — শুধু একটি ছবি যাচাই করা হয়।",
     Copy.FacePermGrant to "ক্যামেরার অনুমতি দিন",
     Copy.FacePermSettings to "সেটিংস খুলুন",
-)
+    )
+}
 
-private val Fil = mapOf(
+private val Fil by lazy { mapOf(
     Copy.SnapTermsTitle to "Mga Tuntunin ng Serbisyo",
     Copy.SnapTermsAccept to "Tanggapin",
     Copy.SnapTermsDecline to "Tanggihan",
@@ -6152,9 +6174,10 @@ private val Fil = mapOf(
     Copy.FacePermMsg to "Kailangan ng access sa camera para i-verify ang mukha mo. Walang nire-record — isang litrato lang ang sinusuri.",
     Copy.FacePermGrant to "Payagan ang camera",
     Copy.FacePermSettings to "Buksan ang settings",
-)
+    )
+}
 
-private val Ru = mapOf(
+private val Ru by lazy { mapOf(
     Copy.SnapTermsTitle to "Условия использования",
     Copy.SnapTermsAccept to "Принять",
     Copy.SnapTermsDecline to "Отклонить",
@@ -6274,9 +6297,10 @@ private val Ru = mapOf(
     Copy.LiveMusicLocal to "Этот телефон",
     Copy.LiveMusicLibrary to "Библиотека",
     Copy.LiveMusicLibraryEmpty to "В библиотеке пока нет песен",
-)
+    )
+}
 
-private val Ur = mapOf(
+private val Ur by lazy { mapOf(
     Copy.SnapTermsTitle to "سروس کی شرائط",
     Copy.SnapTermsAccept to "قبول کریں",
     Copy.SnapTermsDecline to "مسترد کریں",
@@ -6396,9 +6420,10 @@ private val Ur = mapOf(
     Copy.LiveMusicLocal to "یہ فون",
     Copy.LiveMusicLibrary to "لائبریری",
     Copy.LiveMusicLibraryEmpty to "لائبریری میں ابھی کوئی گانا نہیں",
-)
+    )
+}
 
-private val Hi = mapOf(
+private val Hi by lazy { mapOf(
     Copy.SnapTermsTitle to "सेवा की शर्तें",
     Copy.SnapTermsAccept to "स्वीकार करें",
     Copy.SnapTermsDecline to "अस्वीकार करें",
@@ -6518,9 +6543,10 @@ private val Hi = mapOf(
     Copy.LiveMusicLocal to "यह फ़ोन",
     Copy.LiveMusicLibrary to "लाइब्रेरी",
     Copy.LiveMusicLibraryEmpty to "लाइब्रेरी में अभी कोई गाना नहीं है",
-)
+    )
+}
 
-private val Fr = mapOf(
+private val Fr by lazy { mapOf(
     Copy.SnapTermsTitle to "Conditions d'utilisation",
     Copy.SnapTermsAccept to "Accepter",
     Copy.SnapTermsDecline to "Refuser",
@@ -6643,9 +6669,10 @@ private val Fr = mapOf(
     Copy.LiveMusicLocal to "Ce téléphone",
     Copy.LiveMusicLibrary to "Bibliothèque",
     Copy.LiveMusicLibraryEmpty to "Aucune chanson dans la bibliothèque",
-)
+    )
+}
 
-private val Nl = mapOf(
+private val Nl by lazy { mapOf(
     Copy.SnapTermsTitle to "Servicevoorwaarden",
     Copy.SnapTermsAccept to "Accepteren",
     Copy.SnapTermsDecline to "Weigeren",
@@ -6765,4 +6792,5 @@ private val Nl = mapOf(
     Copy.LiveMusicLocal to "Deze telefoon",
     Copy.LiveMusicLibrary to "Bibliotheek",
     Copy.LiveMusicLibraryEmpty to "Nog geen nummers in de bibliotheek",
-)
+    )
+}

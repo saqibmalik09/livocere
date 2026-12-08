@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Gift sound effects. One MediaPlayer for the whole app, reset between gifts,
@@ -25,6 +26,7 @@ internal object GiftSound {
     private var player: MediaPlayer? = null
     private var current: Job? = null
     private var generation = 0
+    private var embedScratch: File? = null
 
     @Volatile
     var muted: Boolean = false
@@ -38,6 +40,33 @@ internal object GiftSound {
         val url = giftImageUrl(rawUrl)
         if (url.isEmpty() || muted) return
         val file = AssetCache.cached(url) ?: run { AssetCache.prefetch(url); return }
+        start(file, maxMs)
+    }
+
+    /**
+     * Embedded SVGA audio (MP3 bytes inside the movie). Written to a scratch
+     * file once so MediaPlayer can open it — same ducking / timeout as [play].
+     */
+    fun playBytes(bytes: ByteArray, maxMs: Long) {
+        if (bytes.isEmpty() || muted) return
+        current?.cancel()
+        val gen = ++generation
+        current = scope.launch {
+            val file = withContext(Dispatchers.IO) { writeScratch(bytes) } ?: return@launch
+            if (gen != generation) return@launch
+            val p = player ?: newPlayer().also { player = it }
+            runFeature(Unit) { p.reset() }
+            val ok = withContext(Dispatchers.IO) { prepare(p, file) }
+            if (!ok || gen != generation) return@launch
+            runFeature(Unit) { p.start() }
+        }
+        if (maxMs > 0) scope.launch {
+            kotlinx.coroutines.delay(maxMs + 400)
+            if (gen == generation) stop()
+        }
+    }
+
+    private fun start(file: File, maxMs: Long) {
         current?.cancel()
         val gen = ++generation
         current = scope.launch {
@@ -52,6 +81,16 @@ internal object GiftSound {
             kotlinx.coroutines.delay(maxMs + 400)
             if (gen == generation) stop()
         }
+    }
+
+    private fun writeScratch(bytes: ByteArray): File? = runFeature(null) {
+        val existing = embedScratch
+        val f = if (existing != null) existing else {
+            val base = File(System.getProperty("java.io.tmpdir") ?: ".", "xani-gift-sfx").also { it.mkdirs() }
+            File(base, "svga-embed.mp3").also { embedScratch = it }
+        }
+        FileOutputStream(f).use { it.write(bytes) }
+        f
     }
 
     fun stop() {

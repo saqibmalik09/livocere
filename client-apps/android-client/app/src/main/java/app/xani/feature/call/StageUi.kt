@@ -686,8 +686,10 @@ private fun StepButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
  * gold-framed well; it is a chair, not the host role. Whoever the snapshot
  * puts on a seat is drawn there, including the room owner after they move.
  * Display numbers are 1-based; taps still send the 0-based model seat.
- * The grid uses the room's real seat count (2..[StageData.AudioSeatMax]) and
- * scrolls inside the leftover height so a full house never shoves chat off.
+ * The grid uses the room's real seat count (2..[StageData.AudioSeatMax]).
+ * Wells shrink to fit the leftover height so every seat shows at once with
+ * no vertical scroll for a normal house; only an extreme 45-seat room still
+ * falls back to scrolling once the wells hit their floor size.
  */
 @Composable
 internal fun AudioStage(
@@ -707,19 +709,32 @@ internal fun AudioStage(
 ) {
     val total = stage.seats.coerceIn(1, StageData.AudioSeatMax)
     val bySeat = remember(stage.members) { stage.members.associateBy { it.seat } }
-    // Fill the leftover stage; extra rows scroll instead of shrinking the
-    // wells. Incoming height must never squash a circle into an oval.
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val gap = rdp(12)
-        val well = ((maxWidth - rdp(24) - gap * 3) / 4f).coerceIn(rdp(52), rdp(72))
-        val hostWell = well
+        // One host row on top, then the guests four to a row. Size the wells
+        // from BOTH width and the leftover height so every row fits on screen
+        // — no bottom seats below the fold, no vertical scroll for a normal
+        // house. Width keeps them from going oval; height keeps them from
+        // shoving the last rows off. Only a 45-seat room hits the floor size
+        // and scrolls. The host well matches the guests so the grid is even.
+        val cols = 4
+        val guestCount = (total - 1).coerceAtLeast(0)
+        val guestRows = (guestCount + cols - 1) / cols
+        val rows = 1 + guestRows
+        val hGap = rdp(10)
+        val vGap = rdp(8)
+        // Reserve the name + 💎 line drawn under each well so the fit counts
+        // the whole cell, not just the circle.
+        val labelH = rdp(28)
+        val widthWell = (maxWidth - hGap * (cols - 1)) / cols
+        val heightWell = (maxHeight - rdp(8) - labelH * rows - vGap * (rows - 1)) / rows
+        val well = minOf(widthWell, heightWell).coerceIn(rdp(38), rdp(72))
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(top = rdp(4), bottom = rdp(4)),
+                .padding(vertical = rdp(4)),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(rdp(10)),
+            verticalArrangement = Arrangement.spacedBy(vGap),
         ) {
             if (total > 0) {
                 key(0) {
@@ -727,7 +742,7 @@ internal fun AudioStage(
                         SeatWell(
                             bySeat[0],
                             seat = 0,
-                            size = hostWell,
+                            size = well,
                             light = light,
                             host = true,
                             speaking = bySeat[0]?.let { it.user.id in speaking && !it.muted } == true,
@@ -737,12 +752,15 @@ internal fun AudioStage(
                     }
                 }
             }
-            for (rowStart in 1 until total step 4) {
-                val rowEnd = (rowStart + 4).coerceAtMost(total)
+            for (rowStart in 1 until total step cols) {
+                val rowEnd = (rowStart + cols).coerceAtMost(total)
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    // Fixed well width + even gaps: a full row fills the width,
+                    // a short last row stays centered instead of spreading out,
+                    // and nothing is pushed off the edge and hidden.
+                    horizontalArrangement = Arrangement.spacedBy(hGap, Alignment.CenterHorizontally),
                 ) {
                     for (seat in rowStart until rowEnd) {
                         key(seat) {

@@ -6,11 +6,11 @@ import { Card, Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 
 /**
- * Target salary: a fixed diamond amount when a downline of picked roles
- * hits a simple bar. In one team (e.g. Agency), X members (e.g. Hosts)
- * received Y diamonds together → that team is Active. Hit this many Active
- * teams → this salary. Not a percentage — that stays on Role commissions.
- * Roles are always picked from the existing list.
+ * Target salary: fixed diamonds when downline teams of picked roles hit a
+ * simple bar. Example: pick Agency as the team, Host as who counts — if the
+ * hosts under one agency received 300k gifts together (50k+100k+150k), that
+ * agency is Active. Hit N Active agencies → this salary. Any roles, never
+ * hardcoded. Not a percentage (that stays on Role commissions).
  */
 
 type Tier = {
@@ -181,10 +181,10 @@ export function SettingsSalaryPage() {
         <div>
           <h1>Target salary</h1>
           <p>
-            A fixed diamond amount — not a percentage. In one team (pick the role, e.g. Agency), X members
-            (pick the role, e.g. Host) received Y diamonds together this period → that team is Active. Hit
-            this many Active teams → this salary. Pick who earns from the existing roles. Commission stays
-            on Role commissions.
+            Fixed diamonds for a role when their downline teams go Active. Example: Agency is Active when
+            its Hosts (or any roles you pick) received enough gifts <strong>together</strong> this period
+            (50k + 100k + 150k = 300k). Hit enough Active Agencies → salary. Create one program per who
+            earns (Manager, BD, …). Not a percentage — that stays on Role commissions.
           </p>
         </div>
         <Button onClick={() => setDraft(emptyDraft())}>New program</Button>
@@ -210,14 +210,14 @@ export function SettingsSalaryPage() {
 
       <Card>
         {programs.length === 0 ? (
-          <p className="muted">No programs yet. Create one: who earns, what a team is, X hosts, Y diamonds, salary amount.</p>
+          <p className="muted">No programs yet. Create one: who earns, which downline role becomes Active, gift total, salary.</p>
         ) : (
           <table className="data-table" style={{ width: '100%' }}>
             <thead>
               <tr>
                 <th>Program</th>
                 <th>Who earns</th>
-                <th>Active team</th>
+                <th>Active when…</th>
                 <th>Salary</th>
                 <th>Period</th>
                 <th>Claim</th>
@@ -231,8 +231,10 @@ export function SettingsSalaryPage() {
                   <td style={{ fontWeight: 600 }}>{p.label}</td>
                   <td>{names(roles, p.role_ids)}</td>
                   <td style={{ fontSize: 12 }}>
-                    {p.min_members} {names(roles, p.member_role_ids)} in one {names(roles, p.unit_role_ids)}
-                    {p.min_diamonds > 0 ? ` · ${fmt.format(p.min_diamonds)} together` : ''}
+                    {names(roles, p.unit_role_ids)} Active if{' '}
+                    {p.min_members > 0 ? `${p.min_members}+ ` : ''}
+                    {names(roles, p.member_role_ids)}
+                    {p.min_diamonds > 0 ? ` get ${fmt.format(p.min_diamonds)} gifts together` : ' present'}
                   </td>
                   <td>
                     {p.tiers.map((t) => (
@@ -334,13 +336,24 @@ function ProgramEditor({
     onSaved(d.id ? `"${d.label}" updated. Applies to periods that close from now on.` : `"${d.label}" created.`)
   }
 
+  const earnerLabel = names(roles, d.role_ids)
+  const teamLabel = names(roles, d.unit_role_ids)
+  const giftLabel = names(roles, d.member_role_ids)
+
   return (
     <Card>
       <h2 style={{ marginTop: 0 }}>{d.id ? `Edit: ${draft.label}` : 'New program'}</h2>
+      <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+        One program = one “who earns” setup. Example: Manager earns when enough Agencies are Active.
+        An Agency is Active when its Hosts (or any roles you pick) received gifts together —
+        e.g. 50k + 100k + 150k = 300k.
+      </p>
+
+      <h3 style={{ marginBottom: 8 }}>1. Who earns</h3>
       <div className="form-grid">
         <Field
-          label="Label (shown in the app)"
-          hint='e.g. "Manager salary" — users see this name on their Salary page.'
+          label="Program name (shown in the app)"
+          hint='e.g. "Manager salary" or "Agency salary".'
           value={d.label}
           maxLength={80}
           onChange={(e) => set('label', e.target.value)}
@@ -352,32 +365,39 @@ function ProgramEditor({
             Run this program
           </label>
         </label>
-
-        <RoleChips
-          label="Who earns this salary"
-          help="Pick existing roles. A person only sees this program if they hold one of these."
+        <RoleSelect
+          label="Who gets this salary"
+          help="Any role(s). Only people with these roles see and earn this program. Pick one or many."
           value={d.role_ids}
           roles={roles}
           onChange={(v) => set('role_ids', v)}
+          required
         />
-        <RoleChips
-          label="What a team is"
-          help="e.g. Agency. Empty = every downline seat is a team."
+      </div>
+
+      <h3 style={{ marginBottom: 8, marginTop: 20 }}>2. What becomes “Active”</h3>
+      <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+        Pick any downline role as the team (Agency, BD, Host…). Gifts from the people under that team
+        are added together. When the total hits your target, that team is Active — not each person alone.
+      </p>
+      <div className="form-grid">
+        <RoleSelect
+          label="Active team role (downline)"
+          help="e.g. Agency. Empty = every downline person is treated as a team. Any role works — not only Host."
           value={d.unit_role_ids}
           roles={roles}
           onChange={(v) => set('unit_role_ids', v)}
         />
-        <RoleChips
-          label="Who inside a team counts (hosts)"
-          help="e.g. Host. Empty = everyone inside the team counts."
+        <RoleSelect
+          label="Whose gifts count under that team"
+          help="e.g. Host. Empty = everyone under the team. Pick one or many roles — their gifts add up together."
           value={d.member_role_ids}
           roles={roles}
           onChange={(v) => set('member_role_ids', v)}
         />
-
         <Field
-          label="X — hosts per team"
-          hint="How many of those hosts one team needs. 0 = skip the headcount check."
+          label="Min. people under one team (optional)"
+          hint="0 = ignore headcount. Example: need 3 Hosts under an Agency."
           type="number"
           min={0}
           max={100000}
@@ -385,32 +405,48 @@ function ProgramEditor({
           onChange={(e) => set('min_members', Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))))}
         />
         <Field
-          label="Y — diamonds those hosts received together"
-          hint="The hosts in one team add up to this. 0 = skip the diamond check."
+          label="Gift total to mark Active (collective)"
+          hint="Diamonds from all selected people under one team, added together. Example: 50k+100k+150k = 300k → set 300000. 0 = skip."
           type="number"
           min={0}
           value={String(d.min_diamonds)}
           onChange={(e) => set('min_diamonds', Math.max(0, Math.floor(Number(e.target.value) || 0)))}
         />
-        <Field
-          label="Team depth"
-          hint="How far down from the earner a team can sit. 1 = direct only."
-          type="number"
-          min={1}
-          max={10}
-          value={String(d.unit_depth)}
-          onChange={(e) => set('unit_depth', Math.max(1, Math.min(10, Math.floor(Number(e.target.value) || 1))))}
-        />
-        <Field
-          label="Host depth inside a team"
-          hint="0 = the team itself counts as a member. 1 = the team plus its direct hosts."
-          type="number"
-          min={0}
-          max={10}
-          value={String(d.member_depth)}
-          onChange={(e) => set('member_depth', Math.max(0, Math.min(10, Math.floor(Number(e.target.value) || 0))))}
-        />
-
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>How far down to look for teams</span>
+          <select
+            style={selectStyle}
+            value={String(d.unit_depth)}
+            onChange={(e) => set('unit_depth', Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+          >
+            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+              <option key={n} value={n}>
+                {n === 1 ? 'Direct only (1 level)' : `Up to ${n} levels`}
+              </option>
+            ))}
+          </select>
+          <span className="muted" style={{ fontSize: 12 }}>
+            From the earner ({earnerLabel}) down to find {teamLabel}.
+          </span>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Whose gifts under each team</span>
+          <select
+            style={selectStyle}
+            value={String(d.member_depth)}
+            onChange={(e) => set('member_depth', Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
+          >
+            <option value="0">The team person only</option>
+            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+              <option key={n} value={n}>
+                {n === 1 ? 'Team + their direct people' : `Team + up to ${n} levels under them`}
+              </option>
+            ))}
+          </select>
+          <span className="muted" style={{ fontSize: 12 }}>
+            Gifts from {giftLabel} under each {teamLabel} add up to the collective total.
+          </span>
+        </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Period</span>
           <select
@@ -424,7 +460,7 @@ function ProgramEditor({
           </select>
         </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>What counts toward Y</span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>What counts as gifts</span>
           <select
             style={selectStyle}
             value={d.source || 'gifts'}
@@ -439,7 +475,7 @@ function ProgramEditor({
           <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Payout</span>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 36 }}>
             <input type="checkbox" checked={d.claim_required} onChange={(e) => set('claim_required', e.target.checked)} />
-            User claims in the app (off = credit the wallet when the period closes)
+            User claims in the app (off = credit wallet when period closes)
           </label>
         </label>
         {d.claim_required ? (
@@ -466,9 +502,9 @@ function ProgramEditor({
         ) : null}
       </div>
 
-      <h3 style={{ marginBottom: 8 }}>Salary amount</h3>
+      <h3 style={{ marginBottom: 8, marginTop: 20 }}>3. Salary when enough are Active</h3>
       <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
-        One step is enough: “10 Active teams → 50,000 diamonds”. Extra rows are optional ladders.
+        Example: “10 Active {teamLabel} → 50,000 diamonds”. Extra rows are optional ladders.
       </p>
       {d.tiers.map((t, i) => (
         <div key={i} className="form-grid" style={{ marginBottom: 8 }}>
@@ -480,7 +516,7 @@ function ProgramEditor({
             onChange={(e) => setTier(i, { min_active: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
           />
           <Field
-            label="Teams needed (0 = ignore)"
+            label="Total teams needed (0 = ignore)"
             type="number"
             min={0}
             value={String(t.min_units)}
@@ -531,49 +567,81 @@ function ProgramEditor({
   )
 }
 
-function RoleChips({
+/** Dropdown + removable tags — easier for managers than chip walls. */
+function RoleSelect({
   label,
   help,
   value,
   roles,
   onChange,
+  required,
 }: {
   label: string
   help: string
   value: number[]
   roles: RoleView[]
   onChange: (v: number[]) => void
+  required?: boolean
 }) {
   const selected = useMemo(() => new Set(value.map(Number)), [value])
-  const toggle = (id: number) => {
-    const next = new Set(selected)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    onChange([...next].sort((a, b) => a - b))
+  const available = useMemo(() => roles.filter((r) => !selected.has(r.id)), [roles, selected])
+  const add = (raw: string) => {
+    const id = Number(raw)
+    if (!id || selected.has(id)) return
+    onChange([...selected, id].sort((a, b) => a - b))
   }
+  const remove = (id: number) => onChange(value.filter((x) => Number(x) !== id))
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 6, gridColumn: '1 / -1' }}>
-      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>{label}</span>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {roles.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            className={`chip${selected.has(r.id) ? ' is-active' : ''}`}
-            style={{
-              cursor: 'pointer',
-              border: selected.has(r.id) ? '1px solid var(--brand, #4f46e5)' : '1px solid var(--line)',
-              background: selected.has(r.id) ? 'var(--brand-soft, #eef2ff)' : 'var(--surface)',
-              borderRadius: 999,
-              padding: '4px 12px',
-              fontSize: 13,
-            }}
-            onClick={() => toggle(r.id)}
-          >
-            {r.title || r.name} <span className="muted">#{r.id}</span>
-          </button>
+      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>
+        {label}
+        {required ? ' *' : ''}
+      </span>
+      <select
+        style={selectStyle}
+        value=""
+        onChange={(e) => {
+          add(e.target.value)
+          e.target.value = ''
+        }}
+        disabled={available.length === 0}
+      >
+        <option value="">{available.length === 0 ? 'All roles selected' : 'Add a role…'}</option>
+        {available.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.title || r.name}
+          </option>
         ))}
-        {roles.length === 0 ? <span className="muted">No roles loaded.</span> : null}
+      </select>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minHeight: 28 }}>
+        {value.length === 0 ? (
+          <span className="muted" style={{ fontSize: 12 }}>
+            {required ? 'Pick at least one role.' : 'None selected — any / everyone.'}
+          </span>
+        ) : (
+          value.map((id) => {
+            const r = roles.find((x) => x.id === Number(id))
+            return (
+              <button
+                key={id}
+                type="button"
+                className="chip is-active"
+                style={{
+                  cursor: 'pointer',
+                  border: '1px solid var(--brand, #4f46e5)',
+                  background: 'var(--brand-soft, #eef2ff)',
+                  borderRadius: 999,
+                  padding: '4px 10px',
+                  fontSize: 13,
+                }}
+                onClick={() => remove(Number(id))}
+                title="Remove"
+              >
+                {r?.title || r?.name || `#${id}`} ×
+              </button>
+            )
+          })
+        )}
       </div>
       <span className="muted" style={{ fontSize: 12 }}>
         {help}
@@ -709,8 +777,8 @@ function LiveProgressCard({ programs, roles }: { programs: Program[]; roles: Rol
                           <thead>
                             <tr>
                               <th>Team</th>
-                              <th>Hosts</th>
-                              <th>Diamonds</th>
+                              <th>People counting</th>
+                              <th>Gifts together</th>
                               <th>Active</th>
                             </tr>
                           </thead>
@@ -862,8 +930,8 @@ function PeriodsCard({ programs }: { programs: Program[] }) {
                           <thead>
                             <tr>
                               <th>Team</th>
-                              <th>Hosts</th>
-                              <th>Diamonds</th>
+                              <th>People counting</th>
+                              <th>Gifts together</th>
                               <th>Active</th>
                             </tr>
                           </thead>

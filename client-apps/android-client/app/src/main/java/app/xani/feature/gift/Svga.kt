@@ -27,11 +27,11 @@ import java.util.zip.ZipInputStream
  * extra dependency for it.
  *
  * Memory is the whole design:
- *   - Sprites are decoded once per movie, sub-sampled so the largest sprite is
- *     never wider than the screen it will be drawn on, and the movie's total
- *     pixel bytes are held under a per-movie budget by raising the sample size
- *     until they fit. A 1080p gift decoded for a 720p phone is a 720p gift.
- *   - Frames are arrays of floats (six per sprite per frame): a 3-second,
+ *   - Sprites decode once per movie at near-native size so full-screen gifts
+ *     stay sharp. Sub-sample only when the view-box is denser than the screen,
+ *     or when a pack would blow the per-movie budget (capped so we never draw
+ *     a soft 1/8–1/16 still). Small layers stay sample=1 even if a huge bg needs 2.
+ *   - Frames are arrays of floats (nine per sprite per frame): a 3-second,
  *     30 fps gift with twenty sprites is ~45 KB of transforms, not objects.
  *   - Decoded movies sit in one LRU sized to the device heap. Playing a gift
  *     twice costs nothing the second time; a hundred distinct gifts in one
@@ -86,14 +86,14 @@ internal object SvgaLoader {
         override fun sizeOf(key: String, value: SvgaMovie): Int = value.byteCount.coerceAtLeast(1)
     }
 
-    /** A sixth of the heap, between 24 and 128 MB: room for ~6 big gifts. */
+    /** A third of the heap, 48–256 MB: sharp full-screen gifts on mid/high phones. */
     private fun budgetBytes(): Int {
         val max = Runtime.getRuntime().maxMemory()
-        return (max / 6).coerceIn(24L shl 20, 128L shl 20).toInt()
+        return (max / 3).coerceIn(48L shl 20, 256L shl 20).toInt()
     }
 
-    /** One movie may take half the cache, so two large gifts can alternate. */
-    private val perMovieBudget: Int get() = cache.maxSize() / 2
+    /** One playing gift may fill the cache; LRU drops idle movies for the next send. */
+    private val perMovieBudget: Int get() = cache.maxSize()
 
     @Volatile
     var screenWidthPx: Int = 1080
@@ -422,20 +422,34 @@ internal object SvgaLoader {
         sprites: List<RawSprite>,
         audioKey: String?,
     ): SvgaMovie? {
-        // Sub-sample so the widest sprite is at most the screen width and the
-        // movie fits its budget; both are one sample-size decision per movie.
+        // Prefer native sharpness; only sub-sample when screen/budget require it.
         val sample = chooseSample(images, sprites, vw)
         val bitmaps = HashMap<String, Bitmap>(images.size)
         var bytes = 0
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val audio = audioKey?.let { images[it] ?: images["$it.mp3"] }
-        for ((k, png) in images) {
-            if (k == audioKey || k == "$audioKey.mp3") continue
-            if (!png.isPng()) continue
-            val bmp = BitmapFactory.decodeByteArray(png, 0, png.size, opts) ?: continue
+            ?: images.entries.firstOrNull { it.key.endsWith(".mp3", true) || it.value.isMp3() }?.value
+        for ((k, blob) in images) {
+            if (k == audioKey || k.equals("$audioKey.mp3", true) || blob.isMp3()) continue
+            // PNG is the usual pack; JPEG/WebP are valid SVGA 2.0 image
+            // payloads ("viewer compatible" exports). BitmapFactory handles
+            // all three — rejecting non-PNG made those gifts a frozen still.
+            if (!blob.isRasterImage()) continue
+            // When the pack needs sample>1 for a huge background, keep small
+            // particle / FX layers at native size so detail stays crisp.
+            var s = sample
+            if (s > 1) {
+                BitmapFactory.decodeByteArray(blob, 0, blob.size, bounds)
+                val edge = maxOf(bounds.outWidth, bounds.outHeight)
+                if (edge in 1..720) s = 1
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = s
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inScaled = false
+                inDither = false
+            }
+            val bmp = BitmapFactory.decodeByteArray(blob, 0, blob.size, opts) ?: continue
             bitmaps[k] = bmp
             bytes += bmp.byteCount
         }
@@ -511,23 +525,32 @@ internal object SvgaLoader {
     }
 
     private fun chooseSample(images: Map<String, ByteArray>, sprites: List<RawSprite>, viewBoxW: Float): Int {
-        // Screen-fit: a sprite laid out at layout.width viewBox units is drawn
-        // at layout.width * (screen / viewBox) pixels; decoding finer is waste.
-        val fit = (screenWidthPx / viewBoxW).coerceIn(0.1f, 1f)
+        // Sharpness first: each viewBox unit draws at (screen / viewBox) device
+        // pixels. Only sub-sample when the asset is denser than the screen —
+        // never force a half-res decode just because the phone is "close enough".
         var sample = 1
-        while (sample * 2 <= (1f / fit).toInt()) sample *= 2
+        val sw = screenWidthPx.coerceAtLeast(1)
+        if (viewBoxW > sw) {
+            val ratio = viewBoxW / sw
+            while (sample * 2 <= ratio.toInt() && sample < 2) sample *= 2
+        }
 
-        // Budget-fit: bounds-decode every PNG (no pixels allocated) and raise
-        // the sample until the movie's pixel bytes fit its share of the cache.
+        // Budget: prefer sample 1. Allow 2 only when still over budget; 4 only
+        // on small-heap devices. Never 8–16 (that made large gifts look soft).
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         var pixels = 0L
-        for ((_, png) in images) {
-            if (!png.isPng()) continue
-            BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
-            if (bounds.outWidth > 0 && bounds.outHeight > 0) pixels += bounds.outWidth.toLong() * bounds.outHeight
+        for ((_, blob) in images) {
+            if (!blob.isRasterImage()) continue
+            BitmapFactory.decodeByteArray(blob, 0, blob.size, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                pixels += bounds.outWidth.toLong() * bounds.outHeight
+            }
         }
         val transforms = sprites.sumOf { it.frames.size.toLong() } * SvgaSprite.STRIDE * 4
-        while (sample < 16 && (pixels * 4 / (sample * sample) + transforms) > perMovieBudget) sample *= 2
+        val budget = perMovieBudget.toLong().coerceAtLeast(1L)
+        fun overBudget(s: Int): Boolean = pixels * 4 / (s.toLong() * s) + transforms > budget
+        val maxSample = if (Runtime.getRuntime().maxMemory() < 192L shl 20) 4 else 2
+        while (sample < maxSample && overBudget(sample)) sample *= 2
         return sample
     }
 
@@ -542,4 +565,21 @@ internal object SvgaLoader {
 
     private fun ByteArray.isPng(): Boolean =
         size > 8 && this[0] == 0x89.toByte() && this[1] == 'P'.code.toByte() && this[2] == 'N'.code.toByte() && this[3] == 'G'.code.toByte()
+
+    private fun ByteArray.isJpeg(): Boolean =
+        size > 2 && this[0] == 0xFF.toByte() && this[1] == 0xD8.toByte()
+
+    private fun ByteArray.isWebp(): Boolean =
+        size > 12 && this[0] == 'R'.code.toByte() && this[1] == 'I'.code.toByte() &&
+            this[2] == 'F'.code.toByte() && this[3] == 'F'.code.toByte() &&
+            this[8] == 'W'.code.toByte() && this[9] == 'E'.code.toByte()
+
+    private fun ByteArray.isMp3(): Boolean =
+        size > 3 && (
+            (this[0] == 'I'.code.toByte() && this[1] == 'D'.code.toByte() && this[2] == '3'.code.toByte()) ||
+                (this[0] == 0xFF.toByte() && (this[1].toInt() and 0xE0) == 0xE0)
+            )
+
+    /** Sprite pixels BitmapFactory can decode; excludes embedded audio blobs. */
+    private fun ByteArray.isRasterImage(): Boolean = isPng() || isJpeg() || isWebp()
 }

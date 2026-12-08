@@ -39,13 +39,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.RewardAmounts
 import app.xani.core.net.RewardCalendar
+import app.xani.core.net.RewardCampaignStatus
 import app.xani.core.net.RewardClaimable
 import app.xani.core.net.RewardDayGroup
 import app.xani.core.net.RewardDetail
+import app.xani.core.net.RewardEligibility
 import app.xani.core.net.RewardLedger
 import app.xani.core.net.RewardSummary
 import app.xani.core.net.Xani
 import app.xani.feature.call.LiveSession
+import app.xani.feature.create.fmtShort
 import app.xani.feature.pkrank.PkRankPane
 import app.xani.i18n.Copy
 import app.xani.ui.components.Spinner
@@ -89,6 +92,12 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
     var detailId by remember { mutableStateOf(0L) }
     var toast by remember { mutableStateOf("") }
     var pkClaimCoins by remember { mutableStateOf(0L) }
+    // Which live-reward campaigns this account is eligible for and how far
+    // along each one is — server-projected, the same read the pre-live HUD
+    // uses. This is what turns the Income screen from "history only" into
+    // "what you're earning right now".
+    var eligibility by remember { mutableStateOf(RewardEligibility.Empty) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
 
     // One coroutine per (range, filter, refresh): header and first page together.
     LaunchedEffect(range, filter, key) {
@@ -130,6 +139,21 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
         val ov = Xani.pkRank.me().value ?: return@LaunchedEffect
         pkClaimCoins = ov.claimableCoins.takeIf { it > 0L } ?: ov.claimables.sumOf { it.amount }
     }
+    // Eligibility is range-independent: it is "where do I stand against every
+    // live-reward campaign right now". Re-read on open and on every hub reward.
+    LaunchedEffect(key) {
+        Xani.rewards.eligibility().value?.let { eligibility = it }
+    }
+    // Advance the projected countdown each second only while the server says
+    // this seat is actively counting; otherwise nothing moves and the tick is
+    // off, so no idle timer runs on this screen.
+    LaunchedEffect(eligibility.counting) {
+        if (!eligibility.counting) return@LaunchedEffect
+        while (true) {
+            delay(1_000)
+            nowMs = System.currentTimeMillis()
+        }
+    }
     // On stage right now (this device is the host / a co-host): the range's
     // live time is moving on the server, so re-read the header every 10 s
     // while this screen is open. Off stage nothing moves without a hub event.
@@ -142,6 +166,7 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
             summary = r.summary
             claimable = r.claimable
             calendar = r.calendar
+            Xani.rewards.eligibility().value?.let { eligibility = it }
         }
     }
     LaunchedEffect(toast) {
@@ -263,6 +288,27 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
             ) {
                 item(key = "hero") {
                     HeroCard(copy = copy, summary = summary, enabled = enabled)
+                }
+                val progressing = eligibility.campaigns.filter { it.eligible }
+                if (eligibility.enabled && eligibility.campaigns.isNotEmpty()) {
+                    item(key = "inprogress") {
+                        Spacer(Modifier.height(rdp(14)))
+                        XaniText(
+                            copy.t(Copy.RewardsInProgress), Type.LabelBold, color = ProfileTokens.Text,
+                            fontSizeOverride = 15f, modifier = Modifier.padding(start = rdp(4)),
+                        )
+                        Spacer(Modifier.height(rdp(8)))
+                        if (progressing.isEmpty()) {
+                            XaniText(
+                                copy.t(Copy.RewardsInProgressNone), Type.Caption, color = ProfileTokens.Sub,
+                                fontSizeOverride = 12f, modifier = Modifier.padding(start = rdp(4), bottom = rdp(4)),
+                            )
+                        } else {
+                            progressing.forEach { c ->
+                                InProgressCard(copy = copy, c = c, counting = eligibility.counting, nowMs = nowMs)
+                            }
+                        }
+                    }
                 }
                 if (pkClaimCoins > 0L) {
                     item(key = "pk-claim") {
@@ -456,6 +502,91 @@ private fun HeroCard(copy: Copy, summary: RewardSummary, enabled: Boolean) {
         if (sub.isNotEmpty()) {
             Spacer(Modifier.height(rdp(6)))
             XaniText(sub.joinToString(" · "), Type.Micro, color = Color.White.copy(alpha = 0.85f), fontSizeOverride = 11f, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * One live-reward campaign the account is eligible for, as a progress card:
+ * the campaign name and its period, a bar filled to the live time already
+ * verified against the next rung, the next reward and the time still to go,
+ * and the rung ladder when there is more than one. Every figure is the
+ * server's projection — the bar only advances the countdown locally while
+ * the server says this seat is still counting, so it never outruns a reopen.
+ */
+@Composable
+private fun InProgressCard(copy: Copy, c: RewardCampaignStatus, counting: Boolean, nowMs: Long) {
+    val threshold = c.nextThresholdMs
+    // Advance the projected remaining only while actively counting; off stage
+    // nothing moves, so the bar is exactly the server's last read.
+    val age = if (counting && c.computedAtMs > 0L) (nowMs - c.computedAtMs).coerceAtLeast(0L) else 0L
+    val remaining = (c.remainingMs - age).coerceAtLeast(0L)
+    val done = (threshold - remaining).coerceAtLeast(0L)
+    val fraction = if (c.complete) 1f else if (threshold > 0L) (done.toFloat() / threshold).coerceIn(0f, 1f) else 0f
+    val periodLabel = when (c.periodKind) {
+        "week" -> copy.t(Copy.RewardsPerWeek)
+        "month" -> copy.t(Copy.RewardsPerMonth)
+        else -> copy.t(Copy.RewardsPerDay)
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = rdp(8)).clip(RoundedCornerShape(rdp(16)))
+            .background(ProfileTokens.Bg2).padding(rdp(14)),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            XaniText(
+                c.campaign.ifBlank { copy.t(Copy.RewardsTitle) }, Type.LabelBold, color = ProfileTokens.Text,
+                fontSizeOverride = 14f, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Box(Modifier.clip(RoundedCornerShape(rdp(8))).background(Color(0x14F59E0B)).padding(horizontal = rdp(8), vertical = rdp(3))) {
+                XaniText(periodLabel, Type.Micro, color = Color(0xFFB45309), fontSizeOverride = 10f)
+            }
+        }
+        Spacer(Modifier.height(rdp(10)))
+        ProgressBar(fraction = fraction, done = c.complete)
+        Spacer(Modifier.height(rdp(8)))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val nextLine = if (c.complete) {
+                copy.t(Copy.RewardsEligibleDone)
+            } else {
+                copy.t(Copy.RewardsNextReward, "amt" to "${c.nextAmount} ${c.nextAsset}")
+            }
+            XaniText(
+                nextLine, Type.Caption, color = if (c.complete) Color(0xFF16A34A) else ProfileTokens.Text,
+                fontSizeOverride = 12f, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            if (!c.complete && threshold > 0L) {
+                XaniText(
+                    copy.t(Copy.RewardsProgressOf, "done" to fmtShort(done), "total" to fmtShort(threshold)),
+                    Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f,
+                )
+            }
+        }
+        if (!c.complete && remaining > 0L) {
+            Spacer(Modifier.height(rdp(2)))
+            XaniText(
+                copy.t(Copy.RewardsNotEligibleTime, "t" to fmtShort(remaining)),
+                Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (c.levels.size > 1) {
+            Spacer(Modifier.height(rdp(8)))
+            val ladder = c.levels.joinToString("   ") { l ->
+                (if (l.paid) "✓ " else "") + fmtShort(l.thresholdMs) + " → " + l.amount
+            }
+            XaniText(ladder, Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A thin track with a colored fill; green once the rung is complete. */
+@Composable
+private fun ProgressBar(fraction: Float, done: Boolean) {
+    val fill = if (done) Color(0xFF16A34A) else Color(0xFFF59E0B)
+    Box(
+        Modifier.fillMaxWidth().height(rdp(7)).clip(RoundedCornerShape(rdp(4))).background(ProfileTokens.Bg),
+    ) {
+        if (fraction > 0f) {
+            Box(Modifier.fillMaxWidth(fraction).height(rdp(7)).clip(RoundedCornerShape(rdp(4))).background(fill))
         }
     }
 }

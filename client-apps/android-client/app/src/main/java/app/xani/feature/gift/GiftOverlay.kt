@@ -217,7 +217,11 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
             gift.isAnimatedImage -> LOTTIE_MS
             else -> STILL_MS
         }.coerceIn(MIN_MS, MAX_MS)
-        if (gift.soundUrl.isNotEmpty()) GiftSound.play(gift.soundUrl, hold)
+        // Catalog soundUrl wins when set; otherwise play MP3 embedded in the SVGA.
+        when {
+            gift.soundUrl.isNotEmpty() -> GiftSound.play(gift.soundUrl, hold)
+            movie?.audio != null -> GiftSound.playBytes(movie.audio, hold)
+        }
         if (movie != null) {
             val loops = if (movie.durationMs <= 0L) 1 else ((hold + movie.durationMs / 2) / movie.durationMs).toInt().coerceAtLeast(1)
             withTimeoutOrNull(hold + 800) { player.play(movie, loops) }
@@ -231,6 +235,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
             val late = withTimeoutOrNull(hold) { SvgaLoader.load(gift.animationUrl) }
             if (late != null) {
                 playing = Playing(ev, late).also { it.repeats = p.repeats }
+                if (gift.soundUrl.isEmpty() && late.audio != null) GiftSound.playBytes(late.audio, hold)
                 val left = (hold - (System.currentTimeMillis() - started)).coerceAtLeast(late.durationMs).coerceAtMost(MAX_MS)
                 val loops = if (late.durationMs <= 0L) 1 else ((left + late.durationMs / 2) / late.durationMs).toInt().coerceAtLeast(1)
                 withTimeoutOrNull(left + 800) { player.play(late, loops) }
@@ -304,7 +309,9 @@ internal fun GiftOverlay(
 ) {
     val ctx = LocalContext.current
     LaunchedEffect(Unit) {
-        SvgaLoader.screenWidthPx = ctx.resources.displayMetrics.widthPixels
+        // Slight headroom so aspect-fit upscale stays sharp on tall screens.
+        val w = ctx.resources.displayMetrics.widthPixels
+        SvgaLoader.screenWidthPx = (w * 1.15f).toInt().coerceAtLeast(w)
         // Sprites decode on a background thread while the first gift is still
         // in flight; the surface itself costs nothing until a movie is set.
     }

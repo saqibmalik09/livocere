@@ -38,7 +38,11 @@ internal class SvgaPlayerState {
     private var frame by mutableIntStateOf(0)
 
     private val matrix = Matrix()
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+        isFilterBitmap = true
+        isAntiAlias = true
+        isDither = true
+    }
     private val scratch = FloatArray(9)
 
     /**
