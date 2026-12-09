@@ -34,13 +34,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import app.xani.core.media.RemoteImage
 import app.xani.core.net.PaymentMethodData
 import app.xani.core.net.WithdrawHomeData
 import app.xani.core.net.WithdrawRequestData
@@ -348,13 +351,15 @@ private fun AltCashoutCard(title: String, sub: String, icon: String, dark: Boole
 
 @Composable
 private fun MethodCard(copy: Copy, m: PaymentMethodData, onClick: () -> Unit) {
+    val open = m.enabled
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = rdp(16), vertical = rdp(5))
             .clip(RoundedCornerShape(rdp(16)))
             .background(ProfileTokens.Bg2)
-            .pressable(onClick = onClick)
+            .alpha(if (open) 1f else 0.55f)
+            .pressable(enabled = open, onClick = onClick)
             .padding(rdp(14)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -362,11 +367,29 @@ private fun MethodCard(copy: Copy, m: PaymentMethodData, onClick: () -> Unit) {
             Modifier.size(rdp(44)).clip(RoundedCornerShape(rdp(12))).background(ProfileTokens.Accent.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
         ) {
-            XaniText(m.name.take(1).uppercase(), Type.H2, color = ProfileTokens.Accent, fontSizeOverride = 18f)
+            if (m.listingUrl.isNotEmpty()) {
+                RemoteImage(
+                    m.listingUrl,
+                    modifier = Modifier.size(rdp(44)).clip(RoundedCornerShape(rdp(12))),
+                    contentScale = ContentScale.Fit,
+                    fallback = Color.Transparent,
+                )
+            } else {
+                XaniText(m.name.take(1).uppercase(), Type.H2, color = ProfileTokens.Accent, fontSizeOverride = 18f)
+            }
         }
         Spacer(Modifier.width(rdp(12)))
         Column(Modifier.weight(1f)) {
-            XaniText(m.name, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(6))) {
+                XaniText(m.name, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (!open) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(rdp(8))).background(ProfileTokens.DangerSoft).padding(horizontal = rdp(8), vertical = rdp(3)),
+                    ) {
+                        XaniText(copy.t(Copy.WithdrawMethodClosed), Type.Micro, color = ProfileTokens.Danger, fontSizeOverride = 10f, maxLines = 1)
+                    }
+                }
+            }
             if (m.title.isNotEmpty()) {
                 XaniText(m.title, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
@@ -376,7 +399,7 @@ private fun MethodCard(copy: Copy, m: PaymentMethodData, onClick: () -> Unit) {
             )
         }
         Spacer(Modifier.width(rdp(8)))
-        ProfileIco.Chevron(ProfileTokens.Muted, rdp(16))
+        if (open) ProfileIco.Chevron(ProfileTokens.Muted, rdp(16))
     }
 }
 

@@ -27,32 +27,35 @@ type PaymentMethod struct {
 	CountryID    int16     `json:"country_id"` // 0 = everywhere
 	MinDiamonds  int64     `json:"min_diamonds"`
 	MaxDiamonds  int64     `json:"max_diamonds"`
-	Status       int16     `json:"status"`
+	Status       int16     `json:"status"`  // 1 open (can withdraw) · 0 closed
+	Visible      bool      `json:"visible"` // listed in the app even when closed
+	ListingKey   string    `json:"listing_key"`
 	SortOrder    int       `json:"sort_order"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 const paymentMethodCols = `id, name, title, description, message, account_label, coalesce(country_id,0),
-	min_diamonds, max_diamonds, status, sort_order, created_at, updated_at`
+	min_diamonds, max_diamonds, status, visible, listing_key, sort_order, created_at, updated_at`
 
 func scanPaymentMethod(row rowScanner) (PaymentMethod, error) {
 	var m PaymentMethod
 	err := row.Scan(&m.ID, &m.Name, &m.Title, &m.Description, &m.Message, &m.AccountLabel, &m.CountryID,
-		&m.MinDiamonds, &m.MaxDiamonds, &m.Status, &m.SortOrder, &m.CreatedAt, &m.UpdatedAt)
+		&m.MinDiamonds, &m.MaxDiamonds, &m.Status, &m.Visible, &m.ListingKey, &m.SortOrder, &m.CreatedAt, &m.UpdatedAt)
 	if noRows(err) {
 		return PaymentMethod{}, ErrNotFound
 	}
 	return m, err
 }
 
-// ListPaymentMethods returns every method (console) or, with activeOnly, the
-// ones a user from countryID may pick: theirs plus the global ones.
-func (s *Store) ListPaymentMethods(ctx context.Context, activeOnly bool, countryID int16) ([]PaymentMethod, error) {
+// ListPaymentMethods returns every method (console) or, with forUser, the
+// ones a user from countryID may see: theirs plus the global ones. Closed
+// methods still list when visible; the app marks them disabled.
+func (s *Store) ListPaymentMethods(ctx context.Context, forUser bool, countryID int16) ([]PaymentMethod, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT `+paymentMethodCols+` FROM payment_methods
-		 WHERE ($1::bool = FALSE OR (status = 1 AND (country_id IS NULL OR country_id = $2)))
-		 ORDER BY sort_order, id`, activeOnly, countryID)
+		 WHERE ($1::bool = FALSE OR (visible = TRUE AND (country_id IS NULL OR country_id = $2)))
+		 ORDER BY sort_order, id`, forUser, countryID)
 	if err != nil {
 		return nil, err
 	}
@@ -83,16 +86,17 @@ func (s *Store) UpsertPaymentMethod(ctx context.Context, m PaymentMethod) (Payme
 	}
 	return scanPaymentMethod(s.pool.QueryRow(ctx,
 		`INSERT INTO payment_methods (id, name, title, description, message, account_label, country_id,
-		                              min_diamonds, max_diamonds, status, sort_order)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		                              min_diamonds, max_diamonds, status, visible, listing_key, sort_order)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		 ON CONFLICT (id) DO UPDATE SET
 		   name = EXCLUDED.name, title = EXCLUDED.title, description = EXCLUDED.description,
 		   message = EXCLUDED.message, account_label = EXCLUDED.account_label, country_id = EXCLUDED.country_id,
 		   min_diamonds = EXCLUDED.min_diamonds, max_diamonds = EXCLUDED.max_diamonds,
-		   status = EXCLUDED.status, sort_order = EXCLUDED.sort_order, updated_at = now()
+		   status = EXCLUDED.status, visible = EXCLUDED.visible, listing_key = EXCLUDED.listing_key,
+		   sort_order = EXCLUDED.sort_order, updated_at = now()
 		 RETURNING `+paymentMethodCols,
 		m.ID, m.Name, m.Title, m.Description, m.Message, m.AccountLabel, country,
-		m.MinDiamonds, m.MaxDiamonds, m.Status, m.SortOrder))
+		m.MinDiamonds, m.MaxDiamonds, m.Status, m.Visible, m.ListingKey, m.SortOrder))
 }
 
 // DeletePaymentMethod removes a method nobody has asked through; one with
@@ -104,7 +108,7 @@ func (s *Store) DeletePaymentMethod(ctx context.Context, id int64) (deleted bool
 		return false, err
 	}
 	if used {
-		_, err = s.pool.Exec(ctx, `UPDATE payment_methods SET status = 0, updated_at = now() WHERE id = $1`, id)
+		_, err = s.pool.Exec(ctx, `UPDATE payment_methods SET status = 0, visible = FALSE, updated_at = now() WHERE id = $1`, id)
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `DELETE FROM payment_methods WHERE id = $1`, id)

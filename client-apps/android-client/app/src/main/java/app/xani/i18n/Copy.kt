@@ -305,6 +305,7 @@ class Copy(private val lang: String) {
         const val WithdrawOpenDay = "withdraw.open_day"
         const val WithdrawNoMethods = "withdraw.no_methods"
         const val WithdrawPickMethod = "withdraw.pick_method"
+        const val WithdrawMethodClosed = "withdraw.method_closed"
         const val WithdrawViaSeller = "withdraw.via_seller"
         const val WithdrawViaSellerSub = "withdraw.via_seller_sub"
         const val WithdrawViaTransferSub = "withdraw.via_transfer_sub"
@@ -2185,6 +2186,7 @@ private fun enA() = mapOf(
     Copy.WithdrawOpenDay to "Open on the {from} of each month",
     Copy.WithdrawNoMethods to "No payment methods are available in your country yet.",
     Copy.WithdrawPickMethod to "Choose how you want to be paid",
+    Copy.WithdrawMethodClosed to "Closed",
     Copy.WithdrawViaSeller to "Withdraw via a seller",
     Copy.WithdrawViaSellerSub to "Choose an allowed seller to pay you. Same diamond limits as official withdraw.",
     Copy.WithdrawViaTransferSub to "Send diamonds to another user. Same Transfer as in Wallet.",
@@ -4383,6 +4385,7 @@ private val Ar by lazy { mapOf(
     Copy.SellerPayrollOpen to "فتح",
     Copy.SellerPayrollTotal to "السحوبات",
     Copy.SellerPayrollCount to "{n} مقبولة",
+    Copy.WithdrawMethodClosed to "مغلق",
     Copy.WithdrawViaSeller to "سحب عبر بائع",
     Copy.WithdrawViaSellerSub to "اختر بائعاً مسموحاً ليدفع لك. نفس حدود الألماس للسحب الرسمي.",
     Copy.WithdrawViaTransferSub to "أرسل الألماس إلى مستخدم آخر. نفس التحويل الموجود في المحفظة.",
@@ -5153,6 +5156,7 @@ private val Bn by lazy { mapOf(
     Copy.SellerPayrollOpen to "খুলুন",
     Copy.SellerPayrollTotal to "উত্তোলন",
     Copy.SellerPayrollCount to "{n}টি অনুমোদিত",
+    Copy.WithdrawMethodClosed to "বন্ধ",
     Copy.WithdrawViaSeller to "সেলারের মাধ্যমে উত্তোলন",
     Copy.WithdrawViaSellerSub to "অনুমোদিত সেলার বেছে নিন। অফিসিয়াল উত্তোলনের একই ডায়মন্ড সীমা।",
     Copy.WithdrawViaTransferSub to "অন্য ব্যবহারকারীকে ডায়মন্ড পাঠান। ওয়ালেটের একই ট্রান্সফার।",
@@ -5924,6 +5928,7 @@ private val Fil by lazy { mapOf(
     Copy.SellerPayrollOpen to "Buksan",
     Copy.SellerPayrollTotal to "Mga withdraw",
     Copy.SellerPayrollCount to "{n} naaprubahan",
+    Copy.WithdrawMethodClosed to "Sarado",
     Copy.WithdrawViaSeller to "Withdraw sa seller",
     Copy.WithdrawViaSellerSub to "Pumili ng allowed seller na magbabayad sa iyo. Parehong diamond limits sa official withdraw.",
     Copy.WithdrawViaTransferSub to "Magpadala ng diamonds sa ibang user. Parehong Transfer sa Wallet.",

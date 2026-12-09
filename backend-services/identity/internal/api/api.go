@@ -896,6 +896,7 @@ func New(d Deps) http.Handler {
 	// country, approve / reject
 	get("/v1/admin/payment-methods", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethods)))
 	post("/v1/admin/payment-methods", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethodCreate)))
+	put("/v1/admin/payment-methods/upload", partLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethodUpload)))
 	patch("/v1/admin/payment-methods/{id}", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethodUpdate)))
 	del("/v1/admin/payment-methods/{id}", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethodDelete)))
 	get("/v1/admin/withdrawals/settings", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawSettingsGet)))

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { del, get, patch, post } from '../lib/api'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { del, get, patch, post, putBytes } from '../lib/api'
+import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
@@ -19,6 +20,9 @@ export type PaymentMethod = {
   min_diamonds: number
   max_diamonds: number
   status: number
+  visible: boolean
+  listing_key: string
+  listing_url?: string
   sort_order: number
   created_at: string
   updated_at: string
@@ -34,6 +38,8 @@ type Draft = {
   min_diamonds: string
   max_diamonds: string
   status: boolean
+  visible: boolean
+  listing_key: string
   sort_order: string
 }
 
@@ -47,6 +53,8 @@ const EMPTY: Draft = {
   min_diamonds: '0',
   max_diamonds: '0',
   status: true,
+  visible: true,
+  listing_key: '',
   sort_order: '0',
 }
 
@@ -71,6 +79,8 @@ function toDraft(m: PaymentMethod): Draft {
     min_diamonds: String(m.min_diamonds || 0),
     max_diamonds: String(m.max_diamonds || 0),
     status: m.status === 1,
+    visible: m.visible !== false,
+    listing_key: m.listing_key || '',
     sort_order: String(m.sort_order || 0),
   }
 }
@@ -96,6 +106,7 @@ export function useCountries(): Country[] {
  * the global withdrawal policy.
  */
 export function PaymentMethodsPage() {
+  const { mediaBase } = useAuth()
   const [items, setItems] = useState<PaymentMethod[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -129,7 +140,7 @@ export function PaymentMethodsPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="page-head">
         <h1>Payment methods</h1>
-        <p>How creators are paid for diamonds. A method shows in the app only for its country (or everywhere) and only while switched on.</p>
+        <p>How creators are paid for diamonds. Visible lists it in the app; Open lets users submit. Closed methods still show when visible, as disabled.</p>
       </div>
 
       {error ? <div className="err-banner">{error}</div> : null}
@@ -159,11 +170,39 @@ export function PaymentMethodsPage() {
                   onClick={() => setSelected(m.id)}
                   style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left' }}
                 >
+                  {m.listing_url || m.listing_key ? (
+                    <img
+                      src={m.listing_url || mediaUrl(mediaBase, m.listing_key)}
+                      alt=""
+                      style={{ width: 36, height: 36, objectFit: 'contain', borderRadius: 8, background: 'var(--surface-2, var(--line))', flexShrink: 0 }}
+                    />
+                  ) : (
+                    <span
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 8,
+                        background: 'var(--accent-soft, var(--line))',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 700,
+                        fontSize: 14,
+                        color: 'var(--accent)',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {m.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="role-row-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div className="role-row-title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
+                      <span className={`status-pill ${m.visible ? 'on' : 'off'}`} style={{ fontSize: 10 }}>
+                        {m.visible ? 'Visible' : 'Hidden'}
+                      </span>
                       <span className={`status-pill ${m.status === 1 ? 'on' : 'off'}`} style={{ fontSize: 10 }}>
-                        {m.status === 1 ? 'On' : 'Off'}
+                        {m.status === 1 ? 'Open' : 'Closed'}
                       </span>
                     </div>
                     <div className="role-row-meta">
@@ -222,8 +261,31 @@ function MethodEditor({
   const [deleting, setDeleting] = useState(false)
   const [err, setErr] = useState('')
   const [ok, setOk] = useState('')
+  const [uploading, setUploading] = useState(false)
+  const listingRef = useRef<HTMLInputElement>(null)
+  const { mediaBase } = useAuth()
+  const listingPreview = mediaUrl(mediaBase, draft.listing_key)
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }))
+
+  const onListingPick = async (file: File | null) => {
+    if (!file) return
+    const ext = file.name.includes('.') ? file.name.split('.').pop() : ''
+    setUploading(true)
+    setErr('')
+    const r = await putBytes<{ key: string; url?: string }>(
+      `/v1/admin/payment-methods/upload?ext=${encodeURIComponent((ext || '').toLowerCase())}`,
+      file,
+      file.type || 'application/octet-stream',
+    )
+    setUploading(false)
+    if (!r.ok) {
+      setErr(r.message)
+      return
+    }
+    set('listing_key', r.data.key)
+    setOk('Listing image uploaded. Save to keep it.')
+  }
 
   const body = () => ({
     name: draft.name.trim(),
@@ -235,6 +297,8 @@ function MethodEditor({
     min_diamonds: Math.max(0, Number(draft.min_diamonds) || 0),
     max_diamonds: Math.max(0, Number(draft.max_diamonds) || 0),
     status: draft.status ? 1 : 0,
+    visible: draft.visible,
+    listing_key: draft.listing_key,
     sort_order: Number(draft.sort_order) || 0,
   })
 
@@ -331,10 +395,48 @@ function MethodEditor({
           onChange={(e) => set('max_diamonds', e.target.value)}
         />
         <Field label="Sort order" type="number" value={draft.sort_order} onChange={(e) => set('sort_order', e.target.value)} />
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 26, cursor: 'pointer' }}>
-          <input type="checkbox" checked={draft.status} onChange={(e) => set('status', e.target.checked)} />
-          <span style={{ fontSize: 13, fontWeight: 600 }}>Switched on (visible in the app)</span>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 8, cursor: 'pointer' }}>
+          <input type="checkbox" checked={draft.visible} onChange={(e) => set('visible', e.target.checked)} style={{ marginTop: 3 }} />
+          <span>
+            <span style={{ display: 'block', fontSize: 13, fontWeight: 600 }}>Visible in the app</span>
+            <span className="muted" style={{ fontSize: 12 }}>Off hides it completely. On lists it even when closed.</span>
+          </span>
         </label>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 8, cursor: 'pointer' }}>
+          <input type="checkbox" checked={draft.status} onChange={(e) => set('status', e.target.checked)} style={{ marginTop: 3 }} />
+          <span>
+            <span style={{ display: 'block', fontSize: 13, fontWeight: 600 }}>Open (enabled)</span>
+            <span className="muted" style={{ fontSize: 12 }}>Off = closed: still shown when visible, but disabled. Users cannot submit.</span>
+          </span>
+        </label>
+      </div>
+      <div style={{ marginTop: 12, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Listing image</div>
+          <input
+            ref={listingRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
+            hidden
+            onChange={(e) => {
+              void onListingPick(e.target.files?.[0] || null)
+              e.target.value = ''
+            }}
+          />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Button type="button" size="sm" variant="secondary" loading={uploading} onClick={() => listingRef.current?.click()}>
+              Upload image
+            </Button>
+            {draft.listing_key ? (
+              <Button type="button" size="sm" variant="ghost" onClick={() => set('listing_key', '')}>
+                Remove
+              </Button>
+            ) : null}
+          </div>
+        </div>
+        {listingPreview ? (
+          <img src={listingPreview} alt="" style={{ width: 64, height: 64, objectFit: 'contain', borderRadius: 10, background: 'var(--surface-2, var(--line))' }} />
+        ) : null}
       </div>
       <div style={{ marginTop: 12, display: 'grid', gap: 12 }}>
         <TextArea

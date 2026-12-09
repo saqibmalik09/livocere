@@ -90,7 +90,7 @@ func withdrawWindowView(p withdrawPolicy) map[string]any {
 	return out
 }
 
-func withdrawMethodView(m store.PaymentMethod, p withdrawPolicy) map[string]any {
+func (h *handlers) withdrawMethodView(m store.PaymentMethod, p withdrawPolicy) map[string]any {
 	minD, maxD := p.MinDiamonds, p.MaxDiamonds
 	if m.MinDiamonds > 0 {
 		minD = m.MinDiamonds
@@ -102,6 +102,7 @@ func withdrawMethodView(m store.PaymentMethod, p withdrawPolicy) map[string]any 
 		"id": strconv.FormatInt(m.ID, 10), "name": m.Name, "title": m.Title, "description": m.Description,
 		"message": m.Message, "account_label": m.AccountLabel, "country_id": m.CountryID,
 		"min_diamonds": minD, "max_diamonds": maxD,
+		"enabled": m.Status == 1, "listing_url": h.mediaURL(m.ListingKey),
 	}
 }
 
@@ -112,7 +113,7 @@ func withdrawView(r store.WithdrawRequest) map[string]any {
 		"country_id": r.CountryID, "account_title": r.AccountTitle, "account_no": r.AccountNo,
 		"diamonds": r.Diamonds, "status": withdrawStatusName(r.Status), "note": r.Note,
 		"created_at_ms": r.CreatedAt.UnixMilli(),
-		"username": r.Username, "full_name": r.FullName, "avatar_url": r.AvatarURL,
+		"username":      r.Username, "full_name": r.FullName, "avatar_url": r.AvatarURL,
 	}
 	if r.DecidedAt != nil {
 		out["decided_at_ms"] = r.DecidedAt.UnixMilli()
@@ -173,7 +174,7 @@ func (h *handlers) myWithdrawHome(w http.ResponseWriter, r *http.Request, p prin
 	}
 	items := make([]map[string]any, 0, len(methods))
 	for _, m := range methods {
-		items = append(items, withdrawMethodView(m, pol))
+		items = append(items, h.withdrawMethodView(m, pol))
 	}
 	countryName := ""
 	if c, ok := h.svc.RefData().CountryByID(country); ok {
@@ -244,8 +245,12 @@ func (h *handlers) myWithdrawCreate(w http.ResponseWriter, r *http.Request, p pr
 		return
 	}
 	m, err := h.store.GetPaymentMethod(ctx, methodID)
-	if err != nil || m.Status != 1 {
+	if err != nil || !m.Visible {
 		httpx.WriteError(w, httpx.E(http.StatusNotFound, "method_unavailable", "That payment method is not available."))
+		return
+	}
+	if m.Status != 1 {
+		httpx.WriteError(w, httpx.E(http.StatusConflict, "method_closed", "This payment method is closed."))
 		return
 	}
 	country, err := h.store.UserCountry(ctx, p.UserID)
@@ -350,7 +355,22 @@ func (h *handlers) adminPaymentMethods(w http.ResponseWriter, r *http.Request, _
 		httpx.WriteError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"items": items})
+	out := make([]map[string]any, 0, len(items))
+	for _, m := range items {
+		out = append(out, h.paymentMethodAdminView(m))
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"items": out})
+}
+
+func (h *handlers) paymentMethodAdminView(m store.PaymentMethod) map[string]any {
+	return map[string]any{
+		"id": strconv.FormatInt(m.ID, 10), "name": m.Name, "title": m.Title, "description": m.Description,
+		"message": m.Message, "account_label": m.AccountLabel, "country_id": m.CountryID,
+		"min_diamonds": m.MinDiamonds, "max_diamonds": m.MaxDiamonds,
+		"status": m.Status, "visible": m.Visible, "listing_key": m.ListingKey,
+		"listing_url": h.mediaURL(m.ListingKey), "sort_order": m.SortOrder,
+		"created_at": m.CreatedAt, "updated_at": m.UpdatedAt,
+	}
 }
 
 type paymentMethodReq struct {
@@ -363,6 +383,8 @@ type paymentMethodReq struct {
 	MinDiamonds  int64  `json:"min_diamonds"`
 	MaxDiamonds  int64  `json:"max_diamonds"`
 	Status       int    `json:"status"`
+	Visible      bool   `json:"visible"`
+	ListingKey   string `json:"listing_key"`
 	SortOrder    int    `json:"sort_order"`
 }
 
@@ -373,6 +395,10 @@ func (req paymentMethodReq) into(id int64) (store.PaymentMethod, error) {
 	}
 	if len(req.Title) > 120 || len(req.Description) > 2000 || len(req.Message) > 2000 || len(req.AccountLabel) > 60 {
 		return store.PaymentMethod{}, httpx.E(http.StatusUnprocessableEntity, "too_long", "One of the fields is too long.")
+	}
+	key := strings.TrimSpace(req.ListingKey)
+	if len(key) > 240 {
+		return store.PaymentMethod{}, httpx.E(http.StatusUnprocessableEntity, "too_long", "Listing image key is too long.")
 	}
 	if req.MinDiamonds < 0 || req.MaxDiamonds < 0 || (req.MaxDiamonds > 0 && req.MinDiamonds > req.MaxDiamonds) {
 		return store.PaymentMethod{}, httpx.E(http.StatusUnprocessableEntity, "invalid_bounds", "Minimum must not exceed maximum.")
@@ -391,7 +417,8 @@ func (req paymentMethodReq) into(id int64) (store.PaymentMethod, error) {
 	return store.PaymentMethod{
 		ID: id, Name: name, Title: strings.TrimSpace(req.Title), Description: strings.TrimSpace(req.Description),
 		Message: strings.TrimSpace(req.Message), AccountLabel: label, CountryID: int16(req.CountryID),
-		MinDiamonds: req.MinDiamonds, MaxDiamonds: req.MaxDiamonds, Status: status, SortOrder: req.SortOrder,
+		MinDiamonds: req.MinDiamonds, MaxDiamonds: req.MaxDiamonds, Status: status,
+		Visible: req.Visible, ListingKey: key, SortOrder: req.SortOrder,
 	}, nil
 }
 
@@ -402,6 +429,7 @@ func (h *handlers) adminPaymentMethodCreate(w http.ResponseWriter, r *http.Reque
 	}
 	var req paymentMethodReq
 	req.Status = 1
+	req.Visible = true
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -422,7 +450,7 @@ func (h *handlers) adminPaymentMethodCreate(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, "Payment method created.", out)
+	httpx.WriteJSON(w, http.StatusCreated, "Payment method created.", h.paymentMethodAdminView(out))
 }
 
 func (h *handlers) adminPaymentMethodUpdate(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -440,7 +468,8 @@ func (h *handlers) adminPaymentMethodUpdate(w http.ResponseWriter, r *http.Reque
 	req := paymentMethodReq{
 		Name: cur.Name, Title: cur.Title, Description: cur.Description, Message: cur.Message,
 		AccountLabel: cur.AccountLabel, CountryID: int(cur.CountryID), MinDiamonds: cur.MinDiamonds,
-		MaxDiamonds: cur.MaxDiamonds, Status: int(cur.Status), SortOrder: cur.SortOrder,
+		MaxDiamonds: cur.MaxDiamonds, Status: int(cur.Status), Visible: cur.Visible,
+		ListingKey: cur.ListingKey, SortOrder: cur.SortOrder,
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -462,7 +491,32 @@ func (h *handlers) adminPaymentMethodUpdate(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, "Saved.", out)
+	httpx.WriteJSON(w, http.StatusOK, "Saved.", h.paymentMethodAdminView(out))
+}
+
+// adminPaymentMethodUpload: PUT /v1/admin/payment-methods/upload?ext= — listing image.
+func (h *handlers) adminPaymentMethodUpload(w http.ResponseWriter, r *http.Request, _ principal) {
+	if h.gifts == nil || h.ids == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "storage_unavailable",
+			"File storage is not available on this server."))
+		return
+	}
+	mime := r.Header.Get("Content-Type")
+	ext := r.URL.Query().Get("ext")
+	body := http.MaxBytesReader(w, r.Body, h.gifts.MaxBytes()+1024)
+	defer body.Close()
+	key, outMime, err := h.gifts.PutPrefixed(r.Context(), "pm", h.ids(), "listing", mime, ext, body)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if !strings.HasPrefix(outMime, "image/") {
+		_ = h.gifts.Drop(r.Context(), key)
+		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
+			"The listing image must be JPEG, PNG, WebP, GIF or SVG."))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Uploaded.", map[string]any{"key": key, "mime": outMime, "url": h.mediaURL(key)})
 }
 
 func (h *handlers) adminPaymentMethodDelete(w http.ResponseWriter, r *http.Request, _ principal) {

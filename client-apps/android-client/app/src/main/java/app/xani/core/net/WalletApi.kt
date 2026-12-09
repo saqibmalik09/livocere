@@ -258,6 +258,8 @@ data class PaymentMethodData(
     val accountLabel: String,
     val minDiamonds: Long,
     val maxDiamonds: Long,
+    val listingUrl: String,
+    val enabled: Boolean,
 ) {
     companion object {
         fun from(json: JSONObject) = PaymentMethodData(
@@ -265,6 +267,7 @@ data class PaymentMethodData(
             description = json.str("description"), message = json.str("message"),
             accountLabel = json.str("account_label").ifEmpty { "Account number" },
             minDiamonds = json.long("min_diamonds"), maxDiamonds = json.long("max_diamonds"),
+            listingUrl = json.str("listing_url"), enabled = json.bool("enabled", true),
         )
     }
 }
