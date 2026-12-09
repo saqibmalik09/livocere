@@ -105,4 +105,8 @@ func TestMatchReasonText(t *testing.T) {
 	if got != "Counted as a win." {
 		t.Fatalf("counted: %q", got)
 	}
+	got = matchReasonText(store.PkWin{Result: ResultWin, SkipReason: SkipNotRandom}, 300)
+	if got != "Friend PK — only Random PK counts toward ranking." {
+		t.Fatalf("friend: %q", got)
+	}
 }

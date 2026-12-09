@@ -24,6 +24,8 @@ const (
 	SkipDraw         = "draw"
 	SkipLoss         = "loss"
 	SkipGiftMin      = "gift_min"
+	SkipNotRandom    = "not_random"
+	SkipDisabled     = "disabled"
 	EndStopped       = "stopped"
 	EndHostLeft      = "host_left"
 )
@@ -37,7 +39,7 @@ const (
 // pkrank — only main.go wires the two together, so the dependency is
 // one-directional.
 func (s *Service) PkFinished(parent context.Context, o broadcast.PkOutcome) {
-	if s == nil || !s.Enabled() {
+	if s == nil {
 		return
 	}
 	// Decouple from the caller's deadline: broadcast is holding a short
@@ -51,15 +53,12 @@ func (s *Service) PkFinished(parent context.Context, o broadcast.PkOutcome) {
 	}()
 }
 
-// record writes BOTH sides of a Random PK into the match log, then advances
-// the winner's streak only when the fight was a full-duration eligible win.
-// Friend PK is ignored. Every other finish — End PK, opponent left, draw,
-// loss, gift-gate miss — is stored with a skip_reason so the profile and
-// admin console can say why it did not count.
+// record writes BOTH sides of every finished PK into the match log, then
+// advances the winner's streak only when the fight was a full-duration
+// eligible Random PK win. Friend PK, End PK, opponent left, draw, loss and
+// gift-gate miss are stored with a skip_reason so Hosts in progress and the
+// profile can show why a match did not count.
 func (s *Service) record(ctx context.Context, o broadcast.PkOutcome) error {
-	if !o.Random {
-		return nil
-	}
 	elapsed := o.ElapsedSec
 	if elapsed <= 0 && !o.StartedAt.IsZero() && !o.EndedAt.IsZero() {
 		elapsed = int(o.EndedAt.Sub(o.StartedAt) / time.Second)
@@ -78,9 +77,9 @@ func (s *Service) record(ctx context.Context, o broadcast.PkOutcome) error {
 		return err
 	}
 
-	// A cancelled / too-short fight is not a loss, so it must not break
-	// the daily streak. Only a full-duration defeat does.
-	if full {
+	// A cancelled / too-short / friend fight is not a ranked loss, so it
+	// must not break the daily streak. Only a full-duration Random defeat does.
+	if o.Random && full {
 		switch o.Winner {
 		case 1:
 			if o.RightHost != 0 {
@@ -151,10 +150,18 @@ func (s *Service) recordHost(ctx context.Context, o broadcast.PkOutcome, left bo
 
 	won := (o.Winner == 1 && left) || (o.Winner == 2 && !left)
 	var gate *store.PkRankLevel
-	if full && won {
+	if o.Random && full && won {
 		gate = nextStageGate(ladder, cur.LifetimeWins)
 	}
 	cl := classifySide(full, o.EndReason, o.Winner, left, win.ReceivedDiamonds, win.SentCoins, gate)
+	if !o.Random {
+		cl.counted = false
+		cl.skip = SkipNotRandom
+		cl.needRecv, cl.needSent = 0, 0
+	} else if cl.counted && !s.Enabled() {
+		cl.counted = false
+		cl.skip = SkipDisabled
+	}
 	win.Result = cl.result
 	win.Counted = cl.counted
 	win.SkipReason = cl.skip
@@ -256,6 +263,10 @@ func matchReasonText(w store.PkWin, configuredDur int) string {
 		return "Draw — only a win counts."
 	case SkipLoss:
 		return "Loss — only a win counts."
+	case SkipNotRandom:
+		return "Friend PK — only Random PK counts toward ranking."
+	case SkipDisabled:
+		return "PK ranking is turned off — match recorded, not counted."
 	case SkipGiftMin:
 		parts := make([]string, 0, 2)
 		if w.GateNeedReceived > 0 {

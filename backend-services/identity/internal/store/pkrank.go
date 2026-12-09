@@ -533,36 +533,49 @@ type PkStreakQuery struct {
 	AfterUserID int64
 	MinWins     int
 	Limit       int
+	// Q matches username or display name. Empty = everyone who has a
+	// ranking row or any recorded PK (Random or Friend).
+	Q string
 }
 
-// ListPkStreaks pages hosts by lifetime wins, biggest first, with the open
-// (claimable) reward value per row. One query, no per-row lookup.
+// ListPkStreaks pages hosts who have a ranking row OR any recorded PK,
+// biggest cycle wins first, with the open (claimable) reward value per row.
 func (s *Store) ListPkStreaks(ctx context.Context, q PkStreakQuery) ([]PkStreakRow, error) {
 	if q.Limit <= 0 || q.Limit > 200 {
-		q.Limit = 50
+		q.Limit = 200
 	}
-	args := []any{q.MinWins, q.Limit}
+	args := []any{q.MinWins, q.Limit, q.Q}
 	keyset := ""
 	if q.AfterUserID > 0 || q.AfterWins > 0 {
 		args = append(args, q.AfterWins, q.AfterUserID)
-		keyset = ` AND (g.lifetime_wins, g.user_id) < ($3, $4)`
+		keyset = ` AND (coalesce(g.lifetime_wins, 0), h.user_id) < ($4, $5)`
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT g.user_id, g.streak_days, g.best_streak_days, g.last_win_day,
-		        g.monthly_month, g.monthly_wins, g.lifetime_wins, g.cycle_no,
-		        g.level_id, g.level_no, g.level_reached_at, g.rewards_total,
-		        g.updated_at,
+		`SELECT coalesce(g.user_id, h.user_id), coalesce(g.streak_days, 0),
+		        coalesce(g.best_streak_days, 0), g.last_win_day,
+		        g.monthly_month, coalesce(g.monthly_wins, 0),
+		        coalesce(g.lifetime_wins, 0), coalesce(g.cycle_no, 0),
+		        coalesce(g.level_id, 0), coalesce(g.level_no, 0),
+		        g.level_reached_at, coalesce(g.rewards_total, 0),
+		        coalesce(g.updated_at, now()),
 		        u.username, coalesce(p.full_name, ''), coalesce(p.avatar_url, ''),
 		        coalesce(c.open, 0)
-		 FROM pk_streaks g
-		 JOIN users u ON u.id = g.user_id
-		 LEFT JOIN profiles p ON p.user_id = g.user_id
+		 FROM (
+		     SELECT user_id FROM pk_streaks
+		     UNION
+		     SELECT user_id FROM pk_wins
+		 ) h
+		 JOIN users u ON u.id = h.user_id
+		 LEFT JOIN pk_streaks g ON g.user_id = h.user_id
+		 LEFT JOIN profiles p ON p.user_id = h.user_id
 		 LEFT JOIN LATERAL (
 		     SELECT sum(r.amount) AS open FROM pk_rank_rewards r
-		      WHERE r.user_id = g.user_id AND r.status = 'claimable'
+		      WHERE r.user_id = h.user_id AND r.status = 'claimable'
 		 ) c ON TRUE
-		 WHERE g.lifetime_wins >= $1`+keyset+`
-		 ORDER BY g.lifetime_wins DESC, g.user_id
+		 WHERE coalesce(g.lifetime_wins, 0) >= $1
+		   AND ($3 = '' OR u.username ILIKE '%' || $3 || '%'
+		        OR coalesce(p.full_name, '') ILIKE '%' || $3 || '%')`+keyset+`
+		 ORDER BY coalesce(g.lifetime_wins, 0) DESC, h.user_id
 		 LIMIT $2`, args...)
 	if err != nil {
 		return nil, err

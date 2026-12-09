@@ -528,6 +528,7 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
   const [rows, setRows] = useState<ProgressRow[]>([])
   const [page, setPage] = useState<ProgressPage | null>(null)
   const [minWins, setMinWins] = useState('')
+  const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [open, setOpen] = useState('')
@@ -537,8 +538,9 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
   const fetchPage = useCallback(
     async (cursor: { wins?: number; user?: string }) => {
       setLoading(true)
-      const q = new URLSearchParams({ limit: '50' })
+      const q = new URLSearchParams({ limit: '200' })
       if (minWins) q.set('min_wins', String(Math.max(0, Math.floor(Number(minWins) || 0))))
+      if (search.trim()) q.set('q', search.trim())
       if (cursor.wins !== undefined) q.set('after_wins', String(cursor.wins))
       if (cursor.user) q.set('after_user', cursor.user)
       const r = await get<ProgressPage>(`/v1/admin/pk-rank/progress?${q.toString()}`)
@@ -551,7 +553,7 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
       setPage(r.data)
       setRows((old) => (cursor.user ? [...old, ...(r.data.rows || [])] : r.data.rows || []))
     },
-    [minWins],
+    [minWins, search],
   )
 
   useEffect(() => {
@@ -587,6 +589,12 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0, flex: 1 }}>Hosts in progress</h2>
         <Field
+          label="Search host"
+          placeholder="username or name"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <Field
           label="Minimum cycle wins"
           type="number"
           min={0}
@@ -595,10 +603,8 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
         />
       </div>
       <p className="muted" style={{ fontSize: 12 }}>
-        Most wins in the current day (or cycle) first. Stage and distance to the next stage are calculated against the
-        stages above as they stand right now, so a threshold change shows here immediately. Hosts who played a Random
-        PK appear even with 0 counted wins — open a row to see every finish (win, loss, draw, cancelled) and why it
-        did or did not count.
+        Anyone who finished a PK is listed, including 0 counted wins. Search by username if the table is long. Open a
+        row to see every finish (win, loss, draw, cancelled, Friend PK) and why it did or did not count toward today.
       </p>
       {error ? <div className="err-banner">{error}</div> : null}
       {loading && rows.length === 0 ? (
@@ -607,7 +613,9 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
         <p className="muted">
           {levels.length === 0
             ? 'Create a stage first — then hosts who win Random PKs appear here.'
-            : 'No host has a recorded Random PK yet.'}
+            : search.trim()
+              ? 'No host matches that search.'
+              : 'No host has a recorded PK yet. Finish a Random or Friend PK after deploy and they appear here.'}
         </p>
       ) : (
         <table className="data-table" style={{ width: '100%' }}>

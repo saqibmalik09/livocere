@@ -293,10 +293,11 @@ func (h *handlers) adminPkRankProgress(w http.ResponseWriter, r *http.Request, p
 	afterUser, _ := strconv.ParseInt(q.Get("after_user"), 10, 64)
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > 200 {
-		limit = 50
+		limit = 200
 	}
 	page, err := h.pkrank.Progress(r.Context(), store.PkStreakQuery{
 		MinWins: minWins, AfterWins: afterWins, AfterUserID: afterUser, Limit: limit,
+		Q: strings.TrimSpace(q.Get("q")),
 	})
 	if err != nil {
 		httpx.WriteError(w, err)
