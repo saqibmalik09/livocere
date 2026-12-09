@@ -449,12 +449,17 @@ func (s *Service) drawRandomReward(ctx context.Context, rs *ruleSet, rr Resolved
 		if bps <= 0 {
 			return 0, nil, nil
 		}
-		drawnValue := clampWinValue(plan.Value, int64(bps), plan.PlatformValue, int64(rr.PlatformGuardBps))
-		if drawnValue <= 0 {
+		var cand int64
+		if rr.HouseFunded {
+			cand = c.Coins * int64(bps) / 10_000
+		} else {
+			drawnValue := clampWinValue(plan.Value, int64(bps), plan.PlatformValue, int64(rr.PlatformGuardBps))
+			cand = valueToCoins(drawnValue, rs.conv)
+		}
+		if cand <= 0 {
 			return 0, nil, nil
 		}
-		cand := valueToCoins(drawnValue, rs.conv)
-		if rr.PerUserDayCoins > 0 && cand > 0 {
+		if rr.PerUserDayCoins > 0 {
 			won, err := s.st.RandomRewardDayCoins(ctx, in.SenderID, c.Day)
 			if err != nil {
 				return 0, nil, err
@@ -474,17 +479,22 @@ func (s *Service) drawRandomReward(ctx context.Context, rs *ruleSet, rr Resolved
 		return 0, nil, err
 	}
 	poolCoins := valueToCoins(plan.PlatformValue, rs.conv)
+	drawnCoins := valueToCoins(plan.Value*int64(bps)/10_000, rs.conv)
+	if rr.HouseFunded {
+		drawnCoins = c.Coins * int64(bps) / 10_000
+	}
 	d := planBandDraw(BandInput{
 		Band:            RunningBand{Sent: w.Sent, Pool: w.Pool, Won: w.Won, TodayWon: w.TodayWon, Bank: w.Bank, Gifts: w.Gifts},
 		SentCoins:       c.Coins,
 		PoolCoins:       poolCoins,
-		DrawnCoins:      valueToCoins(plan.Value*int64(bps)/10_000, rs.conv),
+		DrawnCoins:      drawnCoins,
 		MaxReturnBps:    rr.MaxReturnBps,
 		MaxLossBps:      rr.MaxLossBps,
 		GuardBps:        rr.PlatformGuardBps,
 		PerUserDayCoins: rr.PerUserDayCoins,
 		AccumCoins:      rr.AccumulateMinCoins,
 		AccumGifts:      rr.AccumulateMinGifts,
+		HouseFunded:     rr.HouseFunded,
 	})
 	return d.Release, &gstore.RandomRewardDayUpsert{
 		UserID: in.SenderID, Day: c.Day, Coins: d.Release,
@@ -857,17 +867,17 @@ func (s *Service) ExplainGift(ctx context.Context, giftID int64) (Explain, error
 
 // Simulation is a dry run of a gift: the decision and the money, no writes.
 type Simulation struct {
-	State        LeafState           `json:"state"`
-	Value        int64               `json:"value"`
-	Receiver     int64               `json:"receiver_diamonds"`
-	Platform     int64               `json:"platform_diamonds"`
-	Shares       int64               `json:"share_diamonds"`
-	Cashback     int64               `json:"cashback_coins"`
-	Rows         []gstore.Allocation   `json:"rows"`
-	Eligibility  ResolvedEligibility   `json:"eligibility"`
-	Distribution ResolvedDistribution  `json:"distribution"`
-	RandomReward ResolvedRandomReward  `json:"random_reward"`
-	Chain        []ChainNode           `json:"chain"`
+	State        LeafState            `json:"state"`
+	Value        int64                `json:"value"`
+	Receiver     int64                `json:"receiver_diamonds"`
+	Platform     int64                `json:"platform_diamonds"`
+	Shares       int64                `json:"share_diamonds"`
+	Cashback     int64                `json:"cashback_coins"`
+	Rows         []gstore.Allocation  `json:"rows"`
+	Eligibility  ResolvedEligibility  `json:"eligibility"`
+	Distribution ResolvedDistribution `json:"distribution"`
+	RandomReward ResolvedRandomReward `json:"random_reward"`
+	Chain        []ChainNode          `json:"chain"`
 }
 
 // Simulate runs the engine for a hypothetical gift. Optional body overrides

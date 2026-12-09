@@ -57,6 +57,10 @@ const (
 	KeyGiftSendGiftKey     = "live.gift_send_gift_key"
 	KeyGiftSendReceiverKey = "live.gift_send_receiver_key"
 	KeyGiftSendSenderKey   = "live.gift_send_sender_key"
+	// Lucky-win sound played to the room when a random-reward draw pays.
+	// Off or missing keeps the gift silent aside from the gift's own sound.
+	KeyLuckyWinSoundKey    = "live.lucky_win_sound_key"
+	KeyLuckyWinSoundActive = "live.lucky_win_sound_active"
 	// CSV of role ids that may leave a live they created without closing it.
 	KeyKeepOpenRoleIDs = "live.keep_open_role_ids"
 	// JSON {roleId: seconds}. 0 or omitted = the room stays until End.

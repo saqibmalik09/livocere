@@ -115,6 +115,12 @@ data class LiveGiftEvent(
     val receiverLiveCoins: Long = 0L,
     /** Coins the sender got back on this gift, when a rule pays cashback. */
     val cashbackCoins: Long = 0L,
+    /** Coins the random-reward (lucky) draw paid the sender; 0 when they did not win. */
+    val randomWinCoins: Long = 0L,
+    /** Styled lucky-win toast frame; empty keeps the plain gift banner. */
+    val randomWinBanner: String = "",
+    /** Dashboard lucky-win sound; empty keeps the gift's own audio only. */
+    val randomWinSoundUrl: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LiveGiftEvent(
@@ -134,6 +140,9 @@ data class LiveGiftEvent(
             receiverTodayDiamonds = json.long("receiver_today_diamonds"),
             receiverLiveCoins = json.long("receiver_live_coins"),
             cashbackCoins = json.long("cashback_coins"),
+            randomWinCoins = json.long("random_win_coins"),
+            randomWinBanner = json.str("random_win_banner"),
+            randomWinSoundUrl = json.str("random_win_sound"),
         )
     }
 }

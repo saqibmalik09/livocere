@@ -143,6 +143,9 @@ func (s *Service) sendEngineMulti(ctx context.Context, r *room, roomID, sender i
 		if out.Gift.RandomWinBanner == "" {
 			out.Gift.RandomWinBanner = res.Gift.RandomWinBanner
 		}
+		if out.Gift.RandomWinSound == "" {
+			out.Gift.RandomWinSound = res.Gift.RandomWinSound
+		}
 		out.Gift.RoomCoins = res.Gift.RoomCoins
 		out.Gift.RoomDiamonds = res.Gift.RoomDiamonds
 		out.Gift.Receivers = append(out.Gift.Receivers, res.Gift.Receiver)

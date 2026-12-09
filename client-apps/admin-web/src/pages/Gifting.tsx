@@ -518,7 +518,7 @@ function PolicyNew() {
           {kind === 'eligibility'
             ? 'Decide who may send which gift to whom, and when. Anything you do not set is inherited.'
             : kind === 'random_reward'
-              ? 'Weighted lucky draw on gifts in this scope. A win pays coins back to the sender from the platform share.'
+              ? 'Weighted lucky draw on gifts in this scope. A win pays coins back to the sender. Turn on house-funded and raise the tier bps (10000 = 1×, 4000000 = 400×) to pay a large backup.'
               : 'Decide how the value of a gift is shared between the receiver, the platform, cashback and uplines.'}
         </p>
       </div>

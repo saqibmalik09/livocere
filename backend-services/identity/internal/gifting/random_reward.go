@@ -109,6 +109,10 @@ type BandInput struct {
 	PerUserDayCoins int64
 	AccumCoins      int64
 	AccumGifts      int
+	// HouseFunded skips the pool funding clamp: the draw (and any loss-floor
+	// top-up) is paid from the platform rather than this sender's leftover
+	// share. Max return, max loss and the day cap still apply.
+	HouseFunded bool
 }
 
 // planBandDraw is clampWinValue widened from one gift to a window: the same
@@ -149,8 +153,10 @@ func planBandDraw(in BandInput) BandDraw {
 	if in.PerUserDayCoins > 0 {
 		cand = clampDayCap(cand, in.Band.TodayWon+in.Band.Bank, in.PerUserDayCoins)
 	}
-	if avail := pool - sent*int64(in.GuardBps)/10_000 - owed; cand > avail {
-		cand = avail
+	if !in.HouseFunded {
+		if avail := pool - sent*int64(in.GuardBps)/10_000 - owed; cand > avail {
+			cand = avail
+		}
 	}
 	if cand < 0 {
 		cand = 0

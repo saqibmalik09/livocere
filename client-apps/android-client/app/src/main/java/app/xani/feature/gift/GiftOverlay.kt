@@ -114,7 +114,15 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         if (ev.gift.id == 0L) return
         // The sender's own echo: the optimistic frame already played.
         if (ev.clientId.isNotEmpty()) {
-            if (!seenClientIds.add(ev.clientId)) return
+            if (!seenClientIds.add(ev.clientId)) {
+                // Draw result lands on the ack: play the win clip even though
+                // the animation already ran from the optimistic send.
+                if (ev.randomWinCoins > 0L && ev.randomWinSoundUrl.isNotEmpty()) {
+                    GiftSound.prefetch(ev.randomWinSoundUrl)
+                    GiftSound.playWin(ev.randomWinSoundUrl)
+                }
+                return
+            }
             if (seenClientIds.size > 256) {
                 val it = seenClientIds.iterator(); it.next(); it.remove()
             }
@@ -124,6 +132,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         if (ev.gift.isLottie) LottieLoader.prefetch(giftImageUrl(ev.gift.animationUrl))
         if (ev.gift.isAnimatedImage) app.xani.core.media.AssetCache.prefetch(giftImageUrl(ev.gift.animationUrl))
         if (ev.gift.soundUrl.isNotEmpty()) GiftSound.prefetch(ev.gift.soundUrl)
+        if (ev.randomWinSoundUrl.isNotEmpty()) GiftSound.prefetch(ev.randomWinSoundUrl)
         banner(ev)
         enqueue(ev)
     }
@@ -222,6 +231,10 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
             gift.soundUrl.isNotEmpty() -> GiftSound.play(gift.soundUrl, hold)
             movie?.audio != null -> GiftSound.playBytes(movie.audio, hold)
         }
+        // Lucky-win sound is a second clip so it does not cancel the gift's own audio.
+        if (ev.randomWinCoins > 0L && ev.randomWinSoundUrl.isNotEmpty()) {
+            GiftSound.playWin(ev.randomWinSoundUrl)
+        }
         if (movie != null) {
             val loops = if (movie.durationMs <= 0L) 1 else ((hold + movie.durationMs / 2) / movie.durationMs).toInt().coerceAtLeast(1)
             withTimeoutOrNull(hold + 800) { player.play(movie, loops) }
@@ -259,6 +272,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         player.stop()
         playing = null
         GiftSound.stop()
+        GiftSound.stopWin()
     }
 
     private companion object {

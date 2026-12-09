@@ -27,6 +27,10 @@ internal object GiftSound {
     private var current: Job? = null
     private var generation = 0
     private var embedScratch: File? = null
+    private var winPlayer: MediaPlayer? = null
+    private var winJob: Job? = null
+    private var winGeneration = 0
+    private const val WIN_MAX_MS = 8_400L
 
     @Volatile
     var muted: Boolean = false
@@ -41,6 +45,29 @@ internal object GiftSound {
         if (url.isEmpty() || muted) return
         val file = AssetCache.cached(url) ?: run { AssetCache.prefetch(url); return }
         start(file, maxMs)
+    }
+
+    /**
+     * Lucky-win clip from Settings. A second player so it can overlap the
+     * gift's own sound instead of replacing it.
+     */
+    fun playWin(rawUrl: String) {
+        val url = giftImageUrl(rawUrl)
+        if (url.isEmpty() || muted) return
+        val file = AssetCache.cached(url) ?: run { AssetCache.prefetch(url); return }
+        winJob?.cancel()
+        val gen = ++winGeneration
+        winJob = scope.launch {
+            val p = winPlayer ?: newPlayer().also { winPlayer = it }
+            runFeature(Unit) { p.reset() }
+            val ok = withContext(Dispatchers.IO) { prepare(p, file) }
+            if (!ok || gen != winGeneration) return@launch
+            runFeature(Unit) { p.start() }
+        }
+        scope.launch {
+            kotlinx.coroutines.delay(WIN_MAX_MS)
+            if (gen == winGeneration) stopWin()
+        }
     }
 
     /**
@@ -102,11 +129,23 @@ internal object GiftSound {
         runFeature(Unit) { p.reset() }
     }
 
+    fun stopWin() {
+        winJob?.cancel()
+        winJob = null
+        winGeneration++
+        val p = winPlayer ?: return
+        runFeature(Unit) { if (p.isPlaying) p.stop() }
+        runFeature(Unit) { p.reset() }
+    }
+
     /** Free the decoder when leaving the room; the next gift re-creates it. */
     fun release() {
         stop()
+        stopWin()
         runFeature(Unit) { player?.release() }
         player = null
+        runFeature(Unit) { winPlayer?.release() }
+        winPlayer = null
     }
 
     private fun newPlayer(): MediaPlayer = MediaPlayer().apply {

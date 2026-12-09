@@ -99,6 +99,7 @@ export type RandomRewardBody = {
   max_loss_bps?: number
   accumulate_min_coins?: number
   accumulate_min_gifts?: number
+  house_funded?: boolean
 }
 
 export type Policy = {

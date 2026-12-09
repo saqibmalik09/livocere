@@ -78,6 +78,10 @@ const (
 	KeyGiftSendGiftKey      = "live.gift_send_gift_key"
 	KeyGiftSendReceiverKey  = "live.gift_send_receiver_key"
 	KeyGiftSendSenderKey    = "live.gift_send_sender_key"
+	// Lucky-win sound (same strings as settings.Key*). Empty / inactive
+	// means the room keeps whatever the gift itself plays.
+	KeyLuckyWinSoundKey    = "live.lucky_win_sound_key"
+	KeyLuckyWinSoundActive = "live.lucky_win_sound_active"
 
 	defaultReceiverBps = 9_000
 	platformIDTTL      = 5 * time.Minute
@@ -151,6 +155,11 @@ type GiftEvent struct {
 	// for this win (empty → clients keep the plain strip). Same image for
 	// every device in the room; omitted when the policy has no active banner.
 	RandomWinBanner string `json:"random_win_banner,omitempty"`
+	// RandomWinSound is the absolute URL of the dashboard's lucky-win
+	// sound. Omitted when Settings has no file, when it is not active, or
+	// on every gift that did not win. Clients that do not know this field
+	// keep the gift's own sound they always had.
+	RandomWinSound string `json:"random_win_sound,omitempty"`
 	// GiftSendBanner is the absolute URL of the dashboard's normal-gift room
 	// strip (an SVGA the device composites three pictures into). Omitted when
 	// no frame is configured, when it is not active, and on every gift that
@@ -803,6 +812,7 @@ func (s *Service) publishGift(r *room, ev *GiftEvent) {
 		return
 	}
 	s.attachGiftBanner(ev)
+	s.attachLuckyWinSound(ev)
 	s.hub.PublishRoom(r.id, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: *ev})
 	s.giftChatLine(r, *ev)
 
@@ -858,6 +868,19 @@ func (s *Service) attachGiftBanner(ev *GiftEvent) {
 	ev.GiftSendGiftKey = strings.TrimSpace(s.policy.String(KeyGiftSendGiftKey, ""))
 	ev.GiftSendReceiverKey = strings.TrimSpace(s.policy.String(KeyGiftSendReceiverKey, ""))
 	ev.GiftSendSenderKey = strings.TrimSpace(s.policy.String(KeyGiftSendSenderKey, ""))
+}
+
+// attachLuckyWinSound puts the dashboard's lucky-win audio on a frame that
+// actually paid a random-reward win. Off, missing, or a gift that did not
+// win leaves RandomWinSound empty so old apps and non-wins stay silent.
+func (s *Service) attachLuckyWinSound(ev *GiftEvent) {
+	if ev == nil || ev.RandomWinCoins <= 0 || s.policy == nil {
+		return
+	}
+	if !s.policy.Bool(KeyLuckyWinSoundActive, false) {
+		return
+	}
+	ev.RandomWinSound = s.mediaURL(s.policy.String(KeyLuckyWinSoundKey, ""))
 }
 
 // giftChatLine announces one gift on the room's chat stream. Text is the gift

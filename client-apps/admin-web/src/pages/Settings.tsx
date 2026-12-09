@@ -91,6 +91,9 @@ type Branding = {
   gift_send_gift_key?: string
   gift_send_receiver_key?: string
   gift_send_sender_key?: string
+  /** Lucky-win sound played in the room when a random-reward draw pays. */
+  lucky_win_sound_key?: string
+  lucky_win_sound_active?: boolean
   referral_code_length: number
   max_accounts_per_device: number
   username_change_days: number
@@ -279,6 +282,9 @@ function SettingsBranding() {
   const [giftSendReceiverSlot, setGiftSendReceiverSlot] = useState('')
   const [giftSendSenderSlot, setGiftSendSenderSlot] = useState('')
   const [giftSendSprites, setGiftSendSprites] = useState<SvgaSpriteKey[]>([])
+  const [luckyWinSoundKey, setLuckyWinSoundKey] = useState('')
+  const [luckyWinSoundActive, setLuckyWinSoundActive] = useState(false)
+  const [luckyWinSoundBusy, setLuckyWinSoundBusy] = useState(false)
   const [androidPackage, setAndroidPackage] = useState('')
   const [androidCerts, setAndroidCerts] = useState('')
   const [appLinkScheme, setAppLinkScheme] = useState('')
@@ -288,6 +294,7 @@ function SettingsBranding() {
   const welcomeRef = useRef<HTMLInputElement>(null)
   const gameWinRef = useRef<HTMLInputElement>(null)
   const giftSendRef = useRef<HTMLInputElement>(null)
+  const luckyWinSoundRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     const r = await get<Branding>('/v1/admin/settings')
@@ -315,6 +322,8 @@ function SettingsBranding() {
     setGiftSendGiftSlot(r.data.gift_send_gift_key || '')
     setGiftSendReceiverSlot(r.data.gift_send_receiver_key || '')
     setGiftSendSenderSlot(r.data.gift_send_sender_key || '')
+    setLuckyWinSoundKey(r.data.lucky_win_sound_key || '')
+    setLuckyWinSoundActive(!!r.data.lucky_win_sound_active)
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
     setAppLinkScheme(r.data.app_link_scheme || '')
@@ -566,6 +575,58 @@ function SettingsBranding() {
     }
     setGiftSendActive(!!r.data.gift_send_banner_active)
     setOk(on ? 'Gift strip is active.' : 'Gift strip turned off — the plain gift banner only.')
+  }
+
+  const uploadLuckyWinSound = async (file: File | null) => {
+    if (!file) return
+    setLuckyWinSoundBusy(true)
+    setError('')
+    setOk('')
+    const ext = file.name.includes('.') ? file.name.split('.').pop() : ''
+    const r = await putBytes<Branding & { key: string }>(
+      `/v1/admin/settings/branding/upload?kind=luckywin&ext=${encodeURIComponent(ext || '')}`,
+      file,
+      file.type || 'application/octet-stream',
+    )
+    setLuckyWinSoundBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setLuckyWinSoundKey(r.data.key || r.data.lucky_win_sound_key || '')
+    setLuckyWinSoundActive(!!r.data.lucky_win_sound_active)
+    await refreshConfig()
+    setOk('Lucky win sound updated.')
+  }
+
+  const clearLuckyWinSound = async () => {
+    setLuckyWinSoundBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', { lucky_win_sound_key: '' })
+    setLuckyWinSoundBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setLuckyWinSoundKey('')
+    setLuckyWinSoundActive(false)
+    await refreshConfig()
+    setOk('Lucky win sound cleared.')
+  }
+
+  const saveLuckyWinSoundActive = async (on: boolean) => {
+    setLuckyWinSoundBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', { lucky_win_sound_active: on })
+    setLuckyWinSoundBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setLuckyWinSoundActive(!!r.data.lucky_win_sound_active)
+    setOk(on ? 'Lucky win sound is on.' : 'Lucky win sound turned off.')
   }
 
   const saveGiftSendSlot = async (patch: {
@@ -940,6 +1001,52 @@ function SettingsBranding() {
             onSender={(k) => void saveGiftSendSlot({ gift_send_sender_key: k })}
           />
         ) : null}
+      </section>
+
+      <section className="settings-card settings-card-wide" style={{ marginTop: 16 }}>
+        <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Lucky win sound</h2>
+        <p className="muted" style={{ margin: '0 0 14px', fontSize: 13 }}>
+          When a lucky gift pays a random-reward win, every device in the room plays this sound (on top of the
+          gift&apos;s own audio). Upload MP3, AAC, M4A, OGG or WAV. Off or missing keeps the gift silent aside from
+          the gift&apos;s own sound. Turn it off here without deleting the file.
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' }}>
+          <div>
+            <input
+              ref={luckyWinSoundRef}
+              type="file"
+              accept="audio/mpeg,audio/mp3,audio/aac,audio/mp4,audio/ogg,audio/wav,.mp3,.aac,.m4a,.ogg,.wav"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f) void uploadLuckyWinSound(f)
+              }}
+            />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button type="button" size="sm" variant="secondary" loading={luckyWinSoundBusy} onClick={() => luckyWinSoundRef.current?.click()}>
+                {luckyWinSoundKey ? 'Replace sound' : 'Upload sound'}
+              </Button>
+              {luckyWinSoundKey ? (
+                <Button type="button" size="sm" variant="ghost" loading={luckyWinSoundBusy} onClick={() => void clearLuckyWinSound()}>
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginTop: 12 }}>
+              <input
+                type="checkbox"
+                checked={luckyWinSoundActive}
+                disabled={!luckyWinSoundKey || luckyWinSoundBusy}
+                onChange={(e) => void saveLuckyWinSoundActive(e.target.checked)}
+              />
+              Active — play this sound when someone wins a lucky gift
+            </label>
+          </div>
+          {luckyWinSoundKey ? (
+            <audio controls src={mediaUrl(mediaBase, luckyWinSoundKey)} style={{ maxWidth: 320 }} />
+          ) : null}
+        </div>
       </section>
     </div>
   )

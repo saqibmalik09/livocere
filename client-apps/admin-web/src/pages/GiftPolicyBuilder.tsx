@@ -375,6 +375,12 @@ export function builderIsValid(v: BuilderValue): string {
   return ''
 }
 
+function timesLabel(bps: number) {
+  const x = bps / 10_000
+  if (!Number.isFinite(x) || x <= 0) return '0×'
+  return `${x.toLocaleString(undefined, { maximumFractionDigits: 2 })}×`
+}
+
 function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChange: (b: RandomRewardBody) => void }) {
   const tiers = body.tiers || []
   const set = <K extends keyof RandomRewardBody>(k: K, v: RandomRewardBody[K] | undefined) => {
@@ -388,13 +394,14 @@ function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChang
     <>
       <Card title="2 · Lucky win chances">
         <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-          Weighted draw on each gift in this scope. Bps is the share of the gift value paid back to the sender (0 = no win). Weight is relative chance.
+          Weighted draw on each gift in this scope. Bps is the payout: <strong>10000 = 1×</strong> the coins sent (with house-funded on), <strong>4000000 = 400×</strong>. 0 = no win. Weight is relative chance.
         </p>
         <table className="table">
           <thead>
             <tr>
               <th>Label</th>
               <th>Win (bps)</th>
+              <th>Payout</th>
               <th>Weight</th>
               <th />
             </tr>
@@ -407,6 +414,9 @@ function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChang
                 </td>
                 <td>
                   <Field label="" type="number" min={0} value={String(tier.bps)} onChange={(e) => setTier(i, { ...tier, bps: Number(e.target.value) || 0 })} />
+                </td>
+                <td className="muted" style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                  {timesLabel(tier.bps)}
                 </td>
                 <td>
                   <Field label="" type="number" min={1} value={String(tier.weight)} onChange={(e) => setTier(i, { ...tier, weight: Number(e.target.value) || 0 })} />
@@ -426,10 +436,58 @@ function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChang
       </Card>
       <Card title="3 · Caps and notice">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
-          <Field label="Max bps of one win (0 = default)" type="number" min={0} value={String(body.max_bps ?? '')} onChange={(e) => set('max_bps', e.target.value === '' ? undefined : Number(e.target.value))} />
+          <Field
+            label="Max bps of one win (0 = 400× default)"
+            type="number"
+            min={0}
+            value={String(body.max_bps ?? '')}
+            onChange={(e) => set('max_bps', e.target.value === '' ? undefined : Number(e.target.value))}
+            hint="Must be at least as high as your biggest tier. 4000000 = 400×."
+          />
           <Field label="Sender day cap (coins, 0 = none)" type="number" min={0} value={String(body.per_user_day_coins ?? '')} onChange={(e) => set('per_user_day_coins', e.target.value === '' ? undefined : Number(e.target.value))} />
           <Field label="Platform keep (bps, default 2000)" type="number" min={0} value={String(body.platform_guard_bps ?? '')} onChange={(e) => set('platform_guard_bps', e.target.value === '' ? undefined : Number(e.target.value))} />
           <Field label="Window days" type="number" min={1} value={String(body.window_days ?? '')} onChange={(e) => set('window_days', e.target.value === '' ? undefined : Number(e.target.value))} />
+          <Field
+            label="Max return (bps, 0 = none)"
+            type="number"
+            min={0}
+            value={String(body.max_return_bps ?? '')}
+            onChange={(e) => set('max_return_bps', e.target.value === '' ? undefined : Number(e.target.value))}
+            hint="Caps winnings across the window as a share of coins sent. 5000 = 50% (why lumps stay small). 4000000 = 400×."
+          />
+          <Field
+            label="Max loss (bps, 0 = none)"
+            type="number"
+            min={0}
+            value={String(body.max_loss_bps ?? '')}
+            onChange={(e) => set('max_loss_bps', e.target.value === '' ? undefined : Number(e.target.value))}
+            hint="Top up a sender who is this far down. 7000 = never worse than 70% down. 0 = no consolation."
+          />
+          <Field
+            label="Hold until coins (0 = pay now)"
+            type="number"
+            min={0}
+            value={String(body.accumulate_min_coins ?? '')}
+            onChange={(e) => set('accumulate_min_coins', e.target.value === '' ? undefined : Number(e.target.value))}
+          />
+          <Field
+            label="Hold until gifts (0 = pay now)"
+            type="number"
+            min={0}
+            value={String(body.accumulate_min_gifts ?? '')}
+            onChange={(e) => set('accumulate_min_gifts', e.target.value === '' ? undefined : Number(e.target.value))}
+          />
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13 }}>
+            <input type="checkbox" checked={!!body.house_funded} onChange={(e) => set('house_funded', e.target.checked)} style={{ marginTop: 2 }} />
+            <span>
+              <strong>Pay jackpots from the platform (house-funded)</strong>
+              <div className="muted" style={{ fontSize: 12 }}>
+                Required for a 400× backup. Off, a win cannot exceed this sender&apos;s leftover platform share — that is why 50-coin gifts have been paying a few hundred coins, not thousands.
+              </div>
+            </span>
+          </label>
         </div>
         <div style={{ marginTop: 10 }}>
           <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>

@@ -454,8 +454,11 @@ type ResolvedRandomReward struct {
 	MaxLossBps         int
 	AccumulateMinCoins int64
 	AccumulateMinGifts int
-	VersionID          int64
-	Sources            map[string]int64
+	// HouseFunded: pay the drawn multiple of coins sent from the platform
+	// instead of clamping to this sender's leftover share. Default false.
+	HouseFunded bool
+	VersionID   int64
+	Sources     map[string]int64
 }
 
 // Running reports whether this scope judges a sender's gifts together over
@@ -478,7 +481,7 @@ func (r ResolvedRandomReward) Window() int {
 // inheritance rule eligibility uses. With no policy in the chain, Tiers
 // stays nil and the caller must treat the feature as off for this gift.
 func (rs *ruleSet) resolveRandomReward(giftID int64) ResolvedRandomReward {
-	out := ResolvedRandomReward{MaxBps: maxRandomRewardBps, PlatformGuardBps: 2000, Notify: true, Sources: make(map[string]int64, 13)}
+	out := ResolvedRandomReward{MaxBps: maxRandomRewardBps, PlatformGuardBps: 2000, Notify: true, Sources: make(map[string]int64, 14)}
 	set := func(field string, vid int64) bool {
 		if _, done := out.Sources[field]; done {
 			return false
@@ -496,7 +499,9 @@ func (rs *ruleSet) resolveRandomReward(giftID int64) ResolvedRandomReward {
 				out.Tiers = *b.Tiers
 			}
 			if b.MaxBps != nil && set("max_bps", ru.VersionID) {
-				out.MaxBps = *b.MaxBps
+				if *b.MaxBps > 0 {
+					out.MaxBps = *b.MaxBps
+				}
 			}
 			if b.PerUserDayCoins != nil && set("per_user_day_coins", ru.VersionID) {
 				out.PerUserDayCoins = *b.PerUserDayCoins
@@ -531,6 +536,9 @@ func (rs *ruleSet) resolveRandomReward(giftID int64) ResolvedRandomReward {
 			if b.AccumulateMinGifts != nil && set("accumulate_min_gifts", ru.VersionID) {
 				out.AccumulateMinGifts = *b.AccumulateMinGifts
 			}
+			if b.HouseFunded != nil && set("house_funded", ru.VersionID) {
+				out.HouseFunded = *b.HouseFunded
+			}
 		}
 	}
 	return out
@@ -538,13 +546,13 @@ func (rs *ruleSet) resolveRandomReward(giftID int64) ResolvedRandomReward {
 
 // Explain is the admin debugger's view of one gift's effective rules.
 type Explain struct {
-	GiftID       int64                 `json:"gift_id,string"`
-	Scopes       []string              `json:"scopes"`
-	Eligibility  ResolvedEligibility   `json:"eligibility"`
-	Distribution ResolvedDistribution  `json:"distribution"`
-	RandomReward ResolvedRandomReward  `json:"random_reward"`
-	Conversion   gstore.Conversion     `json:"conversion"`
-	CatalogRev   int64                 `json:"catalog_rev"`
+	GiftID       int64                `json:"gift_id,string"`
+	Scopes       []string             `json:"scopes"`
+	Eligibility  ResolvedEligibility  `json:"eligibility"`
+	Distribution ResolvedDistribution `json:"distribution"`
+	RandomReward ResolvedRandomReward `json:"random_reward"`
+	Conversion   gstore.Conversion    `json:"conversion"`
+	CatalogRev   int64                `json:"catalog_rev"`
 }
 
 // MarshalJSON renders Sources deterministically.

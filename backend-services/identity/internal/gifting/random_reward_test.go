@@ -177,6 +177,26 @@ func TestPlanBandDrawDayCapStillBoundsTheWindow(t *testing.T) {
 	}
 }
 
+func TestPlanBandDrawHouseFundedPaysBeyondPool(t *testing.T) {
+	// Same thin pool as the funding-clamp test: without house funding the
+	// 400× draw would be crushed to 50 coins. With it on, the draw pays.
+	in := band(RunningBand{}, 50, 2, 20_000)
+	in.HouseFunded = true
+	if d := planBandDraw(in); d.Release != 20_000 {
+		t.Fatalf("house funded: got %d want 20000", d.Release)
+	}
+	in.HouseFunded = false
+	if d := planBandDraw(in); d.Release != 2 {
+		t.Fatalf("not house funded: got %d want 2", d.Release)
+	}
+	// Max return still bounds a house-funded draw (50% of 50 sent = 25).
+	in.HouseFunded = true
+	in.MaxReturnBps = 5000
+	if d := planBandDraw(in); d.Release != 25 {
+		t.Fatalf("house funded still honors max return: got %d want 25", d.Release)
+	}
+}
+
 func TestPlanBandDrawNeverNegative(t *testing.T) {
 	// Pool already overdrawn relative to what has been paid: pays nothing,
 	// and does not claw anything back.
@@ -243,9 +263,11 @@ func TestValidateRandomReward(t *testing.T) {
 		{"empty tiers", RandomRewardBody{Tiers: &[]RandomRewardTier{}}, false},
 		{"zero weight", RandomRewardBody{Tiers: &[]RandomRewardTier{{Bps: 0, Weight: 0}}}, false},
 		{"negative bps", RandomRewardBody{Tiers: &[]RandomRewardTier{{Bps: -1, Weight: 1}}}, false},
-		{"over the hard ceiling", RandomRewardBody{Tiers: &[]RandomRewardTier{{Bps: 13_001, Weight: 1}}}, false},
+		{"over the hard ceiling", RandomRewardBody{Tiers: &[]RandomRewardTier{{Bps: maxRandomRewardBps + 1, Weight: 1}}}, false},
 		{"over a custom ceiling", RandomRewardBody{MaxBps: ptr(5000), Tiers: &[]RandomRewardTier{{Bps: 6000, Weight: 1}}}, false},
-		{"max_bps too high", RandomRewardBody{MaxBps: ptr(20_000)}, false},
+		{"max_bps too high", RandomRewardBody{MaxBps: ptr(maxRandomRewardBps + 1)}, false},
+		{"400x jackpot", RandomRewardBody{Tiers: &[]RandomRewardTier{{Bps: 4_000_000, Weight: 1}}}, true},
+		{"house funded", RandomRewardBody{HouseFunded: ptr(true)}, true},
 		{"negative guard", RandomRewardBody{PlatformGuardBps: ptr(-1)}, false},
 		{"guard over 100%", RandomRewardBody{PlatformGuardBps: ptr(10_001)}, false},
 		{"negative day cap", RandomRewardBody{PerUserDayCoins: ptr(int64(-1))}, false},
@@ -273,12 +295,13 @@ func TestSummarizeRandomReward(t *testing.T) {
 		Tiers:            &[]RandomRewardTier{{Label: "No win", Bps: 0, Weight: 80}, {Label: "Win", Bps: 2000, Weight: 20}},
 		PlatformGuardBps: ptr(2500),
 		PerUserDayCoins:  ptr(int64(5000)),
+		HouseFunded:      ptr(true),
 	})
 	s, err := Summarize(KindRandomReward, raw, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"No win (weight 80)", "Win (weight 20)", "25%", "5000 coins of winnings per sender per day"} {
+	for _, want := range []string{"No win (weight 80)", "Win (weight 20)", "25%", "5000 coins of winnings per sender per day", "paid from the platform"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("summary missing %q:\n%s", want, s)
 		}

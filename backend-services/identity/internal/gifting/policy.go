@@ -83,20 +83,22 @@ type DistributionBody struct {
 	Remainder   *string       `json:"remainder,omitempty"` // platform · receiver (default platform)
 }
 
-// maxRandomRewardBps bounds any one tier's payout: 130% of the gift's value,
-// so a win can feel generous without ever being able to run away.
-const maxRandomRewardBps = 13_000
+// maxRandomRewardBps bounds any one tier's payout: 400× the gift (4_000_000
+// bps). House-funded policies can actually pay that; without house funding a
+// win is still clamped to the sender's leftover platform share.
+const maxRandomRewardBps = 4_000_000
 
 // Bounds for the running band. They are sanity rails on what an admin can
-// type, not safety: a payout is capped by the platform's own accumulated
-// share whatever these say, so a fat-fingered ceiling cannot drain anything.
+// type. Without house funding a payout is still capped by the platform's
+// own accumulated share, so a fat-fingered ceiling cannot drain the
+// receiver. With house funding the numbers here are the real ceiling.
 const (
 	// A quarter is the longest window worth keeping warm; past that the
 	// per-sender day rows stop being a cheap range scan.
 	maxRandomRewardWindowDays = 90
-	// 1000% back. Far above anything the funding limit would allow, but it
-	// keeps a stray extra zero out of the policy body.
-	maxRandomRewardReturnBps = 100_000
+	// 400× of coins sent. Matches the per-tier ceiling so a jackpot of
+	// 400× is not immediately crushed by the window return cap.
+	maxRandomRewardReturnBps = 4_000_000
 	// Holding winnings for more than this many gifts stops reading as a
 	// bonus and starts reading as a bug.
 	maxRandomRewardAccumGifts = 1_000
@@ -121,7 +123,7 @@ type RandomRewardTier struct {
 type RandomRewardBody struct {
 	Tiers *[]RandomRewardTier `json:"tiers,omitempty"`
 	// MaxBps hard-caps any one tier's payout (and any inherited tier above
-	// it); 0/unset = the built-in 130% ceiling.
+	// it); 0/unset = the built-in 400× ceiling.
 	MaxBps *int `json:"max_bps,omitempty"`
 	// PerUserDayCoins caps one sender's total winnings per business day
 	// across every gift this policy covers; 0 = no cap.
@@ -180,6 +182,12 @@ type RandomRewardBody struct {
 	// every gift in the window rather than the one being sent.
 	AccumulateMinCoins *int64 `json:"accumulate_min_coins,omitempty"`
 	AccumulateMinGifts *int   `json:"accumulate_min_gifts,omitempty"`
+	// HouseFunded pays the drawn multiple of coins the sender just spent,
+	// from the platform, instead of clamping the win to this sender's
+	// leftover platform share. Off (the default, and every policy written
+	// before this field existed) keeps the original funding rule. A 400×
+	// jackpot on a cheap gift is only possible with this on.
+	HouseFunded *bool `json:"house_funded,omitempty"`
 }
 
 // ParseEligibility decodes and validates a body.
@@ -719,6 +727,13 @@ func summarizeRandomReward(b RandomRewardBody) string {
 	parts = append(parts, summarizeRunningBand(b)...)
 	if b.PlatformGuardBps != nil {
 		parts = append(parts, fmt.Sprintf("The platform always keeps at least %s of the value.", pct(*b.PlatformGuardBps)))
+	}
+	if b.HouseFunded != nil {
+		if *b.HouseFunded {
+			parts = append(parts, "Jackpots are paid from the platform, not only this sender's leftover share.")
+		} else {
+			parts = append(parts, "A win is paid only from this sender's leftover platform share.")
+		}
 	}
 	if b.Notify != nil && !*b.Notify {
 		parts = append(parts, "The sender is not told when they win.")

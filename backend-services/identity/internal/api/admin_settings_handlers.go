@@ -36,20 +36,22 @@ func (h *handlers) brandingView() map[string]any {
 		"gift_receiver_bps":       h.settings.Int(broadcast.KeyReceiverBps, 9_000),
 		"gift_platform_user_id":   h.settings.String(broadcast.KeyPlatformUserID, ""),
 		// Live join / game-win toast frames (same asset shape as lucky-win).
-		"welcome_banner_key":      h.settings.String(settings.KeyWelcomeBannerKey, ""),
-		"welcome_banner_active":   h.settings.Bool(settings.KeyWelcomeBannerActive, false),
-		"game_win_banner_key":     h.settings.String(settings.KeyGameWinBannerKey, ""),
-		"game_win_banner_active":  h.settings.Bool(settings.KeyGameWinBannerActive, false),
-		"game_win_show_image":     h.settings.Bool(settings.KeyGameWinShowImage, true),
-		"game_win_show_name":      h.settings.Bool(settings.KeyGameWinShowName, true),
-		"game_win_avatar_key":     h.settings.String(settings.KeyGameWinAvatarKey, ""),
-		"game_win_game_key":       h.settings.String(settings.KeyGameWinGameKey, ""),
+		"welcome_banner_key":     h.settings.String(settings.KeyWelcomeBannerKey, ""),
+		"welcome_banner_active":  h.settings.Bool(settings.KeyWelcomeBannerActive, false),
+		"game_win_banner_key":    h.settings.String(settings.KeyGameWinBannerKey, ""),
+		"game_win_banner_active": h.settings.Bool(settings.KeyGameWinBannerActive, false),
+		"game_win_show_image":    h.settings.Bool(settings.KeyGameWinShowImage, true),
+		"game_win_show_name":     h.settings.Bool(settings.KeyGameWinShowName, true),
+		"game_win_avatar_key":    h.settings.String(settings.KeyGameWinAvatarKey, ""),
+		"game_win_game_key":      h.settings.String(settings.KeyGameWinGameKey, ""),
 		// Normal-gift room strip (SVGA) and the three sprites it composites.
 		"gift_send_banner_key":    h.settings.String(settings.KeyGiftSendBannerKey, ""),
 		"gift_send_banner_active": h.settings.Bool(settings.KeyGiftSendBannerActive, false),
 		"gift_send_gift_key":      h.settings.String(settings.KeyGiftSendGiftKey, ""),
 		"gift_send_receiver_key":  h.settings.String(settings.KeyGiftSendReceiverKey, ""),
 		"gift_send_sender_key":    h.settings.String(settings.KeyGiftSendSenderKey, ""),
+		"lucky_win_sound_key":     h.settings.String(settings.KeyLuckyWinSoundKey, ""),
+		"lucky_win_sound_active":  h.settings.Bool(settings.KeyLuckyWinSoundActive, false),
 		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
 		"android_sha256_certs":    h.androidSHA256Certs(),
 		"android_sha1_certs":      h.androidSHA1Certs(),
@@ -63,13 +65,13 @@ func (h *handlers) brandingView() map[string]any {
 		// Google sign-in. The web client is what the apps present as their
 		// audience; it is served on /v1/config, so rotating the Google project
 		// never needs a client release.
-		"google_enabled":           h.settings.GoogleEnabled(),
-		"google_web_client_id":     h.settings.GoogleWebClientID(),
+		"google_enabled":                 h.settings.GoogleEnabled(),
+		"google_web_client_id":           h.settings.GoogleWebClientID(),
 		"google_android_client_id":       h.settings.GoogleAndroidClientID(),
 		"google_android_debug_client_id": h.settings.GoogleAndroidDebugClientID(),
 		"google_client_ids":              h.settings.GoogleClientIDs(),
-		"fcm":                      push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
-		"firebase_web":             firebaseWebView(h.settings.FirebaseWebConfigJSON()),
+		"fcm":                            push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+		"firebase_web":                   firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	}
 }
 
@@ -143,6 +145,10 @@ type brandingPutReq struct {
 	GiftSendGiftKey     *string `json:"gift_send_gift_key"`
 	GiftSendReceiverKey *string `json:"gift_send_receiver_key"`
 	GiftSendSenderKey   *string `json:"gift_send_sender_key"`
+	// LuckyWinSoundKey is the media key for the lucky-win sound (MP3 etc.).
+	LuckyWinSoundKey *string `json:"lucky_win_sound_key"`
+	// LuckyWinSoundActive plays that sound on a lucky win when a key is set.
+	LuckyWinSoundActive *bool `json:"lucky_win_sound_active"`
 	// GoogleEnabled is the Google-login kill switch.
 	GoogleEnabled *bool `json:"google_enabled"`
 	// GoogleWebClientID is the OAuth web client from Google Cloud. Apps read it
@@ -613,6 +619,31 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 			return
 		}
 	}
+	if req.LuckyWinSoundKey != nil {
+		key := strings.TrimSpace(*req.LuckyWinSoundKey)
+		raw, _ := json.Marshal(key)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyLuckyWinSoundKey, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyLuckyWinSoundKey, raw)
+		if key == "" {
+			off, _ := json.Marshal(false)
+			if err := h.store.UpsertSetting(r.Context(), settings.KeyLuckyWinSoundActive, off); err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
+			h.settings.Put(settings.KeyLuckyWinSoundActive, off)
+		}
+	}
+	if req.LuckyWinSoundActive != nil {
+		raw, _ := json.Marshal(*req.LuckyWinSoundActive)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyLuckyWinSoundActive, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyLuckyWinSoundActive, raw)
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", h.brandingView())
 }
 
@@ -685,17 +716,21 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
 	switch kind {
-	case "favicon", "logo", "avatar", "welcome", "gamewin", "giftsend":
+	case "favicon", "logo", "avatar", "welcome", "gamewin", "giftsend", "luckywin":
 	default:
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_kind",
-			"kind must be favicon, logo, avatar, welcome, gamewin or giftsend."))
+			"kind must be favicon, logo, avatar, welcome, gamewin, giftsend or luckywin."))
 		return
 	}
 	mime := r.Header.Get("Content-Type")
 	ext := r.URL.Query().Get("ext")
 	body := http.MaxBytesReader(w, r.Body, h.gifts.MaxBytes()+1024)
 	defer body.Close()
-	key, outMime, err := h.gifts.PutPrefixed(r.Context(), "br", h.ids(), kind, mime, ext, body)
+	storeKind := kind
+	if kind == "luckywin" {
+		storeKind = "sound"
+	}
+	key, outMime, err := h.gifts.PutPrefixed(r.Context(), "br", h.ids(), storeKind, mime, ext, body)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -718,6 +753,12 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 			"The gift strip must be an SVGA animation."))
 		return
 	}
+	if kind == "luckywin" && !strings.HasPrefix(outMime, "audio/") {
+		_ = h.gifts.DropPrefixed(r.Context(), "br", key)
+		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
+			"The lucky win sound must be an audio file (MP3, AAC, M4A, OGG, WAV)."))
+		return
+	}
 	settingKey := settings.KeyFaviconKey
 	switch kind {
 	case "avatar":
@@ -730,6 +771,8 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		settingKey = settings.KeyGameWinBannerKey
 	case "giftsend":
 		settingKey = settings.KeyGiftSendBannerKey
+	case "luckywin":
+		settingKey = settings.KeyLuckyWinSoundKey
 	}
 	raw, _ := json.Marshal(key)
 	if err := h.store.UpsertSetting(r.Context(), settingKey, raw); err != nil {
@@ -739,7 +782,7 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 	h.settings.Put(settingKey, raw)
 	// A fresh welcome / game-win / gift-strip upload turns Active on so the
 	// new frame is used immediately — admins can still uncheck it afterward.
-	if kind == "welcome" || kind == "gamewin" || kind == "giftsend" {
+	if kind == "welcome" || kind == "gamewin" || kind == "giftsend" || kind == "luckywin" {
 		on, _ := json.Marshal(true)
 		activeKey := settings.KeyWelcomeBannerActive
 		switch kind {
@@ -747,6 +790,8 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 			activeKey = settings.KeyGameWinBannerActive
 		case "giftsend":
 			activeKey = settings.KeyGiftSendBannerActive
+		case "luckywin":
+			activeKey = settings.KeyLuckyWinSoundActive
 		}
 		if err := h.store.UpsertSetting(r.Context(), activeKey, on); err != nil {
 			httpx.WriteError(w, err)
@@ -785,6 +830,8 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		"gift_send_gift_key":      h.settings.String(settings.KeyGiftSendGiftKey, ""),
 		"gift_send_receiver_key":  h.settings.String(settings.KeyGiftSendReceiverKey, ""),
 		"gift_send_sender_key":    h.settings.String(settings.KeyGiftSendSenderKey, ""),
+		"lucky_win_sound_key":     h.settings.String(settings.KeyLuckyWinSoundKey, ""),
+		"lucky_win_sound_active":  h.settings.Bool(settings.KeyLuckyWinSoundActive, false),
 	})
 }
 
