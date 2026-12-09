@@ -135,7 +135,7 @@ func (h *handlers) livePkEnd(w http.ResponseWriter, r *http.Request, p principal
 	httpx.WriteJSON(w, http.StatusOK, "PK ended.", nil)
 }
 
-// livePkRematch: body {"duration_sec"} optional.
+// livePkRematch: kept for older clients; a match is one round and does not restart.
 func (h *handlers) livePkRematch(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {

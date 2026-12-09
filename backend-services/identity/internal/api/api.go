@@ -403,7 +403,7 @@ func New(d Deps) http.Handler {
 	post("/v1/live/rooms/{id}/stage/leave", typeLimit, h.authed(h.liveStageLeave))
 	post("/v1/live/rooms/{id}/stage/mute", typeLimit, h.authed(h.liveStageMute))
 	post("/v1/live/rooms/{id}/stage/cam", typeLimit, h.authed(h.liveStageCam))
-	// PK battles: two live video rooms, scores from gifts, rematch window.
+	// PK battles: two live video rooms, scores from gifts; one round then close.
 	get("/v1/live/rooms/{id}/pk/hosts", readLimit, h.authed(h.livePkSearch))
 	post("/v1/live/rooms/{id}/pk/invite", typeLimit, h.authed(h.livePkInvite))
 	post("/v1/live/rooms/{id}/pk/cancel", typeLimit, h.authed(h.livePkCancel))
@@ -961,6 +961,7 @@ func New(d Deps) http.Handler {
 	// ─── PK winning ranking (ladder on eligible Random-PK wins) ───────────────
 	get("/v1/me/pk/rank", readLimit, h.authed(h.myPkRank))
 	get("/v1/me/pk/rank/rewards", readLimit, h.authed(h.myPkRankRewards))
+	get("/v1/me/pk/rank/matches", readLimit, h.authed(h.myPkRankMatches))
 	post("/v1/me/pk/rank/claim", loginLimit, h.authed(h.myPkRankClaim))
 	get("/v1/users/{id}/pk/rank/badge", readLimit, h.authed(h.userPkRankBadge))
 	pkRankAdmin := []string{permPkRank, permPkRankView, permWithdrawals, "admin.manage_settings"}
@@ -969,6 +970,7 @@ func New(d Deps) http.Handler {
 	put("/v1/admin/pk-rank/levels/{id}", loginLimit, h.authed(h.requirePerm(permPkRank, h.adminPkRankLevelUpdate)))
 	del("/v1/admin/pk-rank/levels/{id}", loginLimit, h.authed(h.requirePerm(permPkRank, h.adminPkRankLevelDelete)))
 	get("/v1/admin/pk-rank/progress", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankProgress)))
+	get("/v1/admin/pk-rank/matches", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankMatches)))
 	get("/v1/admin/pk-rank/rewards", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankRewards)))
 	post("/v1/admin/pk-rank/grants", loginLimit, h.authed(h.requirePerm(permPkRank, h.adminPkRankGrant)))
 	get("/v1/admin/settings/pk-rank", readLimit, h.authed(h.requireAnyPerm(pkRankAdmin, h.adminPkRankSettingsGet)))

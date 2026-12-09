@@ -796,16 +796,13 @@ private fun PkResultOverlay(
         iWon -> copy.t(Copy.PkWin)
         else -> copy.t(Copy.PkLose)
     }
-    val iVoted = if (pk.left.host.id == mine.host.id) pk.rematchLeft else pk.rematchRight
     Box(
         modifier
             .clip(RoundedCornerShape(rdp(20)))
             .background(Color(0xF0171230))
             .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(rdp(20))),
     ) {
-        // No to a rematch: the cross in the corner folds the card and the
-        // arena away and gives the broadcast its full frame back now, instead
-        // of leaving Rematch as the only thing on the card to press.
+        // Close the result card: the match is over and does not restart.
         if (isHost) {
             Box(
                 Modifier
@@ -853,28 +850,6 @@ private fun PkResultOverlay(
                 fontSizeOverride = 12f,
                 modifier = Modifier.padding(top = rdp(4)),
             )
-            if (isHost) {
-                Spacer(Modifier.height(rdp(12)))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(rdp(42))
-                        .clip(RoundedCornerShape(rdp(21)))
-                        .then(
-                            if (iVoted) Modifier.background(Color.White.copy(alpha = 0.12f))
-                            else Modifier.background(Brush.linearGradient(listOf(PkPurple, PkPink))),
-                        )
-                        .pressable(enabled = !iVoted, pressedScale = 0.95f, onClick = { LiveSession.rematchPk(pk.durationSec) }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    XaniText(
-                        if (iVoted) copy.t(Copy.PkRematchWait) else copy.t(Copy.PkRematch),
-                        Type.LabelBold,
-                        color = Color.White,
-                        fontSizeOverride = 14f,
-                    )
-                }
-            }
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿package store
+package store
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 )
+
 // PK winning ranking: admin-configured stages on how many eligible Random-PK
 // wins a host has stacked up. Each stage grants one coin reward through the
 // same wallet_entries ledger with an idempotency ref, same shape as
@@ -31,22 +32,22 @@ const (
 
 // PkRankLevel is one configured rung.
 type PkRankLevel struct {
-	ID               int64  `json:"id,string"`
-	LevelNo          int    `json:"level_no"`
-	Title            string `json:"title"`
-	WinsAtLeast      int    `json:"wins_at_least"`
-	RewardCoins      int64  `json:"reward_coins"`
+	ID          int64  `json:"id,string"`
+	LevelNo     int    `json:"level_no"`
+	Title       string `json:"title"`
+	WinsAtLeast int    `json:"wins_at_least"`
+	RewardCoins int64  `json:"reward_coins"`
 	// RewardCurrency is what this stage pays in: coins, diamonds or beans.
 	// The column name RewardCoins is kept because old clients read it.
 	RewardCurrency string `json:"reward_currency"`
 	// MinReceivedCoins gates on the diamonds the host KEEPS after the gift
 	// split (net receive), not the gross coins the audience spent. The column
 	// name predates that rule and is left alone — live clients read it.
-	MinReceivedCoins int64  `json:"min_received_coins"`
-	MinSentCoins     int64  `json:"min_sent_coins"`
-	ClaimRequired    bool   `json:"claim_required"`
-	ClaimExpiryDays  int    `json:"claim_expiry_days"`
-	Enabled          bool   `json:"enabled"`
+	MinReceivedCoins int64      `json:"min_received_coins"`
+	MinSentCoins     int64      `json:"min_sent_coins"`
+	ClaimRequired    bool       `json:"claim_required"`
+	ClaimExpiryDays  int        `json:"claim_expiry_days"`
+	Enabled          bool       `json:"enabled"`
 	ArchivedAt       *time.Time `json:"archived_at,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
@@ -147,35 +148,144 @@ func (s *Store) ArchivePkRankLevel(ctx context.Context, id int64) error {
 
 // â”€â”€â”€ wins / streak â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-// PkWin is one eligible Random-PK victory, written once at finishPk.
+// PkWin is one side of a finished Random PK — a counted win, a loss, a
+// draw, or a cancelled / too-short fight. Unique on (pk_id, round, user_id)
+// so a replayed finishPk inserts nothing the second time.
 type PkWin struct {
-	ID                int64
-	UserID            int64
-	OpponentID        int64
-	PkID              int64
-	Round             int
-	RoomID            int64
-	DurationSec       int
-	ReceivedCoins     int64
-	SentCoins         int64
-	ReceivedDiamonds  int64
-	WonAt             time.Time
+	ID               int64     `json:"id,string"`
+	UserID           int64     `json:"user_id,string"`
+	OpponentID       int64     `json:"opponent_id,string"`
+	OpponentUsername string    `json:"opponent_username,omitempty"`
+	OpponentName     string    `json:"opponent_name,omitempty"`
+	PkID             int64     `json:"pk_id,string"`
+	Round            int       `json:"round"`
+	RoomID           int64     `json:"room_id,string"`
+	DurationSec      int       `json:"duration_sec"`
+	ElapsedSec       int       `json:"elapsed_sec"`
+	ReceivedCoins    int64     `json:"received_coins"`
+	SentCoins        int64     `json:"sent_coins"`
+	ReceivedDiamonds int64     `json:"received_diamonds"`
+	Result           string    `json:"result"`
+	Counted          bool      `json:"counted"`
+	SkipReason       string    `json:"skip_reason,omitempty"`
+	EndReason        string    `json:"end_reason,omitempty"`
+	GateNeedReceived int64     `json:"gate_need_received,omitempty"`
+	GateNeedSent     int64     `json:"gate_need_sent,omitempty"`
+	WonAt            time.Time `json:"won_at"`
 }
 
-// InsertPkWin inserts one win row; returns inserted=false when
-// (pk_id, round, user_id) already exists (idempotency on a replayed finishPk).
+const pkWinCols = `id, user_id, opponent_id, pk_id, round, room_id,
+	duration_sec, elapsed_sec, received_coins, sent_coins, received_diamonds,
+	result, counted, skip_reason, end_reason, gate_need_received, gate_need_sent, won_at`
+
+func scanPkWin(row interface{ Scan(dest ...any) error }) (PkWin, error) {
+	var w PkWin
+	err := row.Scan(&w.ID, &w.UserID, &w.OpponentID, &w.PkID, &w.Round, &w.RoomID,
+		&w.DurationSec, &w.ElapsedSec, &w.ReceivedCoins, &w.SentCoins, &w.ReceivedDiamonds,
+		&w.Result, &w.Counted, &w.SkipReason, &w.EndReason, &w.GateNeedReceived, &w.GateNeedSent,
+		&w.WonAt)
+	return w, err
+}
+
+// InsertPkWin inserts one side of a finished Random PK; returns inserted=false
+// when (pk_id, round, user_id) already exists (idempotency on a replayed finishPk).
 func (s *Store) InsertPkWin(ctx context.Context, db DB, w PkWin) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`INSERT INTO pk_wins (id, user_id, opponent_id, pk_id, round, room_id,
-		   duration_sec, received_coins, sent_coins, received_diamonds)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		   duration_sec, elapsed_sec, received_coins, sent_coins, received_diamonds,
+		   result, counted, skip_reason, end_reason, gate_need_received, gate_need_sent, won_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		 ON CONFLICT (pk_id, round, user_id) DO NOTHING`,
 		w.ID, w.UserID, w.OpponentID, w.PkID, w.Round, w.RoomID,
-		w.DurationSec, w.ReceivedCoins, w.SentCoins, w.ReceivedDiamonds)
+		w.DurationSec, w.ElapsedSec, w.ReceivedCoins, w.SentCoins, w.ReceivedDiamonds,
+		w.Result, w.Counted, w.SkipReason, w.EndReason, w.GateNeedReceived, w.GateNeedSent, w.WonAt)
 	if err != nil {
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// EnsurePkStreak inserts an empty projection so a host who played a Random
+// PK (even a loss / cancel / gift-min miss) appears on Hosts in progress.
+func (s *Store) EnsurePkStreak(ctx context.Context, db DB, userID int64) error {
+	_, err := db.Exec(ctx,
+		`INSERT INTO pk_streaks (user_id, updated_at) VALUES ($1, now())
+		 ON CONFLICT (user_id) DO UPDATE SET updated_at = now()`, userID)
+	return err
+}
+
+// PkWinQuery pages one host's match log, newest first.
+type PkWinQuery struct {
+	UserID   int64
+	BeforeID int64
+	Limit    int
+}
+
+// ListPkWins returns one host's Random-PK log (wins, losses, draws, cancels).
+func (s *Store) ListPkWins(ctx context.Context, q PkWinQuery) ([]PkWin, error) {
+	if q.Limit <= 0 || q.Limit > 100 {
+		q.Limit = 20
+	}
+	args := []any{q.UserID, q.Limit}
+	before := ""
+	if q.BeforeID > 0 {
+		args = append(args, q.BeforeID)
+		before = ` AND w.id < $3`
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT w.id, w.user_id, w.opponent_id, coalesce(u.username, ''), coalesce(p.full_name, ''),
+		        w.pk_id, w.round, w.room_id, w.duration_sec, w.elapsed_sec,
+		        w.received_coins, w.sent_coins, w.received_diamonds,
+		        w.result, w.counted, w.skip_reason, w.end_reason,
+		        w.gate_need_received, w.gate_need_sent, w.won_at
+		 FROM pk_wins w
+		 LEFT JOIN users u ON u.id = w.opponent_id
+		 LEFT JOIN profiles p ON p.user_id = w.opponent_id
+		 WHERE w.user_id = $1`+before+`
+		 ORDER BY w.id DESC
+		 LIMIT $2`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]PkWin, 0, q.Limit)
+	for rows.Next() {
+		var w PkWin
+		if err := rows.Scan(&w.ID, &w.UserID, &w.OpponentID, &w.OpponentUsername, &w.OpponentName,
+			&w.PkID, &w.Round, &w.RoomID, &w.DurationSec, &w.ElapsedSec,
+			&w.ReceivedCoins, &w.SentCoins, &w.ReceivedDiamonds,
+			&w.Result, &w.Counted, &w.SkipReason, &w.EndReason,
+			&w.GateNeedReceived, &w.GateNeedSent, &w.WonAt); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// LatestPkWinByUsers returns the newest match log row per host.
+func (s *Store) LatestPkWinByUsers(ctx context.Context, ids []int64) (map[int64]PkWin, error) {
+	out := make(map[int64]PkWin, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT DISTINCT ON (user_id) `+pkWinCols+`
+		 FROM pk_wins
+		 WHERE user_id = ANY($1)
+		 ORDER BY user_id, id DESC`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		w, err := scanPkWin(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[w.UserID] = w
+	}
+	return out, rows.Err()
 }
 
 // PkStreak is one host's projection: snap-style daily streak + monthly bucket
@@ -190,7 +300,7 @@ type PkStreak struct {
 	// LifetimeWins counts wins in the CURRENT cycle: progress resets every
 	// cycle by product rule. The name is kept because the admin console and
 	// shipped app builds read it; pk_wins remains the all-time record.
-	LifetimeWins int   `json:"lifetime_wins"`
+	LifetimeWins int `json:"lifetime_wins"`
 	// CycleNo is the cycle the counters above belong to. A win for a newer
 	// cycle settles and zeroes the row first.
 	CycleNo        int        `json:"cycle_no"`
@@ -472,6 +582,7 @@ func (s *Store) ListPkStreaks(ctx context.Context, q PkStreakQuery) ([]PkStreakR
 	}
 	return out, rows.Err()
 }
+
 // PkRankActiveSince pages users with any eligible win since `since`, for
 // the background grader. Keyset on user_id.
 func (s *Store) PkRankActiveSince(ctx context.Context, since time.Time, afterUser int64, limit int) ([]int64, error) {
@@ -480,7 +591,7 @@ func (s *Store) PkRankActiveSince(ctx context.Context, since time.Time, afterUse
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT DISTINCT user_id FROM pk_wins
-		 WHERE won_at >= $1 AND user_id > $2 ORDER BY user_id LIMIT $3`, since, afterUser, limit)
+		 WHERE counted = TRUE AND won_at >= $1 AND user_id > $2 ORDER BY user_id LIMIT $3`, since, afterUser, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -500,26 +611,26 @@ func (s *Store) PkRankActiveSince(ctx context.Context, since time.Time, afterUse
 
 // PkRankReward is one granted reward.
 type PkRankReward struct {
-	ID           int64      `json:"id,string"`
-	UserID       int64      `json:"user_id,string"`
-	LevelID      int64      `json:"level_id,string"`
-	LevelNo      int        `json:"level_no"`
-	Title        string     `json:"title"`
-	Source       string     `json:"source"`
-	WinsAtGrant  int        `json:"wins_at_grant"`
+	ID          int64  `json:"id,string"`
+	UserID      int64  `json:"user_id,string"`
+	LevelID     int64  `json:"level_id,string"`
+	LevelNo     int    `json:"level_no"`
+	Title       string `json:"title"`
+	Source      string `json:"source"`
+	WinsAtGrant int    `json:"wins_at_grant"`
 	// CycleNo is the cycle this grant settled. 0 for console grants and for
 	// rows written before cycle settlement existed.
-	CycleNo      int        `json:"cycle_no"`
-	Amount       int64      `json:"amount"`
-	Currency     string     `json:"currency"`
-	Status       string     `json:"status"`
-	IdemKey      string     `json:"-"`
-	GrantedBy    int64      `json:"granted_by,string,omitempty"`
-	Note         string     `json:"note,omitempty"`
-	GrantedAt    time.Time  `json:"granted_at"`
-	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
-	ClaimedAt    *time.Time `json:"claimed_at,omitempty"`
-	ClaimRef     string     `json:"claim_ref,omitempty"`
+	CycleNo   int        `json:"cycle_no"`
+	Amount    int64      `json:"amount"`
+	Currency  string     `json:"currency"`
+	Status    string     `json:"status"`
+	IdemKey   string     `json:"-"`
+	GrantedBy int64      `json:"granted_by,string,omitempty"`
+	Note      string     `json:"note,omitempty"`
+	GrantedAt time.Time  `json:"granted_at"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	ClaimedAt *time.Time `json:"claimed_at,omitempty"`
+	ClaimRef  string     `json:"claim_ref,omitempty"`
 }
 
 // PkRankLevelIdem is the grader's exactly-once key: one reward per host per
@@ -535,6 +646,7 @@ func PkRankLevelIdem(userID int64, cycleNo int, levelID int64) string {
 		":c" + strconv.Itoa(cycleNo) +
 		":" + strconv.FormatInt(levelID, 10)
 }
+
 // PkRankAdminIdem is the console's exactly-once key for a manual grant.
 func PkRankAdminIdem(adminID int64, clientID string) string {
 	return "pkrankadm:" + strconv.FormatInt(adminID, 10) + ":" + clientID
@@ -554,6 +666,7 @@ func scanPkRankReward(row pgx.Row) (PkRankReward, error) {
 	}
 	return r, err
 }
+
 // InsertPkRankReward writes one grant in the caller's transaction and adds
 // its value to the user's streak projection. A reward whose IdemKey was
 // already used inserts nothing and reports inserted=false â€” grants are
@@ -631,6 +744,7 @@ func (s *Store) ClaimablePkRankRewards(ctx context.Context, db DB, userID int64,
 	}
 	return out, rows.Err()
 }
+
 // SetPkRankRewardsClaimed flips locked rows to claimed/paid with the ref.
 func (s *Store) SetPkRankRewardsClaimed(ctx context.Context, db DB, ids []int64, status, ref string, at time.Time) (int64, error) {
 	tag, err := db.Exec(ctx,
@@ -722,6 +836,6 @@ func (s *Store) PkMonthlyWins(ctx context.Context, userID int64, at time.Time) (
 	var n int
 	err := s.pool.QueryRow(ctx,
 		`SELECT count(*)::int FROM pk_wins
-		 WHERE user_id = $1 AND won_at >= $2 AND won_at < $3`, userID, first, next).Scan(&n)
+		 WHERE user_id = $1 AND counted = TRUE AND won_at >= $2 AND won_at < $3`, userID, first, next).Scan(&n)
 	return n, err
 }

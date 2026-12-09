@@ -1782,10 +1782,8 @@ object LiveSession {
     }
 
     /**
-     * Stop the fight. Either side may: each host sends their own room id and
-     * the server checks they are one of the two, so this works the same for
-     * the inviter and the one who accepted. The result still shows for its
-     * window afterwards, so this is not an end to the broadcast.
+     * Stop the fight. Either host may: the server closes the PK on both
+     * rooms immediately. Lives stay on air; only the battle ends.
      */
     fun endPk() {
         val ui = _state.value ?: return

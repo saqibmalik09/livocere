@@ -46,6 +46,24 @@ type Standing = {
   remaining: number
 }
 
+type Match = {
+  id: string
+  opponent_id: string
+  opponent_username?: string
+  opponent_name?: string
+  result: string
+  counted: boolean
+  skip_reason?: string
+  reason_text: string
+  elapsed_sec: number
+  duration_sec: number
+  received_diamonds: number
+  sent_coins: number
+  received_coins: number
+  won_at: string
+  won_at_ms: number
+}
+
 type ProgressRow = {
   user_id: string
   username: string
@@ -58,6 +76,7 @@ type ProgressRow = {
   rewards_total: number
   claimable: number
   live: Standing
+  last_match?: Match
 }
 
 type ProgressPage = {
@@ -109,6 +128,74 @@ const standingText = (s: Standing) => {
   const now = s.level > 0 ? `Stage ${s.level}${s.title ? ` · ${s.title}` : ''}` : 'Below Stage 1'
   if (s.next_wins <= 0) return s.level > 0 ? `${now} · top stage` : now
   return `${now} · ${fmt.format(s.remaining)} more wins for Stage ${s.next_level}`
+}
+
+const matchResultLabel = (result: string) => {
+  switch (result) {
+    case 'win':
+      return 'Win'
+    case 'loss':
+      return 'Loss'
+    case 'draw':
+      return 'Draw'
+    case 'cancelled':
+      return 'Cancelled'
+    default:
+      return result || '—'
+  }
+}
+
+function MatchLog({ rows }: { rows?: Match[] }) {
+  if (!rows) {
+    return (
+      <p className="muted" style={{ fontSize: 12 }}>
+        Loading matches…
+      </p>
+    )
+  }
+  if (rows.length === 0) {
+    return (
+      <p className="muted" style={{ fontSize: 12 }}>
+        No Random PKs recorded yet for this host.
+      </p>
+    )
+  }
+  return (
+    <table className="data-table" style={{ width: '100%', marginBottom: 16 }}>
+      <thead>
+        <tr>
+          <th>When</th>
+          <th>Result</th>
+          <th>Opponent</th>
+          <th>Time</th>
+          <th>Diamonds in</th>
+          <th>Why</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((m) => (
+          <tr key={m.id}>
+            <td>{m.won_at ? new Date(m.won_at).toLocaleString() : '—'}</td>
+            <td>
+              {matchResultLabel(m.result)}
+              <div className="muted" style={{ fontSize: 11 }}>
+                {m.counted ? 'counted' : 'not counted'}
+              </div>
+            </td>
+            <td>
+              {m.opponent_name || m.opponent_username || m.opponent_id}
+              {m.opponent_username ? <span className="muted"> @{m.opponent_username}</span> : null}
+            </td>
+            <td>
+              {m.elapsed_sec}s / {m.duration_sec}s
+            </td>
+            <td>{fmt.format(m.received_diamonds)}</td>
+            <td style={{ fontSize: 12 }}>{m.reason_text}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
 }
 
 export function PkRankingPage() {
@@ -169,16 +256,15 @@ export function PkRankingPage() {
         <div>
           <h1>PK winning ranking</h1>
           <p>
-            Hosts climb stages by winning Random PKs. Only wins count: a loss or a draw never
-            moves the ladder, and a PK that was cancelled before the 5-minute mark is ignored.
-            Each stage carries a minimum &quot;diamonds received inside the fight&quot; gate — measured
-            net, after the gift split (default 4,500) — and an optional &quot;coins sent inside the
-            fight&quot; gate, measured gross. Only wins where BOTH gates clear count toward that
-            stage. The ladder is daily by default: nothing pays out mid-day, and when the day
-            ends each host is paid once for the highest stage they reached, then tomorrow
-            starts at Stage 1. Rewards credit directly or wait as a claim, the same path as
-            every other ledger reward. The payout policy below sets the day length and whether
-            those grants land as coins, diamonds or beans — or stay on each stage&apos;s own wallet.
+            Hosts climb stages by winning Random PKs. Only a full-duration Random PK win that
+            also clears that stage&apos;s gift gates counts toward today&apos;s wins. A loss, a draw, an
+            early End PK, an opponent leaving, or a gift-gate miss is still recorded on the
+            host&apos;s profile and in Hosts in progress, with the reason it did not count. The
+            ladder is daily by default: nothing pays out mid-day, and when the day ends each
+            host is paid once for the highest stage they reached, then tomorrow starts at
+            Stage 1. Rewards credit directly or wait as a claim, the same path as every other
+            ledger reward. The payout policy below sets the day length and whether those
+            grants land as coins, diamonds or beans — or stay on each stage&apos;s own wallet.
           </p>
         </div>
         <Button onClick={() => setDraft(emptyDraft(nextLevelNo))}>New stage</Button>
@@ -446,6 +532,7 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
   const [error, setError] = useState('')
   const [open, setOpen] = useState('')
   const [rewards, setRewards] = useState<Record<string, Reward[]>>({})
+  const [matches, setMatches] = useState<Record<string, Match[]>>({})
 
   const fetchPage = useCallback(
     async (cursor: { wins?: number; user?: string }) => {
@@ -484,6 +571,10 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
       const r = await get<{ rewards: Reward[] }>(`/v1/admin/pk-rank/rewards?user_id=${userID}&limit=50`)
       if (r.ok) setRewards((old) => ({ ...old, [userID]: r.data.rewards || [] }))
     }
+    if (!matches[userID]) {
+      const r = await get<{ matches: Match[] }>(`/v1/admin/pk-rank/matches?user_id=${userID}&limit=50`)
+      if (r.ok) setMatches((old) => ({ ...old, [userID]: r.data.matches || [] }))
+    }
   }
 
   const reloadRewards = async (userID: string) => {
@@ -505,7 +596,9 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
       </div>
       <p className="muted" style={{ fontSize: 12 }}>
         Most wins in the current day (or cycle) first. Stage and distance to the next stage are calculated against the
-        stages above as they stand right now, so a threshold change shows here immediately.
+        stages above as they stand right now, so a threshold change shows here immediately. Hosts who played a Random
+        PK appear even with 0 counted wins — open a row to see every finish (win, loss, draw, cancelled) and why it
+        did or did not count.
       </p>
       {error ? <div className="err-banner">{error}</div> : null}
       {loading && rows.length === 0 ? (
@@ -514,7 +607,7 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
         <p className="muted">
           {levels.length === 0
             ? 'Create a stage first — then hosts who win Random PKs appear here.'
-            : 'No host has eligible Random-PK wins yet.'}
+            : 'No host has a recorded Random PK yet.'}
         </p>
       ) : (
         <table className="data-table" style={{ width: '100%' }}>
@@ -525,6 +618,7 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
               <th>This month</th>
               <th>Streak</th>
               <th>Stage / next</th>
+              <th>Last match</th>
               <th>Rewards earned</th>
               <th>Waiting to claim</th>
               <th />
@@ -548,6 +642,21 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
                     ) : null}
                   </td>
                   <td style={{ fontSize: 12 }}>{standingText(row.live)}</td>
+                  <td style={{ fontSize: 12, maxWidth: 280 }}>
+                    {row.last_match ? (
+                      <>
+                        <div>
+                          {matchResultLabel(row.last_match.result)}
+                          {row.last_match.counted ? ' · counted' : ' · not counted'}
+                        </div>
+                        <div className="muted" style={{ fontSize: 11 }}>
+                          {row.last_match.reason_text}
+                        </div>
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                   <td>{fmt.format(row.rewards_total)}</td>
                   <td>{row.claimable > 0 ? fmt.format(row.claimable) : '—'}</td>
                   <td style={{ whiteSpace: 'nowrap' }}>
@@ -558,7 +667,7 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
                 </tr>
                 {open === row.user_id ? (
                   <tr>
-                    <td colSpan={8}>
+                    <td colSpan={9}>
                       <GrantForm
                         userID={row.user_id}
                         name={row.full_name || row.username}
@@ -567,6 +676,7 @@ function ProgressCard({ levels, onGranted }: { levels: LevelConfig[]; onGranted:
                           void reloadRewards(row.user_id)
                         }}
                       />
+                      <MatchLog rows={matches[row.user_id]} />
                       {!rewards[row.user_id] ? (
                         <span className="muted">Loading rewards…</span>
                       ) : rewards[row.user_id].length === 0 ? (

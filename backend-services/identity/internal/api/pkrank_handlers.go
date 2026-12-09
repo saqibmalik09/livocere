@@ -1,4 +1,4 @@
-﻿package api
+package api
 
 import (
 	"errors"
@@ -20,7 +20,6 @@ const (
 	permPkRankView = "pkrank.view"
 )
 
-
 func (h *handlers) pkrankReady(w http.ResponseWriter) bool {
 	if h.pkrank == nil {
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "PK ranking is not available."))
@@ -30,7 +29,6 @@ func (h *handlers) pkrankReady(w http.ResponseWriter) bool {
 }
 
 // â”€â”€â”€ user â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
 
 // myPkRank: GET /v1/me/pk/rank â€” standing, the ladder, streak, monthly.
 func (h *handlers) myPkRank(w http.ResponseWriter, r *http.Request, p principal) {
@@ -43,6 +41,22 @@ func (h *handlers) myPkRank(w http.ResponseWriter, r *http.Request, p principal)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", out)
+}
+
+// myPkRankMatches: GET /v1/me/pk/rank/matches?before=&limit=
+func (h *handlers) myPkRankMatches(w http.ResponseWriter, r *http.Request, p principal) {
+	if !h.pkrankReady(w) {
+		return
+	}
+	q := r.URL.Query()
+	beforeID, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	rows, err := h.pkrank.Matches(r.Context(), p.UserID, beforeID, limit)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"matches": rows})
 }
 
 // myPkRankRewards: GET /v1/me/pk/rank/rewards?status=&before=&limit=
@@ -142,6 +156,7 @@ type pkRankLevelReq struct {
 	ClaimExpiryDays  int    `json:"claim_expiry_days"`
 	Enabled          bool   `json:"enabled"`
 }
+
 // parsePkRankLevel validates one rung. Threshold/amount/gate bounds are
 // enforced here and again by CHECK constraints in the migration.
 func parsePkRankLevel(req pkRankLevelReq) (store.PkRankLevel, error) {
@@ -288,6 +303,27 @@ func (h *handlers) adminPkRankProgress(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", page)
+}
+
+// adminPkRankMatches: GET /v1/admin/pk-rank/matches?user_id=&before=&limit=
+func (h *handlers) adminPkRankMatches(w http.ResponseWriter, r *http.Request, p principal) {
+	if !h.pkrankReady(w) {
+		return
+	}
+	q := r.URL.Query()
+	userID, _ := strconv.ParseInt(q.Get("user_id"), 10, 64)
+	if userID < 1 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_user", "user_id is required."))
+		return
+	}
+	beforeID, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	rows, err := h.pkrank.Matches(r.Context(), userID, beforeID, limit)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"matches": rows})
 }
 
 // adminPkRankRewards: GET /v1/admin/pk-rank/rewards?user_id=&level_id=&status=&source=&before=&limit=

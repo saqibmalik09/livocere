@@ -8,7 +8,8 @@
 // Only Random PK counts. broadcast/pk.go marks a battle as random = true
 // when it was paired by PairRandomPk; a friend-PK finish flows through the
 // sink too but is dropped by evaluate.go, so friend PK sees no behaviour
-// change.
+// change. Every Random PK finish is written to pk_wins (win, loss, draw,
+// cancelled) with a skip_reason when it did not move the ladder.
 //
 // Cost at 2B-user scale: the hot path is one insert per counted win (idempotent
 // on (pk_id, round, user_id)) plus one upsert into pk_streaks. No per-gift

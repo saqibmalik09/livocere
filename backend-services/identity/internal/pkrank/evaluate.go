@@ -3,10 +3,29 @@ package pkrank
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/store"
+)
+
+// Result / skip_reason / end_reason values persisted on pk_wins and shown
+// on the host profile and the admin match log. Keep the strings stable —
+// the app paints them as-is when it does not have a copy key.
+const (
+	ResultWin        = "win"
+	ResultLoss       = "loss"
+	ResultDraw       = "draw"
+	ResultCancelled  = "cancelled"
+	SkipTooShort     = "too_short"
+	SkipCancelled    = "cancelled"
+	SkipOpponentLeft = "opponent_left"
+	SkipDraw         = "draw"
+	SkipLoss         = "loss"
+	SkipGiftMin      = "gift_min"
+	EndStopped       = "stopped"
+	EndHostLeft      = "host_left"
 )
 
 // PkFinished is the hook broadcast.Service installs onto its PkSink. It must
@@ -24,7 +43,7 @@ func (s *Service) PkFinished(parent context.Context, o broadcast.PkOutcome) {
 	// Decouple from the caller's deadline: broadcast is holding a short
 	// timer-fired context; the ledger write needs a fresh one.
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := s.record(ctx, o); err != nil {
 			logErr("record pk "+fmtID(o.PkID), err)
@@ -32,71 +51,81 @@ func (s *Service) PkFinished(parent context.Context, o broadcast.PkOutcome) {
 	}()
 }
 
-// record is the server-side win pipeline:
-//  1. Drop Friend PK and mis-duration PKs.
-//  2. For the loser side, break the streak (loss breaks it).
-//  3. For a draw, both sides see no win; neither streak breaks (a PK that ended
-//     in a draw is not a loss per the product spec).
-//  4. For the winner side, validate the per-level thresholds against the live
-//     ladder. If a gate fails, the win is still recorded (for analytics and
-//     the eventual grading) but the streak advances only on an eligible win.
-//  5. Insert pk_wins row (unique on pk_id+round+user), roll the streak,
-//     and call grantLevels to pay any newly cleared rungs.
+// record writes BOTH sides of a Random PK into the match log, then advances
+// the winner's streak only when the fight was a full-duration eligible win.
+// Friend PK is ignored. Every other finish — End PK, opponent left, draw,
+// loss, gift-gate miss — is stored with a skip_reason so the profile and
+// admin console can say why it did not count.
 func (s *Service) record(ctx context.Context, o broadcast.PkOutcome) error {
 	if !o.Random {
 		return nil
 	}
-	// Minimum duration guard: a Random PK ends at the 5-minute timer; we
-	// tolerate a 2 s wobble but refuse anything shorter (e.g. /pk/end at 30 s).
+	elapsed := o.ElapsedSec
+	if elapsed <= 0 && !o.StartedAt.IsZero() && !o.EndedAt.IsZero() {
+		elapsed = int(o.EndedAt.Sub(o.StartedAt) / time.Second)
+	}
+	if elapsed < 0 {
+		elapsed = 0
+	}
 	minDur := s.RandomDurationSec() - MinRandomDurationGrace
-	if o.DurationSec < minDur || o.EndedAt.Sub(o.StartedAt) < time.Duration(minDur)*time.Second {
-		return nil
+	if minDur < 1 {
+		minDur = 1
+	}
+	full := elapsed >= minDur
+
+	ladder, err := s.Ladder(ctx)
+	if err != nil {
+		return err
 	}
 
-	// Streak-break for the loser is always safe to do here: it is a direct
-	// UPDATE, idempotent, no projection drift.
-	switch o.Winner {
-	case 1:
-		if o.RightHost != 0 {
-			if err := s.st.BreakPkStreak(ctx, o.RightHost); err != nil {
-				logErr("break streak "+fmtID(o.RightHost), err)
+	// A cancelled / too-short fight is not a loss, so it must not break
+	// the daily streak. Only a full-duration defeat does.
+	if full {
+		switch o.Winner {
+		case 1:
+			if o.RightHost != 0 {
+				if err := s.st.BreakPkStreak(ctx, o.RightHost); err != nil {
+					logErr("break streak "+fmtID(o.RightHost), err)
+				}
+			}
+		case 2:
+			if o.LeftHost != 0 {
+				if err := s.st.BreakPkStreak(ctx, o.LeftHost); err != nil {
+					logErr("break streak "+fmtID(o.LeftHost), err)
+				}
 			}
 		}
-		return s.recordSide(ctx, o, true)
-	case 2:
-		if o.LeftHost != 0 {
-			if err := s.st.BreakPkStreak(ctx, o.LeftHost); err != nil {
-				logErr("break streak "+fmtID(o.LeftHost), err)
-			}
-		}
-		return s.recordSide(ctx, o, false)
 	}
-	// Draw: nobody won, nobody lost; no streak movement.
-	return nil
+
+	if err := s.recordHost(ctx, o, true, elapsed, full, ladder); err != nil {
+		return err
+	}
+	return s.recordHost(ctx, o, false, elapsed, full, ladder)
 }
 
-// recordSide writes the win row + streak roll + any owed rungs for one host.
-// All in one transaction so a failure past the point of the insert cannot
-// leave a pk_wins row without the streak bump.
-func (s *Service) recordSide(ctx context.Context, o broadcast.PkOutcome, leftWon bool) error {
+func (s *Service) recordHost(ctx context.Context, o broadcast.PkOutcome, left bool, elapsed int, full bool, ladder []store.PkRankLevel) error {
 	var win store.PkWin
-	if leftWon {
+	if left {
 		win = store.PkWin{
 			ID: s.ids(), UserID: o.LeftHost, OpponentID: o.RightHost,
 			PkID: o.PkID, Round: o.Round, RoomID: o.LeftRoomID,
 			DurationSec:      o.DurationSec,
+			ElapsedSec:       elapsed,
 			ReceivedCoins:    o.LeftReceivedCoins,
 			SentCoins:        o.LeftSentCoins,
 			ReceivedDiamonds: o.LeftReceivedDiamonds,
+			EndReason:        o.EndReason,
 		}
 	} else {
 		win = store.PkWin{
 			ID: s.ids(), UserID: o.RightHost, OpponentID: o.LeftHost,
 			PkID: o.PkID, Round: o.Round, RoomID: o.RightRoomID,
 			DurationSec:      o.DurationSec,
+			ElapsedSec:       elapsed,
 			ReceivedCoins:    o.RightReceivedCoins,
 			SentCoins:        o.RightSentCoins,
 			ReceivedDiamonds: o.RightReceivedDiamonds,
+			EndReason:        o.EndReason,
 		}
 	}
 	if win.UserID == 0 {
@@ -104,26 +133,15 @@ func (s *Service) recordSide(ctx context.Context, o broadcast.PkOutcome, leftWon
 	}
 	win.WonAt = time.Now().UTC()
 
-	// Check the eligibility gates against the live ladder. The gate test is
-	// the one for the stage the host is WORKING ON (the next rung up).
-	ladder, err := s.Ladder(ctx)
-	if err != nil {
-		return err
-	}
+	cycle := s.CurrentCycle()
 	cur, err := s.st.GetPkStreak(ctx, win.UserID)
 	if err != nil {
 		return err
 	}
-
-	// This host may still be parked on a finished cycle. Settle it BEFORE
-	// counting the new win: applying the win would reset their counters to
-	// 1, and the reward they earned last cycle would be gone. Settlement is
-	// idempotent, so racing the sweeper here is harmless.
-	cycle := s.CurrentCycle()
+	// Settle a parked previous cycle before we classify this fight, so a
+	// win is graded against today's ladder, not yesterday's leftover.
 	if cur.CycleNo < cycle && cur.LifetimeWins > 0 {
 		if err := s.SettleUser(ctx, win.UserID, cycle); err != nil {
-			// Do not count the win on top of an unsettled cycle — returning
-			// here leaves finishPk to be retried, or the sweeper to settle.
 			return err
 		}
 		if cur, err = s.st.GetPkStreak(ctx, win.UserID); err != nil {
@@ -131,21 +149,17 @@ func (s *Service) recordSide(ctx context.Context, o broadcast.PkOutcome, leftWon
 		}
 	}
 
-	nextRung := nextStageGate(ladder, cur.LifetimeWins)
-	eligible := true
-	if nextRung != nil {
-		// Receiving is measured NET: the diamonds the host actually keeps
-		// after the gift split, not the gross coins the audience spent.
-		// Sending is measured gross — it is audience spend, which carries no
-		// deduction. The column is still named min_received_coins because
-		// shipped clients read that key.
-		if win.ReceivedDiamonds < nextRung.MinReceivedCoins {
-			eligible = false
-		}
-		if nextRung.MinSentCoins > 0 && win.SentCoins < nextRung.MinSentCoins {
-			eligible = false
-		}
+	won := (o.Winner == 1 && left) || (o.Winner == 2 && !left)
+	var gate *store.PkRankLevel
+	if full && won {
+		gate = nextStageGate(ladder, cur.LifetimeWins)
 	}
+	cl := classifySide(full, o.EndReason, o.Winner, left, win.ReceivedDiamonds, win.SentCoins, gate)
+	win.Result = cl.result
+	win.Counted = cl.counted
+	win.SkipReason = cl.skip
+	win.GateNeedReceived = cl.needRecv
+	win.GateNeedSent = cl.needSent
 
 	tx, err := s.st.Begin(ctx)
 	if err != nil {
@@ -158,12 +172,12 @@ func (s *Service) recordSide(ctx context.Context, o broadcast.PkOutcome, leftWon
 		return err
 	}
 	if !inserted {
-		// Replay of finishPk after a restart. Everything below ran the first
-		// time, so leave it alone.
 		return tx.Commit(ctx)
 	}
-	if !eligible {
-		// Win kept in the log for audit but streak/grading skipped.
+	if err := s.st.EnsurePkStreak(ctx, tx, win.UserID); err != nil {
+		return err
+	}
+	if !win.Counted {
 		return tx.Commit(ctx)
 	}
 	fresh, err := s.st.ApplyPkWinStreak(ctx, tx, win.UserID, win.WonAt, cycle)
@@ -174,13 +188,113 @@ func (s *Service) recordSide(ctx context.Context, o broadcast.PkOutcome, leftWon
 		return err
 	}
 
-	// Record the stage they now stand on so the app's progress bar moves
-	// immediately. No money changes hands here: the reward for the stage
-	// reached is paid once, when the cycle closes.
 	if err := s.gradeTo(ctx, ladder, win.UserID, fresh.LifetimeWins); err != nil {
 		logErr("grade after win "+fmtID(win.UserID), err)
 	}
 	return nil
+}
+
+type classed struct {
+	result   string
+	skip     string
+	counted  bool
+	needRecv int64
+	needSent int64
+}
+
+func classifySide(full bool, endReason string, winner int, left bool, recv, sent int64, gate *store.PkRankLevel) classed {
+	if !full {
+		out := classed{result: ResultCancelled, skip: SkipTooShort}
+		switch endReason {
+		case EndStopped:
+			out.skip = SkipCancelled
+		case EndHostLeft:
+			out.skip = SkipOpponentLeft
+		}
+		return out
+	}
+	won := (winner == 1 && left) || (winner == 2 && !left)
+	if !won {
+		if winner == 0 {
+			return classed{result: ResultDraw, skip: SkipDraw}
+		}
+		return classed{result: ResultLoss, skip: SkipLoss}
+	}
+	out := classed{result: ResultWin, counted: true}
+	if gate == nil {
+		return out
+	}
+	if recv < gate.MinReceivedCoins {
+		out.counted = false
+		out.skip = SkipGiftMin
+		out.needRecv = gate.MinReceivedCoins
+	}
+	if gate.MinSentCoins > 0 && sent < gate.MinSentCoins {
+		out.counted = false
+		out.skip = SkipGiftMin
+		out.needSent = gate.MinSentCoins
+	}
+	return out
+}
+
+func matchReasonText(w store.PkWin, configuredDur int) string {
+	need := w.DurationSec
+	if need <= 0 {
+		need = configuredDur
+	}
+	if w.Counted {
+		return "Counted as a win."
+	}
+	switch w.SkipReason {
+	case SkipTooShort:
+		return "Ended after " + fmtDur(w.ElapsedSec) + "; Random PK must run " + fmtDur(need) + "."
+	case SkipCancelled:
+		return "Ended early (End PK) after " + fmtDur(w.ElapsedSec) + "; Random PK must run " + fmtDur(need) + "."
+	case SkipOpponentLeft:
+		return "Opponent left the live after " + fmtDur(w.ElapsedSec) + "; Random PK must run " + fmtDur(need) + "."
+	case SkipDraw:
+		return "Draw — only a win counts."
+	case SkipLoss:
+		return "Loss — only a win counts."
+	case SkipGiftMin:
+		parts := make([]string, 0, 2)
+		if w.GateNeedReceived > 0 {
+			parts = append(parts, "need "+fmtInt(w.GateNeedReceived)+" diamonds received (got "+fmtInt(w.ReceivedDiamonds)+")")
+		}
+		if w.GateNeedSent > 0 {
+			parts = append(parts, "need "+fmtInt(w.GateNeedSent)+" coins sent (got "+fmtInt(w.SentCoins)+")")
+		}
+		if len(parts) == 0 {
+			return "Win did not meet this stage's gift gate."
+		}
+		out := "Win not counted: " + parts[0]
+		if len(parts) > 1 {
+			out += "; " + parts[1]
+		}
+		return out + "."
+	}
+	if w.Result == ResultCancelled {
+		return "Match cancelled — not counted."
+	}
+	return "Not counted."
+}
+
+func fmtDur(sec int) string {
+	if sec < 0 {
+		sec = 0
+	}
+	if sec < 60 {
+		return strconv.Itoa(sec) + "s"
+	}
+	m, r := sec/60, sec%60
+	if r == 0 {
+		return strconv.Itoa(m) + "m"
+	}
+	return strconv.Itoa(m) + "m " + strconv.Itoa(r) + "s"
+}
+
+func fmtInt(n int64) string {
+	return strconv.FormatInt(n, 10)
 }
 
 // nextStageGate returns the lowest rung the host has NOT yet cleared, so the

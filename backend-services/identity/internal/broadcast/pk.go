@@ -21,7 +21,8 @@ import (
 // draw the other half. The publish seat in PkStart is kept for clients that
 // can share one capture across two rooms (web); Android does not use it.
 // Scores are coins gifted to each host during the fight.
-// At the timer the result hangs for pkResultHold, then both hosts may rematch.
+// At the timer the result hangs for pkResultHold, then the battle closes.
+// One round only — it does not restart. Either host ending it closes it now.
 //
 // Concurrency model: a battle is shared by two rooms through an atomic
 // pointer on each room. Scores are atomics (a gift never takes the battle
@@ -50,8 +51,11 @@ const (
 
 // Why a battle ended, carried on the ended frame. Empty means the fight ran
 // its course; pkLeft means one host closed their own live and the other is
-// still broadcasting.
-const pkLeft = "host_left"
+// still broadcasting; pkStopped means either host tapped End PK.
+const (
+	pkLeft    = "host_left"
+	pkStopped = "stopped"
+)
 
 // pkBattle is one fight shared by two rooms.
 type pkBattle struct {
@@ -70,12 +74,12 @@ type pkBattle struct {
 	// engine uses them as the "net receive" signal. *SentCoins is the total
 	// coin value sent from each side's own audience (both inside and PK
 	// across), used as an optional secondary eligibility gate.
-	leftScore              atomic.Int64 // = leftReceivedCoins (kept for API compat)
-	rightScore             atomic.Int64 // = rightReceivedCoins
-	leftReceivedDiamonds   atomic.Int64
-	rightReceivedDiamonds  atomic.Int64
-	leftSentCoins          atomic.Int64
-	rightSentCoins         atomic.Int64
+	leftScore             atomic.Int64 // = leftReceivedCoins (kept for API compat)
+	rightScore            atomic.Int64 // = rightReceivedCoins
+	leftReceivedDiamonds  atomic.Int64
+	rightReceivedDiamonds atomic.Int64
+	leftSentCoins         atomic.Int64
+	rightSentCoins        atomic.Int64
 
 	mu           sync.Mutex
 	round        int64 // bumps on every (re)start; timers carry the round they belong to
@@ -87,7 +91,7 @@ type pkBattle struct {
 	resultUntil  time.Time
 	rematchLeft  bool
 	rematchRight bool
-	nextDuration int // set when either host asks rematch with a duration
+	nextDuration int // unused: rematch no longer restarts a round
 
 	scoreDue  atomic.Bool
 	lastScore atomic.Int64
@@ -353,10 +357,10 @@ func (s *Service) CancelPkInvite(host, roomID, inviteID int64) {
 // PkRandomDeps are the knobs PairRandomPk reads from the pk-rank service.
 // Passed in so broadcast stays free of a pkrank import (circular dep).
 type PkRandomDeps struct {
-	DurationSec      int           // exact duration (300 by default)
-	PoolSize         int           // candidates to consider per call
-	CandidateTTLSec  int           // seconds to wait on each candidate before moving on
-	PairTimeout      time.Duration // overall deadline for the caller
+	DurationSec     int           // exact duration (300 by default)
+	PoolSize        int           // candidates to consider per call
+	CandidateTTLSec int           // seconds to wait on each candidate before moving on
+	PairTimeout     time.Duration // overall deadline for the caller
 }
 
 // PairRandomPk opens a fresh Random PK for the caller. It samples eligible
@@ -671,9 +675,10 @@ func (s *Service) pkSeat(target *room, user int64) (call.RoomJoin, error) {
 	return call.RoomJoin{URL: url, Token: token, Room: target.name}, nil
 }
 
-// ─── during / end / rematch ──────────────────────────────────────────────────
+// ─── during / end ────────────────────────────────────────────────────────────
 
-// EndPk lets either host stop early. The result still shows for 30 s.
+// EndPk lets either host stop early. The battle closes on both rooms at
+// once — no result hold, no rematch.
 func (s *Service) EndPk(host, roomID int64) error {
 	r := s.get(roomID)
 	if r == nil {
@@ -688,100 +693,27 @@ func (s *Service) EndPk(host, roomID int64) error {
 	}
 	b.mu.Lock()
 	round := b.round
+	phase := b.phase
 	b.mu.Unlock()
-	s.finishPk(b, round)
+	if phase == pkFighting {
+		s.finishPkHold(b, round, false, pkStopped)
+	}
+	s.clearPk(b, pkStopped)
 	return nil
 }
 
-// RematchPk: a host wants another round. When both agree during the result
-// window, scores reset and a new timer starts (duration of the last fight,
-// or the one the first voter asked for).
+// RematchPk used to start another round when both hosts agreed. A match is
+// one round only now: this endpoint stays so older clients get a clear error
+// instead of silently restarting.
 func (s *Service) RematchPk(host, roomID int64, durationSec int) error {
-	r := s.get(roomID)
-	if r == nil {
-		return errGone()
-	}
-	b := r.pk.Load()
-	if b == nil {
-		return httpx.E(http.StatusConflict, "no_pk", "No PK battle to rematch.")
-	}
-	if host != b.leftHost && host != b.rightHost {
-		return httpx.E(http.StatusForbidden, "not_host", "Only a PK host can rematch.")
-	}
-	b.mu.Lock()
-	if b.phase != pkResult {
-		b.mu.Unlock()
-		return httpx.E(http.StatusConflict, "not_result", "Rematch is only during the result.")
-	}
-	if time.Now().After(b.resultUntil) {
-		b.mu.Unlock()
-		return httpx.E(http.StatusConflict, "result_over", "The rematch window closed.")
-	}
-	if durationSec >= pkMinSec && durationSec <= pkMaxSec {
-		b.nextDuration = durationSec
-	}
-	if host == b.leftHost {
-		b.rematchLeft = true
-	} else {
-		b.rematchRight = true
-	}
-	both := b.rematchLeft && b.rematchRight
-	dur := b.duration
-	if b.nextDuration > 0 {
-		dur = b.nextDuration
-	}
-	b.mu.Unlock()
-	if !both {
-		s.pushPk(b, true)
-		return nil
-	}
-	s.restartPk(b, dur)
-	return nil
+	_ = host
+	_ = roomID
+	_ = durationSec
+	return httpx.E(http.StatusConflict, "no_rematch", "This PK match has ended. Start a new PK to play again.")
 }
 
-func (s *Service) restartPk(b *pkBattle, duration int) {
-	left, right := s.get(b.left), s.get(b.right)
-	if left == nil || right == nil || left.ended.Load() || right.ended.Load() {
-		// Rematch asked for by one host after the other closed their live.
-		s.clearPk(b, pkLeft)
-		return
-	}
-	now := time.Now()
-	b.mu.Lock()
-	if b.phase != pkResult {
-		b.mu.Unlock() // someone else already restarted or ended it
-		return
-	}
-	b.round++
-	b.phase = pkFighting
-	b.winner = 0
-	b.rematchLeft, b.rematchRight = false, false
-	b.nextDuration = 0
-	b.duration = duration
-	b.started = now
-	b.endsAt = now.Add(time.Duration(duration) * time.Second)
-	b.resultUntil = time.Time{}
-	b.mu.Unlock()
-	b.leftScore.Store(0)
-	b.rightScore.Store(0)
-	b.leftReceivedDiamonds.Store(0)
-	b.rightReceivedDiamonds.Store(0)
-	b.leftSentCoins.Store(0)
-	b.rightSentCoins.Store(0)
-
-	// Fresh seats: the hosts' first tokens may be near expiry after a long
-	// fight, and a host who dropped the cross-publish rejoins on this frame.
-	leftSFU, err1 := s.pkSeat(right, left.host)
-	rightSFU, err2 := s.pkSeat(left, right.host)
-	if err1 != nil || err2 != nil {
-		s.clearPk(b, "")
-		return
-	}
-	s.kickoffPk(b, left, right, leftSFU, rightSFU, now)
-}
-
-// pkTimer ends round `round` when its clock runs out. A rematch bumps the
-// round, so this timer becomes a no-op rather than ending the new fight.
+// pkTimer ends round `round` when its clock runs out. A later finish of a
+// different round (or an early EndPk) makes this a no-op.
 func (s *Service) pkTimer(b *pkBattle, round int64, wait time.Duration) {
 	if wait > 0 {
 		timer := time.NewTimer(wait)
@@ -796,8 +728,12 @@ func (s *Service) pkTimer(b *pkBattle, round int64, wait time.Duration) {
 }
 
 // finishPk locks in the winner of `round` and holds the result for
-// pkResultHold, after which the battle ends unless both hosts rematched.
+// pkResultHold, after which the battle closes. It does not start again.
 func (s *Service) finishPk(b *pkBattle, round int64) {
+	s.finishPkHold(b, round, true, "")
+}
+
+func (s *Service) finishPkHold(b *pkBattle, round int64, hold bool, reason string) {
 	b.mu.Lock()
 	if b.phase != pkFighting || b.round != round {
 		b.mu.Unlock()
@@ -813,7 +749,7 @@ func (s *Service) finishPk(b *pkBattle, round int64) {
 		b.winner = 0
 	}
 	// Snapshot the fields the PK sink needs BEFORE releasing b.mu so a
-	// concurrent restartPk cannot zero them underneath us.
+	// concurrent EndPk/clear cannot zero them underneath us.
 	started, dur := b.started, b.duration
 	winnerSide := 0
 	switch b.winner {
@@ -822,17 +758,24 @@ func (s *Service) finishPk(b *pkBattle, round int64) {
 	case b.rightHost:
 		winnerSide = 2
 	}
+	ended := time.Now()
+	elapsed := int(ended.Sub(started) / time.Second)
+	if elapsed < 0 {
+		elapsed = 0
+	}
 	outcome := PkOutcome{
-		PkID:        b.id,
-		Round:       int(round),
-		Random:      b.random,
-		StartedAt:   started,
-		EndedAt:     time.Now(),
-		DurationSec: dur,
-		LeftRoomID:  b.left,
-		RightRoomID: b.right,
-		LeftHost:    b.leftHost,
-		RightHost:   b.rightHost,
+		PkID:                  b.id,
+		Round:                 int(round),
+		Random:                b.random,
+		StartedAt:             started,
+		EndedAt:               ended,
+		DurationSec:           dur,
+		ElapsedSec:            elapsed,
+		EndReason:             reason,
+		LeftRoomID:            b.left,
+		RightRoomID:           b.right,
+		LeftHost:              b.leftHost,
+		RightHost:             b.rightHost,
 		LeftReceivedCoins:     ls,
 		RightReceivedCoins:    rs,
 		LeftReceivedDiamonds:  b.leftReceivedDiamonds.Load(),
@@ -841,15 +784,22 @@ func (s *Service) finishPk(b *pkBattle, round int64) {
 		RightSentCoins:        b.rightSentCoins.Load(),
 		Winner:                winnerSide,
 	}
-	b.phase = pkResult
-	b.resultUntil = time.Now().Add(pkResultHold)
+	if hold {
+		b.phase = pkResult
+		b.resultUntil = time.Now().Add(pkResultHold)
+	} else {
+		b.phase = pkEnded
+	}
 	b.mu.Unlock()
-	s.pushPk(b, true)
-	// Hand off to the pk-rank engine (nil-safe; never blocks the timer).
+	if hold {
+		s.pushPk(b, true)
+	}
 	if s.pkSink != nil {
 		s.pkSink.PkFinished(context.Background(), outcome)
 	}
-	time.AfterFunc(pkResultHold, func() { s.expireResult(b, round) })
+	if hold {
+		time.AfterFunc(pkResultHold, func() { s.expireResult(b, round) })
+	}
 }
 
 // PkSink receives a PkOutcome when a PK round finishes. Installed by the
@@ -867,6 +817,12 @@ type PkOutcome struct {
 	StartedAt   time.Time
 	EndedAt     time.Time
 	DurationSec int
+	// ElapsedSec is wall time the fight actually ran. DurationSec is the
+	// configured length (usually 300). Ranking uses elapsed, not duration.
+	ElapsedSec int
+	// EndReason is empty when the timer finished the round, "stopped" when
+	// a host tapped End PK, "host_left" when a live closed mid-fight.
+	EndReason string
 
 	LeftRoomID  int64
 	RightRoomID int64
@@ -888,8 +844,7 @@ type PkOutcome struct {
 // a plain field read because the sink is set once at boot before any PK runs).
 func (s *Service) SetPkSink(sink PkSink) { s.pkSink = sink }
 
-// expireResult closes the battle when the result window of `round` passes
-// without a rematch (a rematch moved the round on, so this does nothing).
+// expireResult closes the battle when the result window of `round` passes.
 func (s *Service) expireResult(b *pkBattle, round int64) {
 	b.mu.Lock()
 	ended := b.phase == pkResult && b.round == round
@@ -931,11 +886,22 @@ func (s *Service) clearPk(b *pkBattle, reason string) {
 }
 
 // closePk ends any fight this room is in when the live ends. Only this room is
-// closing; the opponent stays live, so their side hears pkLeft.
+// closing; the opponent stays live, so their side hears pkLeft. The ranking
+// sink still sees the round — otherwise a host who leaves mid-fight vanishes
+// from the match log with no cancelled row.
 func (s *Service) closePk(r *room) {
-	if b := r.pk.Load(); b != nil {
-		s.clearPk(b, pkLeft)
+	b := r.pk.Load()
+	if b == nil {
+		return
 	}
+	b.mu.Lock()
+	round := b.round
+	phase := b.phase
+	b.mu.Unlock()
+	if phase == pkFighting {
+		s.finishPkHold(b, round, false, pkLeft)
+	}
+	s.clearPk(b, pkLeft)
 }
 
 // pkHostOf reports whether user is a side host of the battle r is in. The

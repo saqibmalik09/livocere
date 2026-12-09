@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.PkRankLevel
+import app.xani.core.net.PkRankMatch
 import app.xani.core.net.PkRankOverview
 import app.xani.core.net.PkRankReward
 import app.xani.core.net.Xani
@@ -49,7 +50,9 @@ import app.xani.ui.theme.rdp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.DateFormat
 import java.text.NumberFormat
+import java.util.Date
 import java.util.UUID
 
 /**
@@ -281,6 +284,8 @@ private fun PkRankBody(
                 }
                 PkRankRules(copy)
                 Spacer(Modifier.height(rdp(16)))
+                PkRankMatches(copy, ov.recentMatches)
+                Spacer(Modifier.height(rdp(16)))
                 XaniText(
                     copy.t(Copy.PkRankLadderTitle),
                     Type.LabelBold,
@@ -427,6 +432,101 @@ private fun PkRankRules(copy: Copy) {
             }
             Spacer(Modifier.height(rdp(2)))
         }
+    }
+}
+
+@Composable
+private fun PkRankMatches(copy: Copy, matches: List<PkRankMatch>) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(14)))
+            .background(ProfileTokens.Bg2)
+            .padding(rdp(14)),
+    ) {
+        XaniText(
+            copy.t(Copy.PkRankMatchesTitle),
+            Type.LabelBold,
+            color = ProfileTokens.Text,
+            fontSizeOverride = 14f,
+        )
+        Spacer(Modifier.height(rdp(8)))
+        if (matches.isEmpty()) {
+            XaniText(
+                copy.t(Copy.PkRankMatchesEmpty),
+                Type.Caption,
+                color = ProfileTokens.Sub,
+                fontSizeOverride = 12f,
+            )
+        } else {
+            matches.forEachIndexed { i, match ->
+                if (i > 0) Spacer(Modifier.height(rdp(10)))
+                MatchRow(copy, match)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MatchRow(copy: Copy, match: PkRankMatch) {
+    val resultKey = when (match.result) {
+        "win" -> Copy.PkRankResultWin
+        "loss" -> Copy.PkRankResultLoss
+        "draw" -> Copy.PkRankResultDraw
+        else -> Copy.PkRankResultCancelled
+    }
+    val accent = when {
+        match.counted -> Color(0xFF10B981)
+        match.result == "win" -> Color(0xFFF59E0B)
+        match.result == "loss" -> Color(0xFFFF4D4F)
+        else -> ProfileTokens.Sub
+    }
+    val opponent = match.opponentName.ifBlank { match.opponentUsername }.ifBlank { "" }
+    val whenText = if (match.wonAtMs > 0L) {
+        DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(match.wonAtMs))
+    } else {
+        ""
+    }
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            XaniText(copy.t(resultKey), Type.LabelBold, color = accent, fontSizeOverride = 13f)
+            Spacer(Modifier.width(rdp(8)))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .background(accent.copy(alpha = 0.12f))
+                    .padding(horizontal = rdp(8), vertical = rdp(2)),
+            ) {
+                XaniText(
+                    copy.t(if (match.counted) Copy.PkRankMatchCounted else Copy.PkRankMatchNotCounted),
+                    Type.Caption,
+                    color = accent,
+                    fontSizeOverride = 10f,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (whenText.isNotEmpty()) {
+                XaniText(whenText, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 11f)
+            }
+        }
+        if (opponent.isNotEmpty()) {
+            Spacer(Modifier.height(rdp(2)))
+            XaniText(
+                if (match.opponentUsername.isNotEmpty()) "$opponent @${match.opponentUsername}" else opponent,
+                Type.Caption,
+                color = ProfileTokens.Sub,
+                fontSizeOverride = 11f,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(rdp(2)))
+        XaniText(
+            match.reasonText.ifBlank { copy.t(Copy.PkRankMatchNotCounted) },
+            Type.Caption,
+            color = ProfileTokens.Text,
+            fontSizeOverride = 12f,
+        )
     }
 }
 

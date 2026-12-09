@@ -11,10 +11,11 @@ import org.json.JSONObject
  *
  * Stages are earned by winning Random PKs: a 5-minute fight, a win (not
  * a loss or draw), with enough gift coins received (and optionally sent)
- * during the fight — per-stage gates configured by operators. A loss, a
- * draw, or a cancel never resets ladder progress. Rewards credit through
- * the standard wallet ledger with an idempotency key, so a double-tap on
- * claim pays exactly once.
+ * during the fight — per-stage gates configured by operators. Every Random
+ * PK still appears on the rank screen (ended, missed, cancelled) with the
+ * server's reason when it did not count. A loss, a draw, or a cancel never
+ * resets ladder progress. Rewards credit through the standard wallet ledger
+ * with an idempotency key, so a double-tap on claim pays exactly once.
  */
 
 @Immutable
@@ -153,6 +154,42 @@ data class PkRankBadge(
     }
 }
 
+/** One Random PK this host finished — counted or not, with the reason. */
+@Immutable
+data class PkRankMatch(
+    val id: Long,
+    val opponentId: Long,
+    val opponentUsername: String,
+    val opponentName: String,
+    val result: String,
+    val counted: Boolean,
+    val skipReason: String,
+    val reasonText: String,
+    val elapsedSec: Int,
+    val durationSec: Int,
+    val receivedDiamonds: Long,
+    val sentCoins: Long,
+    val wonAtMs: Long,
+) {
+    companion object {
+        fun from(json: JSONObject) = PkRankMatch(
+            id = json.id("id"),
+            opponentId = json.id("opponent_id"),
+            opponentUsername = json.str("opponent_username"),
+            opponentName = json.str("opponent_name"),
+            result = json.str("result"),
+            counted = json.bool("counted"),
+            skipReason = json.str("skip_reason"),
+            reasonText = json.str("reason_text"),
+            elapsedSec = json.int("elapsed_sec"),
+            durationSec = json.int("duration_sec"),
+            receivedDiamonds = json.long("received_diamonds"),
+            sentCoins = json.long("sent_coins"),
+            wonAtMs = json.long("won_at_ms"),
+        )
+    }
+}
+
 /** My rank screen: standing + ladder + streak + claimables all in one. */
 @Immutable
 data class PkRankOverview(
@@ -165,6 +202,7 @@ data class PkRankOverview(
     /** 1 = daily ladder: pay highest stage at day end, Stage 1 tomorrow. */
     val cycleDays: Int = 1,
     val cycleEndsMs: Long = 0L,
+    val recentMatches: List<PkRankMatch> = emptyList(),
 ) {
     companion object {
         fun from(json: JSONObject) = PkRankOverview(
@@ -176,6 +214,7 @@ data class PkRankOverview(
             claimableCoins = json.long("claimable_coins"),
             cycleDays = json.int("cycle_days", 1).coerceAtLeast(1),
             cycleEndsMs = json.long("cycle_ends_ms"),
+            recentMatches = json.objects("recent_matches").map(PkRankMatch::from),
         )
     }
 }
@@ -200,6 +239,17 @@ class PkRankApi internal constructor(private val api: ApiClient) {
     /** Standing, ladder, streak, and rewards waiting to claim — one call. */
     suspend fun me(): ApiResponse<PkRankOverview> =
         api.get("/v1/me/pk/rank", authenticated = true) { PkRankOverview.from(it) }
+
+    /** History of my Random PKs — counted and not, newest first. */
+    suspend fun matches(beforeId: Long = 0L, limit: Int = 50): ApiResponse<List<PkRankMatch>> =
+        api.get(
+            "/v1/me/pk/rank/matches",
+            buildMap {
+                put("limit", limit.toString())
+                if (beforeId > 0L) put("before", beforeId.toString())
+            },
+            authenticated = true,
+        ) { it.objects("matches").map(PkRankMatch::from) }
 
     /** History of my PK-rank rewards, cursor paged. */
     suspend fun rewards(status: String = "", beforeId: Long = 0L, limit: Int = 50): ApiResponse<List<PkRankReward>> =

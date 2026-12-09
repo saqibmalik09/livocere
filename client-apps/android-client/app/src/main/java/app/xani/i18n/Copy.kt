@@ -893,6 +893,14 @@ class Copy(private val lang: String) {
         const val PkRankRewardCoins = "pk.rank_reward_coins"
         const val PkRankRewardDiamonds = "pk.rank_reward_diamonds"
         const val PkRankRewardBeans = "pk.rank_reward_beans"
+        const val PkRankMatchesTitle = "pk.rank_matches_title"
+        const val PkRankMatchesEmpty = "pk.rank_matches_empty"
+        const val PkRankMatchCounted = "pk.rank_match_counted"
+        const val PkRankMatchNotCounted = "pk.rank_match_not_counted"
+        const val PkRankResultWin = "pk.rank_result_win"
+        const val PkRankResultLoss = "pk.rank_result_loss"
+        const val PkRankResultDraw = "pk.rank_result_draw"
+        const val PkRankResultCancelled = "pk.rank_result_cancelled"
         const val LiveWatchEndedTitle = "live.watch_ended_title"
         const val LiveWatchEndedDuration = "live.watch_ended_duration"
         const val GamesTitle = "games.title"
@@ -2699,7 +2707,7 @@ private fun enA() = mapOf(
     Copy.PkLose to "Defeat",
     Copy.PkDraw to "Draw",
     Copy.PkResult to "Result",
-    Copy.PkResultHold to "{s}s left to rematch",
+    Copy.PkResultHold to "PK ends in {s}s",
     Copy.PkRematch to "Rematch",
     Copy.PkRematchWait to "Waiting for opponent…",
     Copy.PkEnd to "End PK",
@@ -2713,7 +2721,7 @@ private fun enA() = mapOf(
     Copy.PkHostLeft to "Left the PK",
     Copy.PkRandomCta to "Random PK — one tap to fight",
     Copy.PkRandomPairing to "Finding an opponent…",
-    Copy.PkRandomHint to "Fixed 5-minute fight · counts for your PK rank",
+    Copy.PkRandomHint to "Fixed 5-minute fight · wait for the timer · counts for your PK rank",
     Copy.PkRankTitle to "PK Ranking",
     Copy.PkRankIntro to "Climb today's stages by winning Random PKs. You are paid for the highest stage you reach today. Tomorrow starts again at Stage 1.",
     Copy.PkRankStage to "Stage {n} · {title}",
@@ -2729,9 +2737,9 @@ private fun enA() = mapOf(
     Copy.PkRankClaimedToast to "{n} coins credited to your wallet",
     Copy.PkRankRulesTitle to "How you earn",
     Copy.PkRankRuleRandom to "Only Random PK counts (not Friend PK)",
-    Copy.PkRankRuleDuration to "Fight has to run the full 5 minutes",
+    Copy.PkRankRuleDuration to "Fight has to run the full 5 minutes. Ending PK early or leaving the live does not count",
     Copy.PkRankRuleWin to "You have to win — a loss or draw doesn't count",
-    Copy.PkRankRuleGifts to "Each stage has its own gift gates (received / sent)",
+    Copy.PkRankRuleGifts to "Each stage has a gift gate (diamonds received / coins sent). A miss is listed below with the reason",
     Copy.PkRankRuleStreak to "Streak breaks on a loss or on a day with no counted win",
     Copy.PkRankRuleDaily to "Stages reset every day. You are paid once for the highest stage you reached, then tomorrow starts at Stage 1.",
     Copy.PkRankBadgeStreak to "{n}d streak",
@@ -2743,6 +2751,14 @@ private fun enA() = mapOf(
     Copy.PkRankRewardCoins to "{n} coins",
     Copy.PkRankRewardDiamonds to "{n} diamonds",
     Copy.PkRankRewardBeans to "{n} beans",
+    Copy.PkRankMatchesTitle to "Recent matches",
+    Copy.PkRankMatchesEmpty to "No Random PKs recorded yet. Wins, losses, draws, and cancelled fights all appear here.",
+    Copy.PkRankMatchCounted to "Counted",
+    Copy.PkRankMatchNotCounted to "Not counted",
+    Copy.PkRankResultWin to "Win",
+    Copy.PkRankResultLoss to "Loss",
+    Copy.PkRankResultDraw to "Draw",
+    Copy.PkRankResultCancelled to "Cancelled",
     Copy.LiveWatchEndedTitle to "This live has ended",
     Copy.LiveWatchEndedDuration to "Was live for",
     Copy.GamesTitle to "Games",

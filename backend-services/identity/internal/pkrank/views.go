@@ -69,6 +69,17 @@ type Overview struct {
 	CycleDays    int   `json:"cycle_days"`
 	CycleStartMs int64 `json:"cycle_start_ms"`
 	CycleEndsMs  int64 `json:"cycle_ends_ms"`
+	// RecentMatches is this host's latest Random PKs — counted wins and
+	// the ones that did not count, each with a reason.
+	RecentMatches []MatchView `json:"recent_matches"`
+}
+
+// MatchView is one Random PK this host finished, as the profile and admin
+// console draw it. ReasonText is English, ready to show.
+type MatchView struct {
+	store.PkWin
+	ReasonText string `json:"reason_text"`
+	WonAtMs    int64  `json:"won_at_ms"`
 }
 
 // Overview reads one host's standing. Grades them in passing (throttled), so
@@ -153,7 +164,37 @@ func (s *Service) Overview(ctx context.Context, userID int64) (Overview, error) 
 	for _, r := range open {
 		out.ClaimableCoins += r.Amount
 	}
+	recent, err := s.st.ListPkWins(ctx, store.PkWinQuery{UserID: userID, Limit: 20})
+	if err != nil {
+		return Overview{}, err
+	}
+	out.RecentMatches = s.matchViews(recent)
 	return out, nil
+}
+
+func (s *Service) toMatchView(w store.PkWin) MatchView {
+	v := MatchView{PkWin: w, ReasonText: matchReasonText(w, s.RandomDurationSec())}
+	if !w.WonAt.IsZero() {
+		v.WonAtMs = w.WonAt.UnixMilli()
+	}
+	return v
+}
+
+func (s *Service) matchViews(rows []store.PkWin) []MatchView {
+	out := make([]MatchView, 0, len(rows))
+	for _, w := range rows {
+		out = append(out, s.toMatchView(w))
+	}
+	return out
+}
+
+// Matches pages one host's Random-PK log, newest first.
+func (s *Service) Matches(ctx context.Context, userID, beforeID int64, limit int) ([]MatchView, error) {
+	rows, err := s.st.ListPkWins(ctx, store.PkWinQuery{UserID: userID, BeforeID: beforeID, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	return s.matchViews(rows), nil
 }
 
 // Badge is the compact streak + monthly projection shown on a public
@@ -194,7 +235,8 @@ type ProgressPage struct {
 // ProgressRow is one host in the console table.
 type ProgressRow struct {
 	store.PkStreakRow
-	Live Standing `json:"live"`
+	Live      Standing   `json:"live"`
+	LastMatch *MatchView `json:"last_match,omitempty"`
 }
 
 // Progress pages hosts, biggest wins first; standing is live.
@@ -207,12 +249,25 @@ func (s *Service) Progress(ctx context.Context, q store.PkStreakQuery) (Progress
 	if err != nil {
 		return ProgressPage{}, err
 	}
+	ids := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.UserID)
+	}
+	latest, err := s.st.LatestPkWinByUsers(ctx, ids)
+	if err != nil {
+		return ProgressPage{}, err
+	}
 	out := ProgressPage{Rows: make([]ProgressRow, 0, len(rows))}
 	for _, r := range rows {
-		out.Rows = append(out.Rows, ProgressRow{
+		row := ProgressRow{
 			PkStreakRow: r,
 			Live:        StandingOf(ladder, r.LifetimeWins),
-		})
+		}
+		if w, ok := latest[r.UserID]; ok {
+			v := s.toMatchView(w)
+			row.LastMatch = &v
+		}
+		out.Rows = append(out.Rows, row)
 	}
 	if len(rows) == q.Limit && q.Limit > 0 {
 		last := rows[len(rows)-1]
