@@ -63,9 +63,13 @@ type FactFilter struct {
 	RoomID     int64
 	GiftID     int64
 	Status     int16 // 0 = any
-	From, To   time.Time
-	Cursor     Cursor
-	Limit      int
+	// Lucky: only gifts whose primary catalog category is lucky.
+	Lucky bool
+	// Wins: only gifts that paid a random-reward (lucky) win.
+	Wins     bool
+	From, To time.Time
+	Cursor   Cursor
+	Limit    int
 }
 
 // ListFacts pages facts newest first on the (party, created_at, id) indexes.
@@ -95,6 +99,21 @@ func (s *Store) ListFacts(ctx context.Context, f FactFilter) ([]Fact, Cursor, er
 	}
 	if f.Status > 0 {
 		add("status = ?", f.Status)
+	}
+	if f.Wins {
+		where += " AND random_win_coins > 0"
+	}
+	if f.Lucky {
+		where += ` AND (
+		    EXISTS (
+		      SELECT 1 FROM public.gifts g
+		      JOIN public.gift_categories c ON c.id = g.category_id
+		      WHERE g.id = gifting.gifts.gift_id AND c.lucky)
+		    OR EXISTS (
+		      SELECT 1 FROM gifting.gift_category_links l
+		      JOIN public.gift_categories c ON c.id = l.category_id
+		      WHERE l.gift_id = gifting.gifts.gift_id AND c.lucky)
+		  )`
 	}
 	if !f.Cursor.At.IsZero() {
 		args = append(args, f.Cursor.At, f.Cursor.ID)

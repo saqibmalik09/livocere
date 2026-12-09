@@ -143,6 +143,8 @@ fun ProfileScreen(
     var fromWallet by rememberSaveable { mutableStateOf(false) }
     /** Transfer opened from Withdraw Diamonds → back goes to Withdraw. */
     var fromWithdraw by rememberSaveable { mutableStateOf(false) }
+    /** Transfer opened from Withdraw via Seller → back goes to that list. */
+    var fromSellerPayroll by rememberSaveable { mutableStateOf(false) }
     var statsKind by rememberSaveable { mutableStateOf(ProfileStatsKind.Following) }
     var helpTicketId by rememberSaveable { mutableStateOf(0L) }
     var roleRequestId by rememberSaveable { mutableStateOf(0L) }
@@ -256,6 +258,7 @@ fun ProfileScreen(
             "transfer" -> {
                 fromWallet = false
                 fromWithdraw = false
+                fromSellerPayroll = false
                 route = ProfileRoute.Transfer
             }
             "exchange" -> {
@@ -501,6 +504,7 @@ fun ProfileScreen(
                 onTransfer = {
                     fromWithdraw = true
                     fromWallet = false
+                    fromSellerPayroll = false
                     route = ProfileRoute.Transfer
                 },
             )
@@ -523,6 +527,7 @@ fun ProfileScreen(
                 onTransfer = {
                     fromWallet = true
                     fromWithdraw = false
+                    fromSellerPayroll = false
                     route = ProfileRoute.Transfer
                 },
                 onExchange = {
@@ -563,10 +568,12 @@ fun ProfileScreen(
                 copy = copy,
                 onBack = {
                     route = when {
+                        fromSellerPayroll -> ProfileRoute.SellerPayroll
                         fromWithdraw -> ProfileRoute.Withdraw
                         fromWallet -> ProfileRoute.Balance
                         else -> ProfileRoute.Home
                     }
+                    fromSellerPayroll = false
                     fromWithdraw = false
                     fromWallet = false
                 },
@@ -613,6 +620,12 @@ fun ProfileScreen(
                 copy = copy,
                 payrollOnly = true,
                 onBack = { route = ProfileRoute.Withdraw },
+                onTransfer = {
+                    fromSellerPayroll = true
+                    fromWithdraw = false
+                    fromWallet = false
+                    route = ProfileRoute.Transfer
+                },
             )
             ProfileRoute.Share -> ProfileShareScreen(
                 copy = copy,

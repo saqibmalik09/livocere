@@ -73,7 +73,7 @@ export type PolicyVersion = {
   policy_id: string
   version_no: number
   status: 'draft' | 'active' | 'retired'
-  body: EligibilityBody | DistributionBody
+  body: EligibilityBody | DistributionBody | RandomRewardBody
   summary: string
   activation: string
   activated_by?: string
@@ -83,9 +83,27 @@ export type PolicyVersion = {
   created_at: string
 }
 
+export type RandomRewardTier = { label?: string; bps: number; weight: number }
+
+export type RandomRewardBody = {
+  tiers?: RandomRewardTier[]
+  max_bps?: number
+  per_user_day_coins?: number
+  platform_guard_bps?: number
+  notify?: boolean
+  message?: string
+  banner_key?: string
+  banner_active?: boolean
+  window_days?: number
+  max_return_bps?: number
+  max_loss_bps?: number
+  accumulate_min_coins?: number
+  accumulate_min_gifts?: number
+}
+
 export type Policy = {
   id: string
-  kind: 'eligibility' | 'distribution' | 'program'
+  kind: 'eligibility' | 'distribution' | 'program' | 'random_reward'
   scope_kind: 'global' | 'category' | 'gift'
   scope_id?: string
   name: string
@@ -115,6 +133,8 @@ export type GiftRow = {
   coins: number
   diamonds: number
   cashback_coins?: number
+  random_win_coins?: number
+  lucky?: boolean
   combo: number
   room_id?: string
   status: number
@@ -194,6 +214,7 @@ export type Fact = {
   platform_diamonds: number
   share_diamonds: number
   cashback_coins: number
+  random_win_coins?: number
   status: number
   sender_role_id: number
   receiver_role_id: number
@@ -218,6 +239,8 @@ export type Detail = {
 
 export type ShareRow = LedgerAllocation & { gift_id: string; created_at: string }
 
+export type PolicyCounts = { Eligibility: number; Distribution: number; RandomReward?: number }
+
 export type TreeGift = {
   id: string
   category_id: string
@@ -228,7 +251,7 @@ export type TreeGift = {
   animation_key?: string
   status: number
   sort_order: number
-  policies: { Eligibility: number; Distribution: number }
+  policies: PolicyCounts
 }
 
 export type TreeCategory = {
@@ -238,12 +261,12 @@ export type TreeCategory = {
   status: number
   sort_order: number
   lucky: boolean
-  policies: { Eligibility: number; Distribution: number }
+  policies: PolicyCounts
   gifts: TreeGift[]
   children: TreeCategory[]
 }
 
-export type Tree = { categories: TreeCategory[]; global: { Eligibility: number; Distribution: number }; version: number; rev: number }
+export type Tree = { categories: TreeCategory[]; global: PolicyCounts; version: number; rev: number }
 
 export type Conversion = {
   version: number
@@ -386,6 +409,7 @@ export const GIFTING_TEXT: Record<string, string> = {
   // kinds
   eligibility: 'Who can send',
   distribution: 'Where the value goes',
+  random_reward: 'Lucky win',
   program: 'Programs',
   // scopes
   global: 'Everywhere',
@@ -464,11 +488,11 @@ export const GIFTING_TEXT: Record<string, string> = {
   'page.overview': 'Gifting',
   'page.overview.sub': 'Who may gift whom, where the value goes, and every gift ever sent — with the rule that priced it.',
   'page.policies': 'Policies',
-  'page.policies.sub': 'A policy is a named rule-set at one scope. Each save is a new version; history never changes.',
+  'page.policies.sub': 'A policy is a named rule-set at one scope. Edit and Save update the current version in place. Retired history can still be copied as a new version.',
   'page.catalog': 'Catalog tree',
   'page.catalog.sub': 'Categories can nest; a gift can live in several categories. Rules on a parent reach every child unless a child overrides a field.',
   'page.records': 'Records',
-  'page.records.sub': 'Every gift sent, with its money trail. Nothing here is edited or deleted.',
+  'page.records.sub': 'Every gift sent, including lucky-category sends and lucky wins, with its money trail.',
   'page.users': 'Person',
   'page.settings': 'Gifting engine',
   'inherit.hint': 'Leave a field untouched to inherit it from the wider scope (gift → category → parent category → everywhere → built-in default).',

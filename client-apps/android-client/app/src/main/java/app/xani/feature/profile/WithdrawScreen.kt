@@ -2,6 +2,7 @@ package app.xani.feature.profile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -133,12 +134,13 @@ internal fun WithdrawScreen(
             WithdrawHeader(copy, home, homeLoading, homeError) { homeKey++ }
 
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = rdp(16), vertical = rdp(10)),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = rdp(16), vertical = rdp(10)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
-                WdTab(copy.t(Copy.WithdrawTabMethods), tab == 0, Modifier.weight(1f)) { tab = 0 }
-                WdTab(copy.t(Copy.WithdrawTabRequests), tab == 1, Modifier.weight(1f)) { tab = 1 }
-                WdTab(copy.t(Copy.TransferTitle), active = false, Modifier.weight(1f), onClick = onTransfer)
+                WdTab(copy.t(Copy.WithdrawTabMethods), tab == 0) { tab = 0 }
+                WdTab(copy.t(Copy.WithdrawTabRequests), tab == 1) { tab = 1 }
+                WdTab(copy.t(Copy.TransferTitle), active = false, onClick = onTransfer)
             }
             if (banner.isNotEmpty()) {
                 Box(
@@ -151,7 +153,7 @@ internal fun WithdrawScreen(
             }
 
             when (tab) {
-                0 -> MethodsTab(copy, home, homeLoading, onSellerPayroll) { picked = it }
+                0 -> MethodsTab(copy, home, homeLoading, onSellerPayroll, onTransfer) { picked = it }
                 else -> RequestsTab(copy, requestsKey)
             }
         }
@@ -249,13 +251,13 @@ private fun ordinal(n: Int): String {
 }
 
 @Composable
-private fun WdTab(label: String, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun WdTab(label: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier
             .clip(RoundedCornerShape(rdp(12)))
             .background(if (active) ProfileTokens.Text else ProfileTokens.Bg2)
             .pressable(onClick = onClick)
-            .padding(vertical = rdp(10)),
+            .padding(horizontal = rdp(14), vertical = rdp(10)),
         contentAlignment = Alignment.Center,
     ) {
         XaniText(label, Type.LabelBold, color = if (active) Color.White else ProfileTokens.Text, fontSizeOverride = 13f, maxLines = 1)
@@ -270,38 +272,28 @@ private fun MethodsTab(
     home: WithdrawHomeData?,
     loading: Boolean,
     onSellerPayroll: () -> Unit,
+    onTransfer: () -> Unit,
     onPick: (PaymentMethodData) -> Unit,
 ) {
     val methods = home?.methods.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rdp(32))) {
         item(key = "seller") {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = rdp(16), vertical = rdp(5))
-                    .clip(RoundedCornerShape(rdp(16)))
-                    .background(ProfileTokens.Text)
-                    .pressable(onClick = onSellerPayroll)
-                    .padding(rdp(14)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(rdp(44)).clip(RoundedCornerShape(rdp(12))).background(Color.White.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ProfileIco.Path("M12 4v12m0 0l-4-4m4 4l4-4M4 20h16", Color.White)
-                }
-                Spacer(Modifier.width(rdp(12)))
-                Column(Modifier.weight(1f)) {
-                    XaniText(copy.t(Copy.WithdrawViaSeller), Type.LabelBold, color = Color.White, fontSizeOverride = 15f, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    XaniText(
-                        copy.t(Copy.WithdrawViaSellerSub), Type.Caption, color = Color.White.copy(alpha = 0.75f),
-                        fontSizeOverride = 12f, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(rdp(8)))
-                ProfileIco.Chevron(Color.White.copy(alpha = 0.7f), rdp(16))
-            }
+            AltCashoutCard(
+                title = copy.t(Copy.WithdrawViaSeller),
+                sub = copy.t(Copy.WithdrawViaSellerSub),
+                icon = "M12 4v12m0 0l-4-4m4 4l4-4M4 20h16",
+                dark = true,
+                onClick = onSellerPayroll,
+            )
+        }
+        item(key = "transfer") {
+            AltCashoutCard(
+                title = copy.t(Copy.TransferTitle),
+                sub = copy.t(Copy.WithdrawViaTransferSub),
+                icon = "M4 7h12m0 0l-3-3m3 3l-3 3M20 17H8m0 0l3 3m-3-3l3-3",
+                dark = false,
+                onClick = onTransfer,
+            )
         }
         item(key = "head") {
             XaniText(
@@ -321,6 +313,36 @@ private fun MethodsTab(
         } else {
             items(methods, key = { it.id }) { m -> MethodCard(copy, m) { onPick(m) } }
         }
+    }
+}
+
+@Composable
+private fun AltCashoutCard(title: String, sub: String, icon: String, dark: Boolean, onClick: () -> Unit) {
+    val bg = if (dark) ProfileTokens.Text else ProfileTokens.Accent
+    val on = Color.White
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = rdp(16), vertical = rdp(5))
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(bg)
+            .pressable(onClick = onClick)
+            .padding(rdp(14)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(rdp(44)).clip(RoundedCornerShape(rdp(12))).background(on.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            ProfileIco.Path(icon, on)
+        }
+        Spacer(Modifier.width(rdp(12)))
+        Column(Modifier.weight(1f)) {
+            XaniText(title, Type.LabelBold, color = on, fontSizeOverride = 15f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            XaniText(sub, Type.Caption, color = on.copy(alpha = 0.75f), fontSizeOverride = 12f, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(rdp(8)))
+        ProfileIco.Chevron(on.copy(alpha = 0.7f), rdp(16))
     }
 }
 

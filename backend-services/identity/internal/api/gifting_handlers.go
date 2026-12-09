@@ -556,7 +556,8 @@ func (h *handlers) adminGiftVersionCreate(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusCreated, "Draft saved.", v)
 }
 
-// adminGiftVersionUpdate: PUT /v1/admin/gifting/versions/{id} {body, activation} — drafts only.
+// adminGiftVersionUpdate: PUT /v1/admin/gifting/versions/{id} {body, activation}
+// rewrites a draft or active version in place (no new policy or version).
 func (h *handlers) adminGiftVersionUpdate(w http.ResponseWriter, r *http.Request, p principal) {
 	if !h.giftingOr503(w) {
 		return
@@ -590,14 +591,17 @@ func (h *handlers) adminGiftVersionUpdate(w http.ResponseWriter, r *http.Request
 	v, err := h.gstore.UpdateDraft(r.Context(), id, req.Body, summary, req.Activation)
 	if err != nil {
 		if errors.Is(err, gstore.ErrConflict) {
-			httpx.WriteError(w, httpx.E(http.StatusConflict, "not_draft", "Only a draft can be edited. Create a new version instead."))
+			httpx.WriteError(w, httpx.E(http.StatusConflict, "not_editable", "This version cannot be edited. Copy it as a new version instead."))
 			return
 		}
 		giftingErr(w, err)
 		return
 	}
+	if v.Status == gifting.StatusActive {
+		h.gifting.Invalidate()
+	}
 	_ = h.gstore.Audit(r.Context(), h.ids(), p.UserID, "version.update", "policy", pol.ID, map[string]any{"version_id": v.ID})
-	httpx.WriteJSON(w, http.StatusOK, "Draft saved.", v)
+	httpx.WriteJSON(w, http.StatusOK, "Saved.", v)
 }
 
 // adminGiftVersionActivate: POST /v1/admin/gifting/versions/{id}/activate
@@ -627,15 +631,15 @@ func (h *handlers) adminGiftSimulate(w http.ResponseWriter, r *http.Request, _ p
 		return
 	}
 	var req struct {
-		SenderID     string                     `json:"sender_id"`
-		ReceiverID   string                     `json:"receiver_id"`
-		GiftID       string                     `json:"gift_id"`
-		Count        int                        `json:"count"`
-		LiveMode     string                     `json:"live_mode"`
-		LiveRole     string                     `json:"live_role"`
-		InPk         bool                       `json:"in_pk"`
-		Eligibility  *gifting.EligibilityBody   `json:"eligibility"`
-		Distribution *gifting.DistributionBody  `json:"distribution"`
+		SenderID     string                    `json:"sender_id"`
+		ReceiverID   string                    `json:"receiver_id"`
+		GiftID       string                    `json:"gift_id"`
+		Count        int                       `json:"count"`
+		LiveMode     string                    `json:"live_mode"`
+		LiveRole     string                    `json:"live_role"`
+		InPk         bool                      `json:"in_pk"`
+		Eligibility  *gifting.EligibilityBody  `json:"eligibility"`
+		Distribution *gifting.DistributionBody `json:"distribution"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -948,6 +952,8 @@ func (h *handlers) adminGiftRecords(w http.ResponseWriter, r *http.Request, _ pr
 	f := gstore.FactFilter{
 		ReceiverID: queryID(r, "receiver_id"), SenderID: queryID(r, "sender_id"), RoomID: queryID(r, "room_id"), GiftID: queryID(r, "gift_id"),
 		Status: int16(atoi(q.Get("status"))), Cursor: gstore.ParseCursor(q.Get("cursor")), Limit: atoi(q.Get("limit")),
+		Lucky: q.Get("lucky") == "1" || q.Get("lucky") == "true",
+		Wins:  q.Get("wins") == "1" || q.Get("wins") == "true",
 	}
 	if t, err := time.Parse("2006-01-02", q.Get("from")); err == nil {
 		f.From = t

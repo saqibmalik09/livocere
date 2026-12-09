@@ -80,13 +80,20 @@ internal data class SellerEntry(val action: SellerAction, val seller: PublicSell
  * optional / required payment screenshot, my requests with their status, and
  * my disputes with their chat threads.
  *
- * [payrollOnly] narrows the list to sellers with payroll enabled and shows only
- * the Sellers + Withdrawals tabs (used from WithdrawScreen).
+ * [payrollOnly] narrows the list to sellers with payroll enabled and shows
+ * Sellers + Withdrawals + Transfer (used from WithdrawScreen). Transfer opens
+ * the same wallet transfer screen.
  * [entry] opens straight into one seller's form (picked from the wallet);
  * backing out of that form returns to the caller instead of this list.
  */
 @Composable
-internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit, payrollOnly: Boolean = false, entry: SellerEntry? = null) {
+internal fun CoinSellersScreen(
+    copy: Copy,
+    onBack: () -> Unit,
+    payrollOnly: Boolean = false,
+    entry: SellerEntry? = null,
+    onTransfer: () -> Unit = {},
+) {
     var tab by rememberSaveable(payrollOnly) { mutableStateOf(0) }
     var list by remember { mutableStateOf(entry?.list) }
     var loading by remember { mutableStateOf(true) }
@@ -182,7 +189,7 @@ internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit, payrollOnly: Bool
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
                 val tabs = if (payrollOnly) {
-                    listOf(copy.t(Copy.SellerTabSellers), copy.t(Copy.SellerPayrollTab))
+                    listOf(copy.t(Copy.SellerTabSellers), copy.t(Copy.SellerPayrollTab), copy.t(Copy.TransferTitle))
                 } else {
                     listOf(
                         copy.t(Copy.SellerTabSellers), copy.t(Copy.SellerTabMyRequests),
@@ -190,13 +197,19 @@ internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit, payrollOnly: Bool
                     )
                 }
                 tabs.forEachIndexed { i, label ->
+                    val transferTab = payrollOnly && i == 2
                     Box(
                         Modifier.clip(RoundedCornerShape(rdp(12)))
-                            .background(if (tab == i) ProfileTokens.Text else ProfileTokens.Bg2)
-                            .pressable(onClick = { tab = i }).padding(horizontal = rdp(14), vertical = rdp(10)),
+                            .background(if (!transferTab && tab == i) ProfileTokens.Text else ProfileTokens.Bg2)
+                            .pressable(onClick = { if (transferTab) onTransfer() else tab = i })
+                            .padding(horizontal = rdp(14), vertical = rdp(10)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        XaniText(label, Type.LabelBold, color = if (tab == i) Color.White else ProfileTokens.Text, fontSizeOverride = 12f, maxLines = 1)
+                        XaniText(
+                            label, Type.LabelBold,
+                            color = if (!transferTab && tab == i) Color.White else ProfileTokens.Text,
+                            fontSizeOverride = 12f, maxLines = 1,
+                        )
                     }
                 }
             }

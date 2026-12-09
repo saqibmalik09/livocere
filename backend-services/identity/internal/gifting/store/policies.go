@@ -270,12 +270,13 @@ func (s *Store) NewVersion(ctx context.Context, versionID, policyID int64, body 
 	return v, nil
 }
 
-// UpdateDraft replaces a draft version's body in place (drafts are the only
-// mutable versions; an active one is retired by activating a successor).
+// UpdateDraft replaces a draft or active version's body in place so an
+// operator can edit and save without creating a new policy or version.
+// Retired versions stay immutable (copy-as-new still creates a draft).
 func (s *Store) UpdateDraft(ctx context.Context, versionID int64, body json.RawMessage, summary, activation string) (PolicyVersion, error) {
 	v, err := scanVersion(s.pool.QueryRow(ctx,
 		`UPDATE gifting.policy_versions AS v SET body = $2, summary = $3, activation = $4
-		 WHERE v.id = $1 AND v.status = 'draft' RETURNING `+versionCols,
+		 WHERE v.id = $1 AND v.status IN ('draft', 'active') RETURNING `+versionCols,
 		versionID, body, summary, activation))
 	if noRows(err) {
 		return PolicyVersion{}, ErrConflict

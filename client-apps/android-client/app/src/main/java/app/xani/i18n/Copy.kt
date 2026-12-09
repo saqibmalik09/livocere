@@ -307,6 +307,7 @@ class Copy(private val lang: String) {
         const val WithdrawPickMethod = "withdraw.pick_method"
         const val WithdrawViaSeller = "withdraw.via_seller"
         const val WithdrawViaSellerSub = "withdraw.via_seller_sub"
+        const val WithdrawViaTransferSub = "withdraw.via_transfer_sub"
         const val WithdrawAccountTitle = "withdraw.account_title"
         const val WithdrawAmount = "withdraw.amount"
         const val WithdrawSubmit = "withdraw.submit"
@@ -2186,6 +2187,7 @@ private fun enA() = mapOf(
     Copy.WithdrawPickMethod to "Choose how you want to be paid",
     Copy.WithdrawViaSeller to "Withdraw via a seller",
     Copy.WithdrawViaSellerSub to "Choose an allowed seller to pay you. Same diamond limits as official withdraw.",
+    Copy.WithdrawViaTransferSub to "Send diamonds to another user. Same Transfer as in Wallet.",
     Copy.WithdrawAccountTitle to "Account holder name",
     Copy.WithdrawAmount to "Diamonds to withdraw",
     Copy.WithdrawSubmit to "Submit request",
@@ -4383,6 +4385,7 @@ private val Ar by lazy { mapOf(
     Copy.SellerPayrollCount to "{n} مقبولة",
     Copy.WithdrawViaSeller to "سحب عبر بائع",
     Copy.WithdrawViaSellerSub to "اختر بائعاً مسموحاً ليدفع لك. نفس حدود الألماس للسحب الرسمي.",
+    Copy.WithdrawViaTransferSub to "أرسل الألماس إلى مستخدم آخر. نفس التحويل الموجود في المحفظة.",
     Copy.HelpSubject to "الموضوع",
     Copy.HelpMessage to "الرسالة",
     Copy.HelpSubmit to "إرسال",
@@ -5152,6 +5155,7 @@ private val Bn by lazy { mapOf(
     Copy.SellerPayrollCount to "{n}টি অনুমোদিত",
     Copy.WithdrawViaSeller to "সেলারের মাধ্যমে উত্তোলন",
     Copy.WithdrawViaSellerSub to "অনুমোদিত সেলার বেছে নিন। অফিসিয়াল উত্তোলনের একই ডায়মন্ড সীমা।",
+    Copy.WithdrawViaTransferSub to "অন্য ব্যবহারকারীকে ডায়মন্ড পাঠান। ওয়ালেটের একই ট্রান্সফার।",
     Copy.HelpSubject to "বিষয়",
     Copy.HelpMessage to "বার্তা",
     Copy.HelpSubmit to "পাঠান",
@@ -5922,6 +5926,7 @@ private val Fil by lazy { mapOf(
     Copy.SellerPayrollCount to "{n} naaprubahan",
     Copy.WithdrawViaSeller to "Withdraw sa seller",
     Copy.WithdrawViaSellerSub to "Pumili ng allowed seller na magbabayad sa iyo. Parehong diamond limits sa official withdraw.",
+    Copy.WithdrawViaTransferSub to "Magpadala ng diamonds sa ibang user. Parehong Transfer sa Wallet.",
     Copy.HelpSubject to "Paksa",
     Copy.HelpMessage to "Mensahe",
     Copy.HelpSubmit to "Isumite",

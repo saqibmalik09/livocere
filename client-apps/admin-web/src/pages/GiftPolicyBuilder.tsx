@@ -11,6 +11,8 @@ import {
   type Condition,
   type DistributionBody,
   type EligibilityBody,
+  type RandomRewardBody,
+  type RandomRewardTier,
   type Simulation,
   type Tree,
   type TreeCategory,
@@ -25,15 +27,20 @@ import {
  */
 
 export type BuilderValue = {
-  kind: 'eligibility' | 'distribution'
+  kind: 'eligibility' | 'distribution' | 'random_reward'
   scope_kind: 'global' | 'category' | 'gift'
   scope_id: string
   name: string
   description: string
   priority: number
   activation: string
-  body: EligibilityBody | DistributionBody
+  body: EligibilityBody | DistributionBody | RandomRewardBody
 }
+
+const emptyLuckyTiers: RandomRewardTier[] = [
+  { label: 'No win', bps: 0, weight: 70 },
+  { label: 'Win', bps: 5000, weight: 30 },
+]
 
 export const emptyBuilder = (kind: BuilderValue['kind']): BuilderValue => ({
   kind,
@@ -43,7 +50,12 @@ export const emptyBuilder = (kind: BuilderValue['kind']): BuilderValue => ({
   description: '',
   priority: 0,
   activation: 'immediate',
-  body: kind === 'distribution' ? { allocations: [{ target: 'receiver', bps: 9000, asset: 'diamonds' }], remainder: 'platform' } : {},
+  body:
+    kind === 'distribution'
+      ? { allocations: [{ target: 'receiver', bps: 9000, asset: 'diamonds' }], remainder: 'platform' }
+      : kind === 'random_reward'
+        ? { tiers: emptyLuckyTiers, notify: true }
+        : {},
 })
 
 type Props = {
@@ -237,7 +249,7 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
   const timer = useRef<number | null>(null)
 
   const body = value.body
-  const setBody = (b: EligibilityBody | DistributionBody) => onChange({ ...value, body: b })
+  const setBody = (b: EligibilityBody | DistributionBody | RandomRewardBody) => onChange({ ...value, body: b })
 
   // Live validation + summary, debounced to the server (cheap: no DB write).
   useEffect(() => {
@@ -307,6 +319,8 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
 
       {value.kind === 'eligibility' ? (
         <EligibilityCards body={body as EligibilityBody} onChange={setBody} roles={roles} vocab={vocab} tree={tree} />
+      ) : value.kind === 'random_reward' ? (
+        <RandomRewardCards body={body as RandomRewardBody} onChange={setBody} />
       ) : (
         <DistributionCards body={body as DistributionBody} onChange={setBody} roles={roles} vocab={vocab} tree={tree} />
       )}
@@ -329,7 +343,7 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
         </p>
       </Card>
 
-      <Simulator value={value} vocab={vocab} tree={tree} />
+      {value.kind !== 'random_reward' ? <Simulator value={value} vocab={vocab} tree={tree} /> : null}
 
       <div>
         <Button type="button" size="sm" variant="ghost" onClick={() => setAdvanced(!advanced)}>
@@ -353,7 +367,82 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
 export function builderIsValid(v: BuilderValue): string {
   if (!v.name.trim()) return 'Give the policy a name.'
   if (v.scope_kind !== 'global' && !v.scope_id) return `Choose the ${v.scope_kind}.`
+  if (v.kind === 'random_reward') {
+    const tiers = (v.body as RandomRewardBody).tiers || []
+    if (tiers.length === 0) return 'Add at least one lucky-win tier (include a 0 bps “no win” row).'
+    if (tiers.some((x) => x.weight <= 0)) return 'Each tier needs a weight greater than 0.'
+  }
   return ''
+}
+
+function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChange: (b: RandomRewardBody) => void }) {
+  const tiers = body.tiers || []
+  const set = <K extends keyof RandomRewardBody>(k: K, v: RandomRewardBody[K] | undefined) => {
+    const next = { ...body }
+    if (v === undefined) delete next[k]
+    else next[k] = v
+    onChange(next)
+  }
+  const setTier = (i: number, t: RandomRewardTier) => onChange({ ...body, tiers: tiers.map((x, j) => (j === i ? t : x)) })
+  return (
+    <>
+      <Card title="2 · Lucky win chances">
+        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+          Weighted draw on each gift in this scope. Bps is the share of the gift value paid back to the sender (0 = no win). Weight is relative chance.
+        </p>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Label</th>
+              <th>Win (bps)</th>
+              <th>Weight</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {tiers.map((tier, i) => (
+              <tr key={i}>
+                <td>
+                  <Field label="" value={tier.label || ''} onChange={(e) => setTier(i, { ...tier, label: e.target.value })} />
+                </td>
+                <td>
+                  <Field label="" type="number" min={0} value={String(tier.bps)} onChange={(e) => setTier(i, { ...tier, bps: Number(e.target.value) || 0 })} />
+                </td>
+                <td>
+                  <Field label="" type="number" min={1} value={String(tier.weight)} onChange={(e) => setTier(i, { ...tier, weight: Number(e.target.value) || 0 })} />
+                </td>
+                <td>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => onChange({ ...body, tiers: tiers.filter((_, j) => j !== i) })}>
+                    Remove
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <Button type="button" size="sm" variant="ghost" onClick={() => onChange({ ...body, tiers: [...tiers, { label: '', bps: 0, weight: 1 }] })}>
+          + Add tier
+        </Button>
+      </Card>
+      <Card title="3 · Caps and notice">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+          <Field label="Max bps of one win (0 = default)" type="number" min={0} value={String(body.max_bps ?? '')} onChange={(e) => set('max_bps', e.target.value === '' ? undefined : Number(e.target.value))} />
+          <Field label="Sender day cap (coins, 0 = none)" type="number" min={0} value={String(body.per_user_day_coins ?? '')} onChange={(e) => set('per_user_day_coins', e.target.value === '' ? undefined : Number(e.target.value))} />
+          <Field label="Platform keep (bps, default 2000)" type="number" min={0} value={String(body.platform_guard_bps ?? '')} onChange={(e) => set('platform_guard_bps', e.target.value === '' ? undefined : Number(e.target.value))} />
+          <Field label="Window days" type="number" min={1} value={String(body.window_days ?? '')} onChange={(e) => set('window_days', e.target.value === '' ? undefined : Number(e.target.value))} />
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+            <input type="checkbox" checked={body.notify !== false} onChange={(e) => set('notify', e.target.checked)} />
+            Tell the sender when they win
+          </label>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <Field label="Win message ({coins} = amount)" value={body.message || ''} onChange={(e) => set('message', e.target.value || undefined)} />
+        </div>
+      </Card>
+    </>
+  )
 }
 
 // ─── Eligibility cards ───────────────────────────────────────────────────────

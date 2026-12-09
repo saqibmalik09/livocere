@@ -43,7 +43,7 @@ func (s *Service) ResolvePeriod(kind, from, to string) Period {
 		if wd == 0 {
 			wd = 7
 		}
-		p.From, p.To = day.AddDate(0, 0, -(wd - 1)), day
+		p.From, p.To = day.AddDate(0, 0, -(wd-1)), day
 	case "month":
 		p.From, p.To = time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC), day
 	case "range":
@@ -73,22 +73,24 @@ func (s *Service) ResolvePeriod(kind, from, to string) Period {
 
 // GiftRow is one gift in a statement.
 type GiftRow struct {
-	ID         string `json:"id"`
-	Sender     Brief  `json:"sender"`
-	Receiver   Brief  `json:"receiver"`
-	GiftID     string `json:"gift_id"`
-	GiftTitle  string `json:"gift_title"`
-	ListingURL string `json:"listing_url,omitempty"`
-	UnitCoins  int64  `json:"unit_coins"`
-	Count      int    `json:"count"`
-	Coins      int64  `json:"coins"`
-	Diamonds   int64  `json:"diamonds"`
-	Cashback   int64  `json:"cashback_coins,omitempty"`
-	Combo      int    `json:"combo"`
-	RoomID     string `json:"room_id,omitempty"`
-	Status     int16  `json:"status"`
-	AtMs       int64  `json:"at_ms"`
-	At         string `json:"at"`
+	ID             string `json:"id"`
+	Sender         Brief  `json:"sender"`
+	Receiver       Brief  `json:"receiver"`
+	GiftID         string `json:"gift_id"`
+	GiftTitle      string `json:"gift_title"`
+	ListingURL     string `json:"listing_url,omitempty"`
+	UnitCoins      int64  `json:"unit_coins"`
+	Count          int    `json:"count"`
+	Coins          int64  `json:"coins"`
+	Diamonds       int64  `json:"diamonds"`
+	Cashback       int64  `json:"cashback_coins,omitempty"`
+	RandomWinCoins int64  `json:"random_win_coins,omitempty"`
+	Lucky          bool   `json:"lucky,omitempty"`
+	Combo          int    `json:"combo"`
+	RoomID         string `json:"room_id,omitempty"`
+	Status         int16  `json:"status"`
+	AtMs           int64  `json:"at_ms"`
+	At             string `json:"at"`
 }
 
 // PeerRow is one counterpart in a ranking.
@@ -196,9 +198,30 @@ func (s *Service) giftRow(ctx context.Context, f gstore.Fact, briefs map[int64]B
 	return GiftRow{
 		ID: id64(f.ID), Sender: briefs[f.SenderID], Receiver: briefs[f.ReceiverID], GiftID: id64(f.GiftID), GiftTitle: f.GiftTitle,
 		ListingURL: s.listingURL(ctx, f.GiftID), UnitCoins: f.UnitCoins, Count: f.Count, Coins: f.TotalCoins, Diamonds: f.ReceiverDiamonds,
-		Cashback: f.CashbackCoins, Combo: f.Combo, RoomID: optID(f.RoomID), Status: f.Status,
+		Cashback: f.CashbackCoins, RandomWinCoins: f.RandomWinCoins, Lucky: s.giftLucky(f.GiftID),
+		Combo: f.Combo, RoomID: optID(f.RoomID), Status: f.Status,
 		AtMs: f.CreatedAt.UnixMilli(), At: f.CreatedAt.UTC().Format(time.RFC3339),
 	}
+}
+
+func (s *Service) giftLucky(giftID int64) bool {
+	if giftID <= 0 {
+		return false
+	}
+	rs := s.rules.cur.Load()
+	if rs == nil || rs.cat == nil {
+		return false
+	}
+	g, ok := rs.cat.gifts[giftID]
+	if !ok {
+		return false
+	}
+	for _, cid := range g.CategoryIDs {
+		if rs.cat.cats[cid].Lucky {
+			return true
+		}
+	}
+	return rs.cat.cats[g.CategoryID].Lucky
 }
 
 func (s *Service) listingURL(ctx context.Context, giftID int64) string {

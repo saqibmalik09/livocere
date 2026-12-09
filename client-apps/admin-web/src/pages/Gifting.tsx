@@ -17,6 +17,7 @@ import {
   type Health,
   type PeerRow,
   type Policy,
+  type PolicyCounts,
   type PolicyVersion,
   type ShareRow,
   type Statement,
@@ -322,6 +323,8 @@ function ScopeLabel({ p, tree }: { p: Policy; tree: Tree | null }) {
 function Policies() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
+  const { can } = useAuth()
+  const manage = can('gift.manage')
   const { tree } = useTree()
   const [rows, setRows] = useState<Policy[] | null>(null)
   const [error, setError] = useState('')
@@ -361,6 +364,7 @@ function Policies() {
             <option value="">All</option>
             <option value="eligibility">{t('eligibility')}</option>
             <option value="distribution">{t('distribution')}</option>
+            <option value="random_reward">{t('random_reward')}</option>
           </Select>
         </div>
         <div style={{ width: 160 }}>
@@ -391,6 +395,11 @@ function Policies() {
         <Link to="/gifting/policies/new?kind=distribution" style={{ textDecoration: 'none' }}>
           <Button size="sm">+ Where the value goes</Button>
         </Link>
+        <Link to="/gifting/policies/new?kind=random_reward" style={{ textDecoration: 'none' }}>
+          <Button size="sm" variant="ghost">
+            + Lucky win
+          </Button>
+        </Link>
       </div>
       {error ? <div className="form-error">{error}</div> : null}
       {!rows ? (
@@ -411,6 +420,7 @@ function Policies() {
               <th>Status</th>
               <th>Rule</th>
               <th>Updated</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -431,6 +441,20 @@ function Policies() {
                 </td>
                 <td style={{ fontSize: 12, maxWidth: 420 }}>{p.current?.summary || <span className="muted">no active version</span>}</td>
                 <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{fmtClock(p.updated_at)}</td>
+                <td>
+                  {manage && p.status !== 'retired' ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        navigate(`/gifting/policies/${p.id}?edit=1`)
+                      }}
+                    >
+                      Edit
+                    </Button>
+                  ) : null}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -445,7 +469,7 @@ function PolicyNew() {
   const [params] = useSearchParams()
   const vocab = useVocab()
   const { tree } = useTree()
-  const kind = (params.get('kind') === 'distribution' ? 'distribution' : 'eligibility') as BuilderValue['kind']
+  const kind = (params.get('kind') === 'distribution' || params.get('kind') === 'random_reward' ? params.get('kind') : 'eligibility') as BuilderValue['kind']
   const [v, setV] = useState<BuilderValue>(() => {
     const b = emptyBuilder(kind)
     const sk = params.get('scope_kind')
@@ -490,7 +514,13 @@ function PolicyNew() {
       </Link>
       <div className="page-head">
         <h1>New policy · {t(kind)}</h1>
-        <p>{kind === 'eligibility' ? 'Decide who may send which gift to whom, and when. Anything you do not set is inherited.' : 'Decide how the value of a gift is shared between the receiver, the platform, cashback and uplines.'}</p>
+        <p>
+          {kind === 'eligibility'
+            ? 'Decide who may send which gift to whom, and when. Anything you do not set is inherited.'
+            : kind === 'random_reward'
+              ? 'Weighted lucky draw on gifts in this scope. A win pays coins back to the sender from the platform share.'
+              : 'Decide how the value of a gift is shared between the receiver, the platform, cashback and uplines.'}
+        </p>
       </div>
       <PolicyBuilder value={v} onChange={setV} vocab={vocab} tree={tree} />
       {error ? <div className="form-error" style={{ marginTop: 10 }}>{error}</div> : null}
@@ -508,6 +538,7 @@ function PolicyNew() {
 
 function PolicyDetail() {
   const { id = '' } = useParams()
+  const [params, setParams] = useSearchParams()
   const { can } = useAuth()
   const vocab = useVocab()
   const { tree } = useTree()
@@ -534,6 +565,30 @@ function PolicyDetail() {
     void load()
   }, [load])
 
+  useEffect(() => {
+    if (params.get('edit') !== '1' || !manage || !pol || versions.length === 0) return
+    const from = versions.find((v) => v.id === pol.current_version_id) || versions.find((v) => v.status === 'draft')
+    if (!from || from.status === 'retired') return
+    const kind = (pol.kind === 'distribution' || pol.kind === 'random_reward' ? pol.kind : 'eligibility') as BuilderValue['kind']
+    setEditing((cur) =>
+      cur
+        ? cur
+        : {
+            versionId: from.id,
+            v: {
+              kind,
+              scope_kind: pol.scope_kind,
+              scope_id: pol.scope_id || '',
+              name: pol.name,
+              description: pol.description,
+              priority: pol.priority,
+              activation: from.activation,
+              body: from.body,
+            },
+          },
+    )
+  }, [params, pol, versions, manage])
+
   const act = async (fn: () => Promise<{ ok: boolean; message: string }>) => {
     setBusy(true)
     setOk('')
@@ -550,9 +605,10 @@ function PolicyDetail() {
 
   const startEdit = (from: PolicyVersion, asDraft: boolean) => {
     if (!pol) return
+    const kind = (pol.kind === 'distribution' || pol.kind === 'random_reward' ? pol.kind : 'eligibility') as BuilderValue['kind']
     setEditing({
-      versionId: asDraft ? from.id : undefined,
-      v: { kind: pol.kind as BuilderValue['kind'], scope_kind: pol.scope_kind, scope_id: pol.scope_id || '', name: pol.name, description: pol.description, priority: pol.priority, activation: from.activation, body: from.body },
+      versionId: asDraft || from.status !== 'retired' ? from.id : undefined,
+      v: { kind, scope_kind: pol.scope_kind, scope_id: pol.scope_id || '', name: pol.name, description: pol.description, priority: pol.priority, activation: from.activation, body: from.body },
     })
     window.scrollTo({ top: 0 })
   }
@@ -560,7 +616,9 @@ function PolicyDetail() {
     if (!editing || !pol) return
     setBusy(true)
     setError('')
-    const r = editing.versionId ? await giftingApi.updateDraft(editing.versionId, editing.v.body, editing.v.activation) : await giftingApi.newVersion(pol.id, editing.v.body, editing.v.activation)
+    const r = editing.versionId
+      ? await giftingApi.updateDraft(editing.versionId, editing.v.body, editing.v.activation)
+      : await giftingApi.newVersion(pol.id, editing.v.body, editing.v.activation)
     if (!r.ok) {
       setBusy(false)
       setError(r.message)
@@ -577,8 +635,13 @@ function PolicyDetail() {
       }
     }
     setBusy(false)
-    setOk(activate ? 'Activated.' : 'Draft saved.')
+    setOk(activate ? 'Activated.' : 'Saved.')
     setEditing(null)
+    if (params.get('edit')) {
+      const p = new URLSearchParams(params)
+      p.delete('edit')
+      setParams(p, { replace: true })
+    }
     void load()
   }
 
@@ -662,21 +725,35 @@ function PolicyDetail() {
 
       {editing ? (
         <div style={{ marginBottom: 16 }}>
-          <Card title={editing.versionId ? 'Edit draft' : 'New version'}>
+          <Card title={editing.versionId ? 'Edit policy' : 'New version'}>
             <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-              {editing.versionId ? 'A draft can be edited until it is activated.' : 'Saving creates a new version. The current version keeps applying until the new one is activated; past gifts keep pointing at the version that priced them.'}
+              {editing.versionId
+                ? 'Save updates this policy in place. It does not create a new policy or version.'
+                : 'Saving creates a new version of this policy. Past gifts keep the version that priced them.'}
             </p>
           </Card>
           <div style={{ height: 12 }} />
           <PolicyBuilder value={editing.v} onChange={(v) => setEditing({ ...editing, v })} lockMeta vocab={vocab} tree={tree} />
           <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
-            <Button variant="ghost" loading={busy} onClick={() => void saveEdit(false)}>
-              Save draft
+            <Button loading={busy} onClick={() => void saveEdit(false)}>
+              Save
             </Button>
-            <Button loading={busy} onClick={() => void saveEdit(true)}>
-              Save and activate
-            </Button>
-            <Button variant="ghost" onClick={() => setEditing(null)}>
+            {(editing.versionId ? versions.find((x) => x.id === editing.versionId)?.status : undefined) !== 'active' ? (
+              <Button variant="ghost" loading={busy} onClick={() => void saveEdit(true)}>
+                Save and activate
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setEditing(null)
+                if (params.get('edit')) {
+                  const p = new URLSearchParams(params)
+                  p.delete('edit')
+                  setParams(p, { replace: true })
+                }
+              }}
+            >
               Cancel
             </Button>
           </div>
@@ -697,8 +774,8 @@ function PolicyDetail() {
             </p>
           )}
           {manage && current ? (
-            <Button size="sm" onClick={() => startEdit(current, false)}>
-              Change (new version)
+            <Button size="sm" onClick={() => startEdit(current, true)}>
+              Edit
             </Button>
           ) : null}
         </Card>
@@ -745,6 +822,10 @@ function PolicyDetail() {
                         Activate
                       </Button>
                     </span>
+                  ) : manage && v.status === 'active' ? (
+                    <Button size="sm" variant="ghost" onClick={() => startEdit(v, true)}>
+                      Edit
+                    </Button>
                   ) : manage && v.status === 'retired' ? (
                     <Button size="sm" variant="ghost" onClick={() => startEdit(v, false)}>
                       Copy as new
@@ -842,9 +923,9 @@ function CatalogTree() {
   )
 }
 
-function PolicyCount({ c, scope, id }: { c: { Eligibility: number; Distribution: number }; scope: string; id?: string }) {
+function PolicyCount({ c, scope, id }: { c: PolicyCounts; scope: string; id?: string }) {
   const to = `/gifting/policies?scope_kind=${scope}${id ? `&scope_id=${id}` : ''}`
-  if (!c.Eligibility && !c.Distribution)
+  if (!c.Eligibility && !c.Distribution && !c.RandomReward)
     return (
       <Link to={to} className="muted" style={{ fontSize: 11, textDecoration: 'none' }}>
         inherits
@@ -854,6 +935,7 @@ function PolicyCount({ c, scope, id }: { c: { Eligibility: number; Distribution:
     <Link to={to} style={{ textDecoration: 'none', display: 'inline-flex', gap: 4 }}>
       {c.Eligibility ? <Pill tone="ok">{c.Eligibility} who</Pill> : null}
       {c.Distribution ? <Pill tone="ok">{c.Distribution} split</Pill> : null}
+      {c.RandomReward ? <Pill tone="warn">{c.RandomReward} lucky</Pill> : null}
     </Link>
   )
 }
@@ -867,6 +949,9 @@ function NewPolicyLinks({ scope, id }: { scope: string; id?: string }) {
       </Link>
       <Link to={`/gifting/policies/new?kind=distribution${sid}`} className="status-pill" style={{ textDecoration: 'none', fontSize: 11 }}>
         + split
+      </Link>
+      <Link to={`/gifting/policies/new?kind=random_reward${sid}`} className="status-pill" style={{ textDecoration: 'none', fontSize: 11 }}>
+        + lucky
       </Link>
     </span>
   )
@@ -1034,6 +1119,8 @@ function Records() {
     room_id: params.get('room_id') || '',
     gift_id: params.get('gift_id') || '',
     status: params.get('status') || '',
+    lucky: params.get('lucky') || '',
+    wins: params.get('wins') || '',
     from: params.get('from') || '',
     to: params.get('to') || '',
   }
@@ -1080,6 +1167,14 @@ function Records() {
           <option value="2">{t('fact:2')}</option>
           <option value="3">{t('fact:3')}</option>
         </Select>
+        <Select label="Lucky category" value={f.lucky} onChange={(e) => set('lucky', e.target.value)}>
+          <option value="">Any</option>
+          <option value="1">Lucky category only</option>
+        </Select>
+        <Select label="Lucky win" value={f.wins} onChange={(e) => set('wins', e.target.value)}>
+          <option value="">Any</option>
+          <option value="1">Wins only</option>
+        </Select>
         <Field label="From" type="date" value={f.from} onChange={(e) => set('from', e.target.value)} />
         <Field label="To" type="date" value={f.to} onChange={(e) => set('to', e.target.value)} />
       </div>
@@ -1121,6 +1216,7 @@ function GiftTable({ rows, onOpen, hide }: { rows: GiftRow[]; onOpen: (id: strin
           {hide !== 'sender' ? <th>From</th> : null}
           {hide !== 'receiver' ? <th>To</th> : null}
           <th>Coins</th>
+          <th>Lucky win</th>
           <th>Receiver got</th>
           <th>Status</th>
         </tr>
@@ -1134,6 +1230,11 @@ function GiftTable({ rows, onOpen, hide }: { rows: GiftRow[]; onOpen: (id: strin
                 <GiftIcon url={g.listing_url} />
                 <span>
                   <strong>{g.gift_title}</strong>
+                  {g.lucky ? (
+                    <span style={{ marginLeft: 6 }}>
+                      <Pill tone="warn">lucky</Pill>
+                    </span>
+                  ) : null}
                   <span className="muted" style={{ display: 'block', fontSize: 11 }}>
                     {g.count > 1 ? `×${g.count} · ` : ''}
                     {n(g.unit_coins)} each{g.combo > 1 ? ` · combo ${g.combo}` : ''}
@@ -1153,6 +1254,9 @@ function GiftTable({ rows, onOpen, hide }: { rows: GiftRow[]; onOpen: (id: strin
               </td>
             ) : null}
             <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>{n(g.coins)}</td>
+            <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: g.random_win_coins ? 700 : undefined }}>
+              {g.random_win_coins ? `${n(g.random_win_coins)} coins` : <span className="muted">—</span>}
+            </td>
             <td style={{ fontVariantNumeric: 'tabular-nums' }}>
               {n(g.diamonds)} 💎{g.cashback_coins ? <span className="muted"> · {n(g.cashback_coins)} back</span> : null}
             </td>
@@ -1200,6 +1304,7 @@ function RecordDetail() {
           <GiftIcon url={d.gift.listing_url} size={40} />
           {f.gift_title}
           {f.count > 1 ? ` ×${f.count}` : ''} <Pill tone={f.status === 1 ? 'ok' : 'bad'}>{t(`fact:${f.status}`)}</Pill>
+          {d.gift.lucky ? <Pill tone="warn">lucky</Pill> : null}
         </h1>
         <p>
           {fmtClock(f.created_at)} · gift #{f.id} · {f.room_id ? `room ${f.room_id}` : 'from profile'} · {t(`lrole:${f.live_role}`)} · {t(`mode:${f.live_mode}`)}
@@ -1214,6 +1319,11 @@ function RecordDetail() {
         <Stat label="Platform" value={n(f.platform_diamonds)} sub="diamonds" />
         <Stat label="Upline shares" value={n(f.share_diamonds)} sub="diamonds" tone={failed ? 'warn' : undefined} />
         <Stat label="Cashback" value={n(f.cashback_coins)} sub="coins to sender" />
+        <Stat
+          label="Lucky win"
+          value={n(f.random_win_coins || d.gift.random_win_coins || 0)}
+          sub={d.gift.lucky ? 'lucky category' : 'coins to sender'}
+        />
       </div>
       <div style={{ height: 12 }} />
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
