@@ -70,9 +70,7 @@ import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.inbox.InboxController
-import app.xani.feature.profile.GenderBadge
 import app.xani.feature.profile.ProfileStore
-import app.xani.feature.profile.isoFlag
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
@@ -422,7 +420,6 @@ internal fun StagePersonSheet(
     val targetMod = p.mod || (liveUi?.mods?.contains(p.id) == true)
     LiveSheet(onClose = onClose) { close ->
         val name = person?.fullName?.takeIf { it.isNotBlank() } ?: p.fullName.ifBlank { p.username }
-        val handle = (person?.username ?: p.username).takeIf { it.isNotBlank() }?.let { "@$it" } ?: ""
         CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
         if (tab == 1) {
             GiftingPanel(userId = p.id, copy = copy, roomId = roomId, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
@@ -435,28 +432,21 @@ internal fun StagePersonSheet(
             Box(Modifier.border(rdp(2), Brush.linearGradient(listOf(Color(0xFFA78BFA), Color(0xFFF472B6))), CircleShape).padding(rdp(3))) {
                 PersonAvatar(p.id, name, person?.avatarUrl ?: p.avatarUrl, rdp(72), frameUrl = p.frameUrl, frameMime = p.frameMime)
             }
-            Row(
-                Modifier.padding(top = rdp(10)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-            ) {
-                XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
-                LevelMark(if (member.user.role == "host") p.receiverLevel else p.senderLevel, rdp(18))
-                if (p.badgeUrl.isNotEmpty()) NameBadge(p.badgeUrl, p.badgeMime, rdp(18))
-                isoFlag((person?.country ?: p.country)).takeIf { it.isNotEmpty() }?.let { flag ->
-                    XaniText(flag, Type.Caption, fontSizeOverride = 14f)
-                }
-                GenderBadge(person?.gender ?: p.gender, size = rdp(24))
-            }
-            LiveRoleChips(role = p.role, isMod = targetMod, copy = copy)
-            if (handle.isNotBlank() || p.id > 0L) {
-                LiveIdentityRow(
-                    username = person?.username ?: p.username,
-                    userId = p.id,
-                    copy = copy,
-                    onToast = { toast = it },
-                )
-            }
+            LiveProfileHead(
+                name = name,
+                countryIso = person?.country?.takeIf { it.isNotBlank() } ?: p.country,
+                gender = person?.gender?.takeIf { it.isNotBlank() } ?: p.gender,
+                userId = p.id,
+                copy = copy,
+                onToast = { toast = it },
+                senderLevel = person?.senderLevel ?: p.senderLevel,
+                receiverLevel = person?.receiverLevel ?: p.receiverLevel,
+                badgeUrl = person?.badgeUrl?.takeIf { it.isNotEmpty() } ?: p.badgeUrl,
+                badgeMime = person?.badgeMime?.takeIf { it.isNotEmpty() } ?: p.badgeMime,
+                role = p.role,
+                isMod = targetMod,
+                nameSize = 17f,
+            )
             if (toast.isNotBlank()) {
                 XaniText(toast, Type.Caption, color = Color(0xFF34D399), fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(4)))
             }

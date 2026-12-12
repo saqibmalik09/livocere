@@ -18,17 +18,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0android-client\apply-b
 if errorlevel 1 exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0android-client\sync-brand.ps1"
 
-rem R8 minify + lintVitalAnalyzeRelease both want a multi-GB heap. On an
-rem ~8GB Windows box they thrash each other for 20+ min at 81% EXECUTING
-rem and never finish. Vital lint does not change the APK — skip it here so
-rem R8 gets the RAM. Run `:app:lintVitalRelease` separately when you want
-rem the gate. --max-workers=1 keeps any leftover parallel work from
-rem competing with R8 on the same box.
-call gradlew.bat :app:assembleRelease -PAPP_VERSION=%VERSION% --max-workers=1 -x lintVitalAnalyzeRelease -x lintVitalReportRelease
-if errorlevel 1 (
+call gradlew.bat --stop >nul 2>&1
+
+rem Vital lint is off in app/build.gradle.kts. Do not -x those tasks:
+rem Gradle 9 fails if they are not registered. --no-daemon exits when the
+rem APK is done. --max-workers=1 keeps leftover work from competing with R8.
+call gradlew.bat :app:assembleRelease -PAPP_VERSION=%VERSION% --no-daemon --max-workers=1
+set "ERR=%ERRORLEVEL%"
+call gradlew.bat --stop >nul 2>&1
+if not "%ERR%"=="0" (
   echo.
   echo release: build failed - no APK, dashboard untouched.
-  exit /b 1
+  exit /b %ERR%
 )
 
 rem Name the file after the build it is. A folder of app-release.apk files is

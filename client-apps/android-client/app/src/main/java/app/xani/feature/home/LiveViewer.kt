@@ -71,8 +71,7 @@ import app.xani.feature.call.rememberLiveHearts
 import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
-import app.xani.feature.call.LiveIdentityRow
-import app.xani.feature.call.LiveRoleChips
+import app.xani.feature.call.LiveProfileHead
 import app.xani.feature.call.LiveUserSheet
 import app.xani.feature.call.LivePhotoBackdrop
 import app.xani.feature.call.RoyalCrystalBackdrop
@@ -81,8 +80,6 @@ import app.xani.feature.call.SeatLockSheet
 import app.xani.feature.call.SeatStickerLayer
 import app.xani.feature.call.rememberSeatStickers
 import app.xani.feature.profile.ProfileStore
-import app.xani.feature.profile.GenderBadge
-import app.xani.feature.profile.isoFlag
 import app.xani.feature.call.PkArena
 import app.xani.feature.call.RaiseHandMark
 import app.xani.feature.call.StageNotices
@@ -1639,9 +1636,6 @@ private fun LiveHostSheet(
     }
     LiveSheet(onClose = onClose) { close ->
         val name = person?.fullName?.takeIf { it.isNotBlank() } ?: stream.name
-        val handle = person?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
-            ?: stream.host.takeIf { it.isNotBlank() }?.let { if (it.startsWith("@")) it else "@$it" }
-            ?: ""
         CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
         if (tab == 1) {
             GiftingPanel(userId = stream.hostId, copy = copy, roomId = roomId, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
@@ -1661,28 +1655,20 @@ private fun LiveHostSheet(
             ) {
                 PersonAvatar(stream.hostId, name, person?.avatarUrl ?: stream.avatarUrl, rdp(72))
             }
-            Row(
-                Modifier.padding(top = rdp(10)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-            ) {
-                XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
-                person?.let { p ->
-                    isoFlag(p.country).takeIf { it.isNotEmpty() }?.let { flag ->
-                        XaniText(flag, Type.Caption, fontSizeOverride = 14f)
-                    }
-                    GenderBadge(p.gender, size = rdp(24))
-                }
-            }
-            LiveRoleChips(role = "host", isMod = false, copy = copy)
-            if (handle.isNotBlank() || stream.hostId > 0L) {
-                LiveIdentityRow(
-                    username = person?.username ?: stream.host.trimStart('@'),
-                    userId = stream.hostId,
-                    copy = copy,
-                    onToast = { toast = it },
-                )
-            }
+            LiveProfileHead(
+                name = name,
+                countryIso = person?.country.orEmpty(),
+                gender = person?.gender.orEmpty(),
+                userId = stream.hostId,
+                copy = copy,
+                onToast = { toast = it },
+                senderLevel = person?.senderLevel,
+                receiverLevel = person?.receiverLevel,
+                badgeUrl = person?.badgeUrl.orEmpty(),
+                badgeMime = person?.badgeMime.orEmpty(),
+                role = "host",
+                nameSize = 17f,
+            )
             if (toast.isNotBlank()) {
                 XaniText(toast, Type.Caption, color = Color(0xFF34D399), fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(4)))
             }

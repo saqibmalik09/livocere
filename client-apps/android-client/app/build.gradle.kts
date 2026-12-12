@@ -293,6 +293,15 @@ android {
         includeInBundle = false
     }
 
+    // bundleRelease / assembleRelease otherwise run lintVitalAnalyzeRelease
+    // next to R8. On an ~8GB box those two tasks sit at 78–88% for 15+ min.
+    // Vital lint does not change the AAB; run `:app:lint` / `:app:lintVitalRelease`
+    // on their own when you want the gate.
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     packaging {
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",

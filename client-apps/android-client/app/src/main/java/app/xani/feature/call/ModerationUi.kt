@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.xani.core.isolate.runFeature
+import app.xani.core.net.LevelData
 import app.xani.core.net.LiveBannedData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveModeratorData
@@ -61,6 +62,7 @@ import app.xani.feature.inbox.QuickReactions
 import app.xani.feature.profile.GenderBadge
 import app.xani.feature.profile.ProfileIco
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.profile.genderMark
 import app.xani.feature.profile.isoFlag
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
@@ -160,28 +162,20 @@ internal fun LiveUserSheet(
                     frameMime = user.frameMime,
                 )
             }
-            Row(
-                Modifier.padding(top = rdp(10)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-            ) {
-                XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
-                isoFlag(country).takeIf { it.isNotEmpty() }?.let { flag ->
-                    XaniText(flag, Type.Label, fontSizeOverride = 15f)
-                }
-                GenderBadge(gender, size = rdp(24))
-                LevelMark(user.senderLevel, rdp(18))
-                if (user.badgeUrl.isNotEmpty()) NameBadge(user.badgeUrl, user.badgeMime, rdp(18))
-            }
-            LiveRoleChips(role = user.role, isMod = targetMod, copy = copy)
-            if (user.username.isNotBlank() || user.id > 0L) {
-                LiveIdentityRow(
-                    username = person?.username?.takeIf { it.isNotBlank() } ?: user.username,
-                    userId = user.id,
-                    copy = copy,
-                    onToast = { toast = it },
-                )
-            }
+            LiveProfileHead(
+                name = name,
+                countryIso = country,
+                gender = gender,
+                userId = user.id,
+                copy = copy,
+                onToast = { toast = it },
+                senderLevel = person?.senderLevel ?: user.senderLevel,
+                receiverLevel = person?.receiverLevel ?: user.receiverLevel,
+                badgeUrl = person?.badgeUrl?.takeIf { it.isNotEmpty() } ?: user.badgeUrl,
+                badgeMime = person?.badgeMime?.takeIf { it.isNotEmpty() } ?: user.badgeMime,
+                role = user.role,
+                isMod = targetMod,
+            )
             if (toast.isNotBlank()) {
                 XaniText(toast, Type.Caption, color = Color(0xFF34D399), fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(4)))
             }
@@ -595,7 +589,7 @@ internal fun LiveRoleChips(
     }
     if (chips.isEmpty()) return
     Row(
-        modifier.padding(top = rdp(8)),
+        modifier,
         horizontalArrangement = Arrangement.spacedBy(rdp(6)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -649,72 +643,118 @@ private fun LivePersonData.asPerson() = PersonData(
     gender = gender,
 )
 
-/** Dark-sheet copy chip: label + copy glyph. Shared by LiveUserSheet + StagePersonSheet. */
+/**
+ * Live profile sheet identity: flag + full name, then gender + copyable ID,
+ * then badges / levels / role chips. Country names are never drawn — only
+ * the ISO flag emoji when the account has a two-letter code.
+ */
 @Composable
-internal fun LiveCopyChip(
-    label: String,
-    clip: String,
+internal fun LiveProfileHead(
+    name: String,
+    countryIso: String,
+    gender: String,
+    userId: Long,
+    copy: Copy,
+    onToast: (String) -> Unit,
     modifier: Modifier = Modifier,
+    senderLevel: LevelData? = null,
+    receiverLevel: LevelData? = null,
+    badgeUrl: String = "",
+    badgeMime: String = "",
+    role: String = "",
+    isMod: Boolean = false,
+    nameSize: Float = 16f,
+) {
+    val flag = remember(countryIso) { isoFlag(countryIso) }
+    val showGender = genderMark(gender) != null
+    val showId = userId > 0L
+    val roleKey = role.lowercase()
+    val hasRoleChip = roleKey == "host" || roleKey == "guest" || isMod
+    val hasBadgeRow = senderLevel?.assetUrl?.isNotEmpty() == true ||
+        receiverLevel?.assetUrl?.isNotEmpty() == true ||
+        badgeUrl.isNotEmpty() ||
+        hasRoleChip
+    Column(
+        modifier.padding(top = rdp(10)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+        ) {
+            if (flag.isNotEmpty()) {
+                XaniText(flag, Type.Label, fontSizeOverride = 16f)
+            }
+            XaniText(
+                name,
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = nameSize,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (showGender || showId) {
+            Row(
+                Modifier.padding(top = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+            ) {
+                if (showGender) GenderBadge(gender, size = rdp(22), solid = true)
+                if (showId) {
+                    LiveIdChip(userId = userId) { onToast(copy.t(Copy.LiveIdCopied)) }
+                }
+            }
+        }
+        if (hasBadgeRow) {
+            Row(
+                Modifier.padding(top = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+            ) {
+                LevelMark(senderLevel, rdp(18))
+                LevelMark(receiverLevel, rdp(18))
+                if (badgeUrl.isNotEmpty()) NameBadge(badgeUrl, badgeMime, rdp(18))
+                LiveRoleChips(role = role, isMod = isMod, copy = copy)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveIdChip(
+    userId: Long,
     onCopied: () -> Unit,
 ) {
+    if (userId <= 0L) return
+    val idText = userId.toString()
     val context = LocalContext.current
-    var flash by remember(clip) { mutableStateOf(false) }
+    var flash by remember(userId) { mutableStateOf(false) }
     LaunchedEffect(flash) {
         if (!flash) return@LaunchedEffect
         kotlinx.coroutines.delay(1_200)
         flash = false
     }
+    val orange = Color(0xFFF97316)
     Row(
-        modifier
+        Modifier
             .clip(RoundedCornerShape(rdp(12)))
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(rdp(12)))
+            .background(orange.copy(alpha = 0.14f))
+            .border(1.dp, orange.copy(alpha = 0.45f), RoundedCornerShape(rdp(12)))
             .pressable(onClick = {
                 context.getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(ClipData.newPlainText("live_profile", clip))
+                    ?.setPrimaryClip(ClipData.newPlainText("live_profile", idText))
                 flash = true
                 onCopied()
             })
-            .padding(horizontal = rdp(10), vertical = rdp(5)),
+            .padding(horizontal = rdp(8), vertical = rdp(4)),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+        horizontalArrangement = Arrangement.spacedBy(rdp(5)),
     ) {
-        XaniText(label, Type.Caption, color = Color.White.copy(alpha = 0.75f), fontSizeOverride = 12f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ProfileIco.IdMark(orange, rdp(14))
+        XaniText(idText, Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
         if (flash) ProfileIco.Check(Color(0xFF34D399), rdp(13))
-        else ProfileIco.CopyLink(Color.White.copy(alpha = 0.7f), rdp(13))
-    }
-}
-
-/**
- * @username + ID copy chips under the name. Gender sits beside the name,
- * not here — the copy row stays for handles / ids only.
- */
-@Composable
-internal fun LiveIdentityRow(
-    username: String,
-    userId: Long,
-    copy: Copy,
-    onToast: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val handle = username.trim().trimStart('@')
-    Row(
-        modifier.padding(top = rdp(8)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-    ) {
-        if (handle.isNotBlank()) {
-            LiveCopyChip(
-                label = "@$handle",
-                clip = "@$handle",
-            ) { onToast(copy.t(Copy.LiveUsernameCopied)) }
-        }
-        if (userId > 0L) {
-            LiveCopyChip(
-                label = copy.t(Copy.ProfileUserId, "n" to userId.toString()),
-                clip = userId.toString(),
-            ) { onToast(copy.t(Copy.LiveIdCopied)) }
-        }
+        else ProfileIco.CopyLink(orange, rdp(13))
     }
 }
 

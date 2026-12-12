@@ -721,21 +721,29 @@ internal fun GenderBadge(
     gender: String,
     modifier: Modifier = Modifier,
     size: Dp = rdp(22),
+    solid: Boolean = false,
 ) {
     val mark = genderMark(gender) ?: return
     val tint = when (mark) {
-        "♂" -> Color(0xFF3B82F6)
+        "♂" -> Color(0xFF2563EB)
         else -> Color(0xFFEC4899)
     }
     Box(
         modifier
             .size(size)
             .clip(CircleShape)
-            .background(tint.copy(alpha = 0.22f))
-            .border(1.dp, tint.copy(alpha = 0.55f), CircleShape),
+            .background(if (solid) tint else tint.copy(alpha = 0.22f))
+            .then(
+                if (solid) Modifier else Modifier.border(1.dp, tint.copy(alpha = 0.55f), CircleShape),
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        XaniText(mark, Type.LabelBold, color = tint, fontSizeOverride = (size.value * 0.78f).coerceAtLeast(16f))
+        XaniText(
+            mark,
+            Type.LabelBold,
+            color = if (solid) Color.White else tint,
+            fontSizeOverride = (size.value * 0.78f).coerceAtLeast(16f),
+        )
     }
 }
 
@@ -744,10 +752,11 @@ internal fun GenderBadge(
     gender: ProfileGender,
     modifier: Modifier = Modifier,
     size: Dp = rdp(22),
+    solid: Boolean = false,
 ) {
     when (gender) {
-        ProfileGender.Male -> GenderBadge("male", modifier, size)
-        ProfileGender.Female -> GenderBadge("female", modifier, size)
+        ProfileGender.Male -> GenderBadge("male", modifier, size, solid)
+        ProfileGender.Female -> GenderBadge("female", modifier, size, solid)
         ProfileGender.PreferNot -> Unit
     }
 }

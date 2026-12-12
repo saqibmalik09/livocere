@@ -24,11 +24,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0android-client\apply-b
 if errorlevel 1 exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0android-client\sync-brand.ps1"
 
-call gradlew.bat :app:bundleRelease -PAPP_VERSION=%VERSION%
-if errorlevel 1 (
+rem Ctrl+C leaves Gradle daemons holding 2–4GB each. Kill them first.
+call gradlew.bat --stop >nul 2>&1
+
+rem Vital lint is off in app/build.gradle.kts (checkReleaseBuilds = false).
+rem Do not -x those tasks: Gradle 9 fails if they are not registered.
+rem --no-daemon: this JVM exits when the AAB is done — nothing stays in the
+rem background. --max-workers=1 keeps leftover work from competing with R8.
+call gradlew.bat :app:bundleRelease -PAPP_VERSION=%VERSION% --no-daemon --max-workers=1
+set "ERR=%ERRORLEVEL%"
+call gradlew.bat --stop >nul 2>&1
+if not "%ERR%"=="0" (
   echo.
   echo playstore: build failed - no AAB.
-  exit /b 1
+  exit /b %ERR%
 )
 
 rem Name the file after the build it is, same reason as release.bat.

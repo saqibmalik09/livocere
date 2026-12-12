@@ -277,6 +277,20 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /** Orange ID-card mark on live profile sheets. */
+    @Composable
+    fun IdMark(tint: Color, size: Dp = rdp(16)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(3f, 5f, 18f, 14f, 2.4f, stroke(tint, 1.7f)),
+            VShape.Ellipse(8.4f, 12f, 2.3f, 2.3f, fill(tint)),
+            VShape.Box(12.2f, 9.2f, 6.4f, 1.5f, 0.7f, fill(tint)),
+            VShape.Box(12.2f, 12.2f, 5.2f, 1.5f, 0.7f, fill(tint)),
+            VShape.Box(12.2f, 15.2f, 4.2f, 1.5f, 0.7f, fill(tint)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     @Composable
     fun CopyLink(tint: Color, size: Dp = rdp(16)) = VectorCanvas(
         shapes = listOf(
