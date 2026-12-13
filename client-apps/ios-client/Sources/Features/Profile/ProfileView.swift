@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ProfileView: View {
     let device: DeviceClass
@@ -59,36 +60,19 @@ struct ProfileView: View {
     }
 
     var body: some View {
-        let columns = [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)]
         ZStack {
-        ScrollView {
-            VStack(spacing: 0) {
-                    header
-                    if posts.isEmpty, mine.loaded, filter == .posts {
-                        AppText(Copy.t(.profileNoPosts), style: Type.caption, color: ProfileTokens.muted, alignment: .center)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 40 * scale)
-                    }
-                LazyVGrid(columns: columns, spacing: 2 * scale) {
-                    ForEach(posts) { post in
-                            postCell(post)
-                                .aspectRatio(9 / 14, contentMode: .fit)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    // Only a finished post plays; a processing tile has nothing to show yet.
-                                    if post.state == "live", let raw = mine.raw[post.id] { viewing = raw }
-                                }
-                                // Hold is where the author's own edit and delete
-                                // live, as on every grid this app's users know.
-                                .onLongPressGesture { if let raw = mine.raw[post.id] { acting = raw } }
-                                .onAppear { if post.id == posts.last?.id { mine.loadMore() } }
-                        }
-                    }
-                }
-                .padding(.bottom, reserve)
-            }
-            .background(ProfileTokens.bg.ignoresSafeArea())
-            .padding(.top, insets.top)
+        ScrollView(showsIndicators: false) {
+            header
+                .padding(.bottom, reserve + 12 * scale)
+        }
+        .background(
+            LinearGradient(
+                colors: [Color(rgb: 0xFFEAF4), Color(rgb: 0xFFF6FB), .white],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+        )
 
             if drawer {
                 ProfileDrawer(
@@ -345,230 +329,259 @@ struct ProfileView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 0) {
-            HStack {
-                // How many people have opened this profile, and the way in to
-                // who they were. It sits where the old profile search did:
-                // searching your own grid is a niche thing to want, and knowing
-                // who is looking at you is not.
-                Button(action: { route = .visits }) {
-                    HStack(spacing: 5 * scale) {
-                    VectorCanvas(
-                        [
-                                .data("M1 9s3-5.5 8-5.5S17 9 17 9s-3 5.5-8 5.5S1 9 1 9z", .stroke(ProfileTokens.text, 1.5)),
-                                .circle(9, 9, 2.4, .fill(ProfileTokens.text)),
-                        ],
-                            viewport: 18,
-                            side: 19 * scale
-                    )
-                        AppText(store.snapshot.profileViews, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 13)
-                    }
-                    .frame(minHeight: 44, alignment: .leading)
-                }
-                .buttonStyle(PressScaleStyle())
-                Spacer()
-                Button(action: { accountSheet = true }) {
-                    AppText(handle, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 16)
-                        .padding(.horizontal, 6 * scale)
-                        .padding(.vertical, 4 * scale)
-                }
-                .buttonStyle(PressScaleStyle())
-                Spacer()
-                Button(action: {}) {
-                    VectorCanvas(
-                        [
-                            .circle(18, 5, 3, .stroke(ProfileTokens.text, 1.8)),
-                            .circle(6, 12, 3, .stroke(ProfileTokens.text, 1.8)),
-                            .circle(18, 19, 3, .stroke(ProfileTokens.text, 1.8)),
-                            .data("M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98", .stroke(ProfileTokens.text, 1.8)),
-                        ],
-                        viewport: 24,
-                        side: 18 * scale
-                    )
-                    .frame(width: 34 * scale, height: 34 * scale)
-                    .background(ProfileTokens.bg2)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(ProfileTokens.border, lineWidth: 1 * scale))
-                }
-                .buttonStyle(PressScaleStyle())
-                Button(action: { drawer = true }) {
-                    VectorCanvas(
-                        [
-                            .box(2, 5, 18, 2, 1, .fill(ProfileTokens.text)),
-                            .box(2, 10, 18, 2, 1, .fill(ProfileTokens.text)),
-                            .box(2, 15, 18, 2, 1, .fill(ProfileTokens.text)),
-                        ],
-                        viewport: 22,
-                        side: 22 * scale
-                    )
-                    .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(PressScaleStyle())
-            }
-            .padding(.horizontal, 20 * scale)
-            .padding(.top, 14 * scale)
-
-            VStack(spacing: 12 * scale) {
-                ZStack(alignment: .top) {
-                    MyAvatar(size: 90, onPick: { photoSheet = true }, onHold: { pictureOpen = true })
-                        .padding(.top, 18 * scale)
-
-                    Button(action: { statusSheet = true }) {
-                        VStack(spacing: 0) {
-                            AppText(
-                                store.snapshot.status.isEmpty
-                                    ? Copy.t(.profileWhatsOnMind)
-                                    : store.snapshot.status,
-                                style: Type.caption,
-                                color: .white.opacity(store.snapshot.status.isEmpty ? 0.72 : 1),
-                                alignment: .center,
-                                lineLimit: 2,
-                                sizeOverride: 12
-                            )
-                            .padding(.horizontal, 12 * scale)
-                            .padding(.vertical, 7 * scale)
-                            .frame(maxWidth: 200 * scale)
-                            .background(ProfileTokens.text)
-                            .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
-
-                            Triangle()
-                                .fill(ProfileTokens.text)
-                                .frame(width: 10 * scale, height: 7 * scale)
-                                .offset(y: -1 * scale)
+        let snap = store.snapshot
+        let uid = Xani.currentUserId
+        let flag = isoFlag(countryIso)
+        return VStack(spacing: 12 * scale) {
+            HStack(spacing: 12 * scale) {
+                MyAvatar(size: 64, onPick: { photoSheet = true }, onHold: { pictureOpen = true })
+                VStack(alignment: .leading, spacing: 4 * scale) {
+                    Button(action: { route = .edit }) {
+                        VStack(alignment: .leading, spacing: 4 * scale) {
+                            AppText(snap.displayName.isEmpty ? handle : snap.displayName, style: Type.labelBold, color: Color(rgb: 0x1A1A1A), sizeOverride: 18, lineLimit: 1)
+                            HStack(spacing: 6 * scale) {
+                                if !flag.isEmpty {
+                                    AppText(flag, style: Type.label, sizeOverride: 14)
+                                }
+                                genderChip(snap.gender)
+                                if snap.verified {
+                                    VectorCanvas(
+                                        [
+                                            .circle(5.5, 5.5, 5.5, .fill(Color(rgb: 0x7C3AED))),
+                                            .data("M3 5.5l1.8 1.8 3.2-3.6", .stroke(.white, 1.5)),
+                                        ],
+                                        viewport: 11,
+                                        side: 14 * scale
+                                    )
+                                }
+                            }
                         }
                     }
-                    .buttonStyle(PressScaleStyle())
-                    .offset(y: -32 * scale)
+                    .buttonStyle(.plain)
+                    Button(action: {
+                        UIPasteboard.general.string = "\(uid)"
+                        toast = Copy.t(.profileCopied)
+                    }) {
+                        HStack(spacing: 4 * scale) {
+                            AppText("ID: \(uid)", style: Type.caption, color: Color(rgb: 0x8A8A9A), sizeOverride: 12)
+                            Image(systemName: "square.on.square")
+                                .font(.system(size: 11 * scale, weight: .medium))
+                                .foregroundColor(Color(rgb: 0x8A8A9A))
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: { route = .edit }) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14 * scale, weight: .semibold))
+                        .foregroundColor(Color(rgb: 0xB0B0BE))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16 * scale)
+            .padding(.top, insets.top + 10 * scale)
 
-                HStack(spacing: 6 * scale) {
-                    AppText(store.snapshot.displayName, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 20)
-                    if store.snapshot.verified {
-                        VectorCanvas(
-                            [
-                                .circle(5.5, 5.5, 5.5, .fill(ProfileTokens.accent)),
-                                .data("M3 5.5l1.8 1.8 3.2-3.6", .stroke(.white, 1.5)),
-                            ],
-                            viewport: 11,
-                            side: 16 * scale
+            HStack {
+                meStat(snap.friends, Copy.t(.profileFriends))
+                meStat(snap.following, Copy.t(.profileFollow)) { statsKind = .following; route = .stats }
+                meStat(snap.followers, Copy.t(.profileFollowers)) { statsKind = .followers; route = .stats }
+                meStat(snap.profileViews, Copy.t(.profileVisitors)) { route = .visits }
+            }
+            .padding(.horizontal, 8 * scale)
+
+            VStack(spacing: 12 * scale) {
+                HStack(spacing: 10 * scale) {
+                    RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
+                        .fill(Color.white.opacity(0.2))
+                        .frame(width: 36 * scale, height: 36 * scale)
+                        .overlay(
+                            VectorCanvas([.data("M7.6 4.4h8.8L20 9.6 12 20.4 4 9.6z", .fill(Color(rgb: 0xE8C36A)))], viewport: 24, side: 20 * scale)
                         )
+                    VStack(alignment: .leading, spacing: 2 * scale) {
+                        AppText(Copy.t(.storeKindVip), style: Type.labelBold, color: .white, sizeOverride: 15)
+                        AppText(Copy.t(.profileVipSub), style: Type.caption, color: Color.white.opacity(0.78), sizeOverride: 11, lineLimit: 1)
                     }
-                }
-
-                Button(action: { accountSheet = true }) {
-                    AppText(
-                        handle,
-                        style: Type.caption,
-                        color: ProfileTokens.sub
-                    )
-                    .padding(.horizontal, 8 * scale)
-                    .padding(.vertical, 2 * scale)
+                    Spacer(minLength: 8 * scale)
+                    Button(action: { route = .settings }) {
+                        AppText(Copy.t(.profileActivate), style: Type.labelBold, color: .white, sizeOverride: 12)
+                            .padding(.horizontal, 14 * scale)
+                            .padding(.vertical, 7 * scale)
+                            .background(LinearGradient(colors: [Color(rgb: 0xF6C453), Color(rgb: 0xE08A14)], startPoint: .leading, endPoint: .trailing))
+                            .clipShape(Capsule())
                     }
-                    .buttonStyle(PressScaleStyle())
-
-                HStack(spacing: 0) {
-                    stat(store.snapshot.following, Copy.t(.profileFollowing)) { statsKind = .following; route = .stats }
-                    stat(store.snapshot.followers, Copy.t(.profileFollowers)) { statsKind = .followers; route = .stats }
-                    stat(store.snapshot.receiving, Copy.t(.profileReceiving)) { statsKind = .receiving; route = .stats }
+                    .buttonStyle(.plain)
                 }
-                .overlay(Rectangle().fill(ProfileTokens.border).frame(height: 1), alignment: .top)
-                .overlay(Rectangle().fill(ProfileTokens.border).frame(height: 1), alignment: .bottom)
+                .padding(14 * scale)
+                .background(LinearGradient(colors: [Color(rgb: 0x5C3D16), Color(rgb: 0x8A5A1A), Color(rgb: 0xC9A227)], startPoint: .leading, endPoint: .trailing))
+                .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+                .shadow(color: Color.black.opacity(0.08), radius: 8 * scale, y: 3 * scale)
 
                 HStack(spacing: 10 * scale) {
-                    wallet("🪙", store.snapshot.coins, Copy.t(.profileCoins))
-                    wallet("💎", store.snapshot.diamonds, Copy.t(.profileDiamonds))
-                }
-
-                AppText(store.snapshot.bio, style: Type.caption, color: ProfileTokens.sub)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14 * scale)
-                    .padding(.vertical, 10 * scale)
-                    .background(ProfileTokens.bg2)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
-                            .stroke(ProfileTokens.border, lineWidth: 1 * scale)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous))
-
-                HStack(spacing: 8 * scale) {
-                    pill(Copy.t(.profileEdit)) { route = .edit }
-                    pill(Copy.t(.profileShare)) {}
-                    Button(action: {}) {
-                        VectorCanvas(
-                            [
-                                .box(1, 1, 5, 5, 1, .stroke(ProfileTokens.text, 1.3)),
-                                .box(1, 10, 5, 5, 1, .stroke(ProfileTokens.text, 1.3)),
-                                .box(10, 1, 5, 5, 1, .stroke(ProfileTokens.text, 1.3)),
-                                .box(10, 10, 5, 5, 1, .stroke(ProfileTokens.text, 1.3)),
-                                .box(2.5, 2.5, 2, 2, 0, .fill(ProfileTokens.text)),
-                            ],
-                            viewport: 16,
-                            side: 16 * scale
-                        )
-                        .frame(width: 38 * scale, height: 38 * scale)
-                        .background(ProfileTokens.bg2)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
-                                .stroke(ProfileTokens.borderStrong, lineWidth: 1 * scale)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous))
+                    walletCard(amount: snap.coins, action: Copy.t(.profileRecharge), wash: [Color(rgb: 0xFFF6E0), Color(rgb: 0xFFE7B8)], actionColors: [Color(rgb: 0xFBBF24), Color(rgb: 0xF59E0B)], coin: true) {
+                        route = .settings
                     }
-                    .buttonStyle(PressScaleStyle())
+                    walletCard(amount: snap.diamonds, action: Copy.t(.balanceWithdraw), wash: [Color(rgb: 0xF3E8FF), Color(rgb: 0xE9D5FF)], actionColors: [Color(rgb: 0xC084FC), Color(rgb: 0x7C3AED)], coin: false) {
+                        route = .settings
+                    }
                 }
-            }
-            .padding(.horizontal, 24 * scale)
-            .padding(.top, 18 * scale)
 
-            HStack(spacing: 0) {
-                filterTab(.posts) {
-                    VectorCanvas(
-                        [
-                            .box(2, 2, 6, 6, 1, .stroke(filter == .posts ? ProfileTokens.accent : ProfileTokens.muted, 1.4)),
-                            .box(10, 2, 6, 6, 1, .stroke(filter == .posts ? ProfileTokens.accent : ProfileTokens.muted, 1.4)),
-                            .box(2, 10, 6, 6, 1, .stroke(filter == .posts ? ProfileTokens.accent : ProfileTokens.muted, 1.4)),
-                            .box(10, 10, 6, 6, 1, .stroke(filter == .posts ? ProfileTokens.accent : ProfileTokens.muted, 1.4)),
-                        ],
-                        viewport: 18,
-                        side: 18 * scale
-                    )
+                Button(action: { route = .settings }) {
+                    ZStack {
+                        LinearGradient(colors: [Color(rgb: 0x1A1208), Color(rgb: 0x3D2A12), Color(rgb: 0x1A1208)], startPoint: .leading, endPoint: .trailing)
+                        HStack {
+                            ProfileCoin(side: 22 * scale)
+                            Spacer()
+                            ProfileCoin(side: 22 * scale)
+                        }
+                        .padding(.horizontal, 12 * scale)
+                        AppText(Copy.t(.profileInviteBanner), style: Type.labelBold, color: Color(rgb: 0xE8C36A), alignment: .center, sizeOverride: 16)
+                            .padding(.horizontal, 48 * scale)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 72 * scale)
+                    .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.08), radius: 8 * scale, y: 3 * scale)
                 }
-                filterTab(.locked) {
-                    VectorCanvas(
-                        [
-                            .box(7, 11, 10, 9, 1.8, .stroke(filter == .locked ? ProfileTokens.accent : ProfileTokens.muted, 1.6)),
-                            .data("M9.2 11V8.4C9.2 6.9 10.4 5.6 12 5.6C13.6 5.6 14.8 6.9 14.8 8.4V11", .stroke(filter == .locked ? ProfileTokens.accent : ProfileTokens.muted, 1.6)),
-                        ],
-                        viewport: 24,
-                        side: 22 * scale
-                    )
-                }
-                filterTab(.saved) {
-                    VectorCanvas(
-                        [.data("M6 3h12v18l-6-4-6 4V3z", .stroke(filter == .saved ? ProfileTokens.accent : ProfileTokens.muted, 1.6))],
-                        viewport: 24,
-                        side: 22 * scale
-                    )
-                }
-                filterTab(.liked) {
-                    VectorCanvas(
-                        [.data("M12 20.2C6.4 15.6 3.8 12.9 3.8 9.4C3.8 6.9 5.7 5.1 8.1 5.1C9.6 5.1 11 5.9 12 7.3C13 5.9 14.4 5.1 15.9 5.1C18.3 5.1 20.2 6.9 20.2 9.4C20.2 12.9 17.6 15.6 12 20.2Z", .stroke(filter == .liked ? ProfileTokens.accent : ProfileTokens.muted, 1.6))],
-                        viewport: 24,
-                        side: 22 * scale
-                    )
-                }
-            }
-            .padding(.top, 14 * scale)
+                .buttonStyle(.plain)
 
-            if filter == .posts {
-                HStack(spacing: 8 * scale) {
-                    sortChip(Copy.t(.profileLatest), sort == .latest) { sort = .latest }
-                    sortChip(Copy.t(.profilePopular), sort == .popular) { sort = .popular }
-                    Spacer()
+                gridCard {
+                    HStack(spacing: 0) {
+                        gridIcon(Copy.t(.rewardsTitle), [Color(rgb: 0xFFC44D), Color(rgb: 0xFF9A1F)], "calendar") { route = .rewards }
+                        gridIcon(Copy.t(.profileUserLevel), [Color(rgb: 0xFF7EB8), Color(rgb: 0xFF4F9C)], "diamond.fill") { route = .rewards }
+                        gridIcon(Copy.t(.profileFans), [Color(rgb: 0xFF8EC4), Color(rgb: 0xFF5AAA)], "heart.fill") { statsKind = .followers; route = .stats }
+                        gridIcon(Copy.t(.storeMall), [Color(rgb: 0x6CB0FF), Color(rgb: 0x3B7CFF)], "gamecontroller.fill") { route = .settings }
+                    }
+                    HStack(spacing: 0) {
+                        gridIcon(Copy.t(.storeMyProps), [Color(rgb: 0xD4A4FF), Color(rgb: 0xA855F7)], "bag.fill") { route = .settings }
+                        gridIcon(Copy.t(.profileShare), [Color(rgb: 0x5EEAF6), Color(rgb: 0x22C3E8)], "bag.fill") { route = .settings }
+                        gridIcon(Copy.t(.profileLiveCenter), [Color(rgb: 0xE9A4FF), Color(rgb: 0xC084FC)], "person.fill") { route = .settings }
+                        gridIcon(Copy.t(.rolesTitle), [Color(rgb: 0xFF8EC4), Color(rgb: 0xFF5AAA)], "flag.fill") { route = .roles }
+                    }
                 }
-                .padding(.horizontal, 16 * scale)
-                .padding(.vertical, 8 * scale)
+
+                gridCard {
+                    let pale = Color(rgb: 0xF6E6F0)
+                    HStack(spacing: 0) {
+                        gridIcon(Copy.t(.storeKindVip), [pale, pale], "rosette", paleIcon: true) { route = .settings }
+                        gridIcon(Copy.t(.rolesTitle), [pale, pale], "shield", paleIcon: true) { route = .roles }
+                        gridIcon(Copy.t(.faceTitle), [pale, pale], "face.smiling", paleIcon: true) { route = .settings }
+                        gridIcon(Copy.t(.profileHelpCentre), [pale, pale], "questionmark", paleIcon: true) { helpTicketId = 0; route = .help }
+                    }
+                    HStack(spacing: 0) {
+                        gridIcon(Copy.t(.profileIncome), [pale, pale], "headphones", paleIcon: true) { route = .rewards }
+                        gridIcon(Copy.t(.profileMedal), [pale, pale], "hexagon", paleIcon: true) { route = .settings }
+                        gridIcon(Copy.t(.profileReportProblem), [pale, pale], "person.badge.plus", paleIcon: true) { route = .report }
+                        gridIcon(Copy.t(.profileSettings), [pale, pale], "desktopcomputer", paleIcon: true) { route = .settings }
+                    }
+                }
             }
+            .padding(.horizontal, 14 * scale)
         }
+    }
+
+    private func meStat(_ value: String, _ label: String, action: (() -> Void)? = nil) -> some View {
+        Button(action: { action?() }) {
+            VStack(spacing: 4 * scale) {
+                AppText(value, style: Type.labelBold, color: Color(rgb: 0x5C5C6A), sizeOverride: 20)
+                AppText(label, style: Type.caption, color: Color(rgb: 0x8A8A9A), sizeOverride: 11)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .disabled(action == nil)
+    }
+
+    private var countryIso: String {
+        if !store.snapshot.countryIso.isEmpty { return store.snapshot.countryIso }
+        if case let .signedIn(user, _) = session.state { return user.country?.iso2 ?? "" }
+        return ""
+    }
+
+    @ViewBuilder
+    private func genderChip(_ gender: ProfileGender) -> some View {
+        switch gender {
+        case .male:
+            genderMark("♂", Color(rgb: 0x2563EB))
+        case .female:
+            genderMark("♀", Color(rgb: 0xEC4899))
+        case .preferNot:
+            EmptyView()
+        }
+    }
+
+    private func genderMark(_ mark: String, _ tint: Color) -> some View {
+        AppText(mark, style: Type.labelBold, color: tint, sizeOverride: 11)
+            .padding(.horizontal, 6 * scale)
+            .padding(.vertical, 2 * scale)
+            .background(tint.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous))
+    }
+
+    private func walletCard(amount: String, action: String, wash: [Color], actionColors: [Color], coin: Bool, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(alignment: .leading, spacing: 8 * scale) {
+                HStack {
+                    if coin {
+                        ProfileCoin(side: 28 * scale)
+                    } else {
+                        ReceiveDiamond(side: 28 * scale)
+                    }
+                    Spacer()
+                    AppText(action, style: Type.labelBold, color: .white, sizeOverride: 11)
+                        .padding(.horizontal, 10 * scale)
+                        .padding(.vertical, 5 * scale)
+                        .background(LinearGradient(colors: actionColors, startPoint: .leading, endPoint: .trailing))
+                        .clipShape(Capsule())
+                }
+                AppText(amount, style: Type.labelBold, color: Color(rgb: 0x1A1A1A), sizeOverride: 18)
+            }
+            .padding(12 * scale)
+            .frame(maxWidth: .infinity, minHeight: 92 * scale, alignment: .topLeading)
+            .background(LinearGradient(colors: wash, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+            .shadow(color: Color.black.opacity(0.06), radius: 8 * scale, y: 3 * scale)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func gridCard<V: View>(@ViewBuilder content: () -> V) -> some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 18 * scale, style: .continuous))
+        .shadow(color: Color.black.opacity(0.06), radius: 8 * scale, y: 3 * scale)
+    }
+
+    private func gridIcon(_ label: String, _ colors: [Color], _ symbol: String, paleIcon: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6 * scale) {
+                RoundedRectangle(cornerRadius: 16 * scale, style: .continuous)
+                    .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+                    .frame(width: 52 * scale, height: 52 * scale)
+                    .overlay(
+                        Image(systemName: symbol)
+                            .font(.system(size: 20 * scale, weight: paleIcon ? .medium : .semibold))
+                            .foregroundColor(paleIcon ? Color(rgb: 0x5A4E68) : .white)
+                    )
+                AppText(label, style: Type.caption, color: Color(rgb: 0x6B6278), sizeOverride: 11, lineLimit: 1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10 * scale)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// ISO-3166 alpha-2 → regional-indicator flag. Empty when the account has none.
+    private func isoFlag(_ iso: String) -> String {
+        let code = iso.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard code.utf8.count == 2 else { return "" }
+        let bytes = Array(code.utf8)
+        guard let a = bytes.first, let b = bytes.last, (65...90).contains(a), (65...90).contains(b),
+              let s1 = Unicode.Scalar(0x1F1E6 + UInt32(a - 65)),
+              let s2 = Unicode.Scalar(0x1F1E6 + UInt32(b - 65)) else { return "" }
+        return String(String.UnicodeScalarView([s1, s2]))
     }
 
     /// One grid tile: thumbnail over the author gradient (the gradient is what a

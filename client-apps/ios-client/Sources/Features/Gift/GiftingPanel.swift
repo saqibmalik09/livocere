@@ -195,10 +195,13 @@ struct GiftingPanel: View {
     private func totals(_ s: GiftingStatementData) -> some View {
         HStack(spacing: 10 * scale) {
             if received {
-                AppText("💎 " + formatCoins(s.totals.diamonds), style: Type.labelBold, color: ink, sizeOverride: 16)
+                HStack(spacing: 4 * scale) {
+                    ReceiveDiamond(side: 18 * scale)
+                    AppText(formatCoins(s.totals.diamonds), style: Type.labelBold, color: ink, sizeOverride: 16)
+                }
             }
             HStack(spacing: 4 * scale) {
-                CoinGlyph(size: 11 * scale)
+                ProfileCoin(side: 16 * scale)
                 AppText(formatCoins(s.totals.coins), style: Type.labelBold, color: received ? sub : ink, sizeOverride: received ? 12 : 16)
             }
             AppText(Copy.t(.giftingGiftsN, ["n": formatCoins(s.totals.count)]), style: Type.caption, color: sub, sizeOverride: 12)
@@ -229,9 +232,10 @@ struct GiftingPanel: View {
                     ForEach(s.peers) { p in
                         personLine(
                             p.peer, rank: p.rank,
-                            headline: received ? "💎 " + formatCoins(p.diamonds) : formatCoins(p.coins),
+                            headline: received ? formatCoins(p.diamonds) : formatCoins(p.coins),
                             caption: Copy.t(.giftingGiftsN, ["n": formatCoins(p.count)]) + " · " + Self.ago(p.lastAtMs),
-                            giftUrl: p.listingUrl
+                            giftUrl: p.listingUrl,
+                            diamond: received
                         )
                     }
                 }
@@ -243,9 +247,10 @@ struct GiftingPanel: View {
                     ForEach(s.gifts) { g in
                         personLine(
                             received ? g.sender : g.receiver, rank: 0,
-                            headline: received ? "💎 " + formatCoins(g.diamonds) : formatCoins(g.coins),
+                            headline: received ? formatCoins(g.diamonds) : formatCoins(g.coins),
                             caption: Self.latestCaption(g),
-                            giftUrl: g.listingUrl
+                            giftUrl: g.listingUrl,
+                            diamond: received
                         )
                     }
                 }
@@ -256,7 +261,7 @@ struct GiftingPanel: View {
         }
     }
 
-    private func personLine(_ p: LivePersonData, rank: Int, headline: String, caption: String, giftUrl: String) -> some View {
+    private func personLine(_ p: LivePersonData, rank: Int, headline: String, caption: String, giftUrl: String, diamond: Bool = false) -> some View {
         Button(action: { if p.id > 0 { PersonRouter.shared.open(p.id) } }) {
             HStack(spacing: 10 * scale) {
                 if rank > 0 {
@@ -271,6 +276,9 @@ struct GiftingPanel: View {
                 Spacer(minLength: 6 * scale)
                 if let u = giftImageURL(giftUrl) {
                     RemoteImage(url: u, contentMode: .fit, fallback: .clear).frame(width: 26 * scale, height: 26 * scale)
+                }
+                if diamond {
+                    ReceiveDiamond(side: 14 * scale)
                 }
                 AppText(headline, style: Type.labelBold, color: ink, sizeOverride: 13)
             }
@@ -325,6 +333,28 @@ struct GiftingPanel: View {
         if d < 3600 { return "\(d / 60)m" }
         if d < 86_400 { return "\(d / 3600)h" }
         return "\(d / 86_400)d"
+    }
+}
+
+struct ReceiveDiamond: View {
+    var side: CGFloat
+    var body: some View {
+        Image("ReceiveDiamond")
+            .renderingMode(.original)
+            .resizable()
+            .scaledToFit()
+            .frame(width: side, height: side)
+    }
+}
+
+struct ProfileCoin: View {
+    var side: CGFloat
+    var body: some View {
+        Image("ProfileCoin")
+            .renderingMode(.original)
+            .resizable()
+            .scaledToFit()
+            .frame(width: side, height: side)
     }
 }
 

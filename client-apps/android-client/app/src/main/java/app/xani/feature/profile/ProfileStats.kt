@@ -170,11 +170,11 @@ private fun GiftFlowPane(copy: Copy, period: ReceivingPeriod, sent: Boolean) {
         // only; spend is coins.
         if (!sent) {
             SummaryCell(compact(totals?.diamonds ?: 0L), copy.t(Copy.ProfileDiamonds)) {
-                ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(22))
+                ProfileIco.ReceiveDiamond(rdp(22))
             }
         }
-        SummaryCell(compact(totals?.coins ?: 0L), copy.t(Copy.ProfileCoins)) {
-            ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(22))
+            SummaryCell(compact(totals?.coins ?: 0L), copy.t(Copy.ProfileCoins)) {
+            ProfileIco.ProfileCoin(rdp(22))
         }
         SummaryCell(compact(totals?.count ?: 0L), copy.t(Copy.ProfileGifts)) {
             ProfileIco.Path(
@@ -353,8 +353,8 @@ private fun SenderRow(group: TxnGiftGroupData, rank: Int, sent: Boolean) {
             // Sending is spend, so it is counted in coins; receiving is earnings,
             // counted in diamonds. Same convention as the statement.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (sent) ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(14))
-                else ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(14))
+                if (sent) ProfileIco.ProfileCoin(rdp(16))
+                else ProfileIco.ReceiveDiamond(rdp(16))
                 Spacer(Modifier.width(rdp(4)))
                 XaniText(
                     compact(if (sent) group.coins else group.diamonds),

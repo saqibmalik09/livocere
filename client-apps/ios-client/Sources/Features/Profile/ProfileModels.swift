@@ -186,9 +186,13 @@ struct ProfileSnapshot {
     /// Storage key of the stored profile picture, empty until one is set.
     var avatarUrl: String
     var gender: ProfileGender
+    /// ISO-3166 alpha-2 for the Me header flag; empty when unset.
+    var countryIso: String
     var verified: Bool
     var following: String
     var followers: String
+    /// Mutual follows, as the header shows it. Missing on an old payload is "0".
+    var friends: String
     /// How many people have opened this profile, as the header chip shows it.
     var profileViews: String
     var receiving: String
@@ -361,6 +365,7 @@ final class ProfileStore: ObservableObject {
         if !user.username.isEmpty { next.username = user.username }
         if !user.email.isEmpty { next.email = user.email }
         if next.bio.isEmpty { next.bio = user.bio }
+        if let iso = user.country?.iso2, iso.count == 2 { next.countryIso = iso.uppercased() }
         snapshot = next
         refresh()
     }
@@ -624,7 +629,10 @@ final class ProfileStore: ObservableObject {
         next.usernameCooldownDays = data.usernameCooldownDays
         next.followers = compact(Int64(data.followers))
         next.following = compact(Int64(data.following))
+        next.friends = compact(Int64(data.friends))
         next.profileViews = compact(data.profileViews)
+        let iso = data.country.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if iso.count == 2 { next.countryIso = iso }
         snapshot = next
         persist(data)
     }
@@ -720,9 +728,11 @@ final class ProfileStore: ObservableObject {
         status: "",
         avatarUrl: "",
         gender: .preferNot,
+        countryIso: "",
         verified: false,
         following: "0",
         followers: "0",
+        friends: "0",
         profileViews: "0",
         receiving: "3.2K",
         coins: "0",

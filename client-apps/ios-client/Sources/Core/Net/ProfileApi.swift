@@ -26,11 +26,15 @@ struct ProfileData: Codable, Equatable {
     var location: String = ""
     var birthday: String = ""
     var gender: String = ""
+    /// ISO-3166 alpha-2 from the profile row; empty when unset.
+    var country: String = ""
     var rev: Int64 = 0
     var usernameCooldownDays: Int = 0
     var balance: Balance = Balance()
     var followers: Int = 0
     var following: Int = 0
+    /// Accounts this user follows who follow them back. Absent on an old server is 0.
+    var friends: Int = 0
     /// How many people have opened this profile.
     var profileViews: Int64 = 0
 
@@ -49,11 +53,13 @@ struct ProfileData: Codable, Equatable {
         location = (try? c.decode(String.self, forKey: .location)) ?? ""
         birthday = (try? c.decode(String.self, forKey: .birthday)) ?? ""
         gender = (try? c.decode(String.self, forKey: .gender)) ?? ""
+        country = (try? c.decode(String.self, forKey: .country)) ?? ""
         rev = (try? c.decode(Int64.self, forKey: .rev)) ?? 0
         usernameCooldownDays = (try? c.decode(Int.self, forKey: .usernameCooldownDays)) ?? 0
         balance = (try? c.decode(Balance.self, forKey: .balance)) ?? Balance()
         followers = (try? c.decode(Int.self, forKey: .followers)) ?? 0
         following = (try? c.decode(Int.self, forKey: .following)) ?? 0
+        friends = (try? c.decode(Int.self, forKey: .friends)) ?? 0
         profileViews = (try? c.decode(Int64.self, forKey: .profileViews)) ?? 0
     }
 

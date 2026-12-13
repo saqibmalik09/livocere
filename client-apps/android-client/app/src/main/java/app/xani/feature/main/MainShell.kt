@@ -55,6 +55,8 @@ import kotlinx.coroutines.flow.collectLatest
 import app.xani.feature.call.CallHost
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
+import app.xani.feature.create.CreateGoLiveKind
+import app.xani.feature.create.CreateLiveEntry
 import app.xani.feature.create.CreateScreen
 import app.xani.feature.games.requestLiveGamesOpen
 import app.xani.feature.home.FeedScreen
@@ -158,12 +160,19 @@ fun MainShell() {
         AppForeground.visible.collectLatest { visible -> if (visible) LiveFeed.hold() }
     }
 
-    val chromeLight = if (tab.cinematic) false else !Colors.isDark
-    var profileLightChrome by remember { mutableStateOf(false) }
+    val onLiveHome = tab == MainTab.Home || tab == MainTab.Party
+    var profileLightChrome by remember { mutableStateOf(true) }
+    val chromeLight = when {
+        onLiveHome && homeImmersive -> false
+        onLiveHome -> true
+        tab.cinematic -> false
+        tab == MainTab.Profile -> profileLightChrome
+        else -> !Colors.isDark
+    }
     val hideBar = (tab == MainTab.Inbox && inboxImmersive) ||
         tab == MainTab.Create ||
         (tab == MainTab.Profile && profileImmersive) ||
-        (tab == MainTab.Home && homeImmersive) ||
+        (onLiveHome && homeImmersive) ||
         (tab == MainTab.Feed && feedImmersive) ||
         person != null
     val statusLight = when {
@@ -173,12 +182,13 @@ fun MainShell() {
     }
     SystemBarIcons(
         lightBackground = statusLight,
-        // Tab bar is always near-black; keep system nav glyphs light on it.
-        lightNavigationBars = if (hideBar) statusLight else false,
+        lightNavigationBars = if (hideBar) statusLight else true,
     )
     MatchWindowTo(
         when {
-            !hideBar -> Dark.Background
+            onLiveHome && !homeImmersive -> Color.White
+            onLiveHome && homeImmersive -> Dark.Background
+            !hideBar -> Colors.Background
             person != null -> Colors.Background
             tab == MainTab.Profile && profileLightChrome -> Colors.Background
             chromeLight -> Colors.Background
@@ -314,7 +324,7 @@ fun MainShell() {
         }
     }
 
-    val homeAlive = canHome && (pinOff || tab == MainTab.Home)
+    val homeAlive = canHome && (pinOff || onLiveHome)
     // A host who minimized their broadcast is still that broadcast: the live
     // room disposes with the Create pane (and a disposed room ends the live
     // for everyone), so while hosting the pane stays composed on every device
@@ -326,14 +336,21 @@ fun MainShell() {
     CompositionLocalProvider(LocalFeedBottomReserve provides reserve) {
         Box(Modifier.fillMaxSize()) {
             if (homeAlive) {
-                AlivePane(active = tab == MainTab.Home) {
-                    FeatureGate(name = "home") {
+                AlivePane(active = onLiveHome) {
+                    FeatureGate(name = "home", light = true) {
                         HomeScreen(
-                            active = tab == MainTab.Home,
+                            active = onLiveHome,
                             device = device,
                             copy = copy,
+                            audioOnly = tab == MainTab.Party,
                             onImmersive = { homeImmersive = it },
                             onRestoreHost = { go(MainTab.Create) },
+                            onGoLive = {
+                                CreateLiveEntry.request(
+                                    if (tab == MainTab.Party) CreateGoLiveKind.Party else CreateGoLiveKind.Video,
+                                )
+                                go(MainTab.Create)
+                            },
                         )
                     }
                 }
@@ -383,6 +400,8 @@ fun MainShell() {
                                     PushRouter.requestLive(roomId)
                                 }
                             },
+                            onSettings = { go(MainTab.Profile) },
+                            onOpenParty = { go(MainTab.Party) },
                         )
                     }
                 }
@@ -439,6 +458,23 @@ fun MainShell() {
             // and survive tab switches because the controller owns them.
             CallHost(copy = copy, device = device)
 
+            if (!hideBar && onLiveHome && canGoLive && !hosting) {
+                LiveGoFab(
+                    copy = copy,
+                    onClick = {
+                        CreateLiveEntry.request(
+                            if (tab == MainTab.Party) CreateGoLiveKind.Party else CreateGoLiveKind.Video,
+                        )
+                        go(MainTab.Create)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = rdp(16), bottom = reserve + rdp(10))
+                        .zIndex(3f),
+                    party = tab == MainTab.Party,
+                )
+            }
+
             if (!hideBar) {
                 MainBottomBar(
                     tab = tab,
@@ -447,7 +483,7 @@ fun MainShell() {
                     showHome = canHome,
                     showFeed = true,
                     showGames = false,
-                    showCreate = canCreate,
+                    showCreate = false,
                     showInbox = canInbox,
                     inboxUnread = inboxUnread,
                     modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),

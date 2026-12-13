@@ -1,5 +1,19 @@
 import SwiftUI
 import AVFoundation
+import Combine
+import UIKit
+
+enum CreateGoLiveKind { case video, party }
+
+final class CreateLiveEntry: ObservableObject {
+    static let shared = CreateLiveEntry()
+    @Published private(set) var gen = 0
+    private(set) var kind: CreateGoLiveKind = .video
+    func request(_ kind: CreateGoLiveKind) {
+        self.kind = kind
+        gen += 1
+    }
+}
 
 private enum LiveBroadcast { case video, audio }
 private enum LiveAudience { case publicRoom, friends, privateRoom }
@@ -38,7 +52,10 @@ struct CreateLiveFlow: View {
     var onPost: () -> Void
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
+    @EnvironmentObject private var session: SessionManager
+    @ObservedObject private var entry = CreateLiveEntry.shared
     @State private var step = 0
+    @State private var rulesOpen = false
     @State private var broadcast = LiveBroadcast.video
     @State private var title = ""
     @State private var audience = LiveAudience.publicRoom
@@ -110,21 +127,54 @@ struct CreateLiveFlow: View {
                     canGoVideo: canGoVideo,
                     canNextAudio: canNextAudio,
                     rewards: rewards.eligibility,
+                    front: frontCam,
+                    previewOn: active,
                     onClose: onPost,
                     onFlipCam: { frontCam.toggle() },
-                    onGoLive: { CallPermissions.request(video: true) { withAnimation(.easeInOut(duration: 0.32)) { step = 2 } } },
-                    onNextSeats: { withAnimation(.easeInOut(duration: 0.32)) { step = 1 } }
+                    onGoLive: { gateRules { CallPermissions.request(video: true) { withAnimation(.easeInOut(duration: 0.32)) { step = 2 } } } },
+                    onNextSeats: { gateRules { withAnimation(.easeInOut(duration: 0.32)) { step = 1 } } }
                 )
                 .transition(.asymmetric(
                     insertion: .move(edge: .leading).combined(with: .opacity),
                     removal: .move(edge: .trailing).combined(with: .opacity)
                 ))
             }
+            if step == 0 && rulesOpen {
+                LiveRulesModal(
+                    onAgree: {
+                        LiveRulesConsent.markAgreed(session.userId)
+                        rulesOpen = false
+                    },
+                    onClose: onPost
+                )
+                .zIndex(20)
+            }
         }
         .animation(.easeInOut(duration: 0.34), value: step)
-        .onAppear { if active { rewards.start(isVideo: broadcast == .video, live: false) } }
+        .onAppear {
+            applyEntryKind()
+            if active { rewards.start(isVideo: broadcast == .video, live: false) }
+            rulesOpen = !LiveRulesConsent.agreed(session.userId)
+        }
         .onChange(of: active) { on in if on && step == 0 { rewards.start(isVideo: broadcast == .video, live: false) } }
         .onChange(of: broadcast) { b in rewards.update(isVideo: b == .video) }
+        .onChange(of: session.userId) { id in rulesOpen = !LiveRulesConsent.agreed(id) }
+        .onChange(of: entry.gen) { _ in
+            applyEntryKind()
+            step = 0
+        }
+    }
+
+    private func applyEntryKind() {
+        broadcast = entry.kind == .party ? .audio : .video
+    }
+
+    private func gateRules(_ then: @escaping () -> Void) {
+        guard LiveRulesConsent.agreed(session.userId) else {
+            rulesOpen = true
+            return
+        }
+        then()
     }
 }
 
@@ -140,126 +190,118 @@ private struct LiveSetupForm: View {
     var canGoVideo: Bool
     var canNextAudio: Bool
     var rewards: RewardEligibility?
+    var front: Bool
+    var previewOn: Bool
     var onClose: () -> Void
     var onFlipCam: () -> Void
     var onGoLive: () -> Void
     var onNextSeats: () -> Void
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
+    @Environment(\.brand) private var brand
+    @State private var beauty = false
+    @State private var moreOpen = false
+    @State private var pickCover = false
+    @State private var coverImage: UIImage?
 
     private var isVideo: Bool { broadcast == .video }
+    private var shownTitle: String { title.isEmpty ? brand.name : title }
+    private let liveCta = [Color(rgb: 0xF472B6), Color(rgb: 0xC026D3), Color(rgb: 0xA855F7)]
 
     var body: some View {
         ZStack {
-            CreateTokens.liveSetupWash.ignoresSafeArea()
+            if isVideo {
+                CameraPreview(front: front, enabled: previewOn, lens: LensStore.live)
+                    .ignoresSafeArea()
+            } else {
+                PartyLiveBackdrop()
+            }
             VStack(spacing: 0) {
-                HStack {
-                    softHit(onClose) { CreateIco.close(CreateTokens.liveAccent, side: 16 * scale) }
-                    Spacer()
-                    HStack(spacing: 2 * scale) {
-                        chip("Video", on: isVideo) { broadcast = .video }
-                        chip(Copy.t(.createAudioOnly), on: !isVideo) { broadcast = .audio }
-                    }
-                    .padding(3 * scale)
-                    .background(CreateTokens.liveSoft)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(CreateTokens.liveAccent.opacity(0.15), lineWidth: 1))
-                    Spacer()
+                HStack(spacing: 8 * scale) {
+                    Spacer(minLength: 0)
                     if isVideo {
-                        softHit(onFlipCam) { CreateIco.flipCam(CreateTokens.liveAccent, side: 18 * scale) }
-                    } else {
-                        Color.clear.frame(width: 40 * scale, height: 40 * scale)
+                        roundTool(onFlipCam) { CreateIco.flip(.white, side: 18 * scale) }
                     }
+                    roundTool({ moreOpen.toggle() }) { CreateIco.dots(.white, side: 16 * scale) }
+                    roundTool(onClose) { CreateIco.close(.white, side: 14 * scale) }
                 }
-                .padding(.horizontal, 18 * scale)
-                .padding(.top, insets.top + 12 * scale)
+                .padding(.horizontal, 14 * scale)
+                .padding(.top, insets.top + 8 * scale)
 
-                VStack(alignment: .leading, spacing: 3 * scale) {
-                    AppText(
-                        Copy.t(isVideo ? .createLiveVideoTitle : .createLiveAudioTitle),
-                        style: Type.h2,
-                        color: CreateTokens.liveInk,
-                        sizeOverride: 22
-                    )
-                    AppText(
-                        Copy.t(isVideo ? .createLiveVideoSub : .createLiveAudioSub),
-                        style: Type.caption,
-                        color: CreateTokens.liveSub,
-                        sizeOverride: 13
-                    )
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18 * scale)
-                .padding(.top, 8 * scale)
-
-                if !isVideo {
-                    HStack(spacing: 14 * scale) {
-                        Circle()
-                            .fill(CreateTokens.liveCta)
-                            .frame(width: 52 * scale, height: 52 * scale)
-                            .overlay(CreateIco.softMic(.white, side: 24 * scale))
-                        VStack(alignment: .leading, spacing: 2 * scale) {
-                            AppText(Copy.t(.createAudioRoomLabel), style: Type.labelBold, color: CreateTokens.liveInk, sizeOverride: 15)
-                            AppText(Copy.t(.createAudioRoomSub), style: Type.micro, color: CreateTokens.liveSub, sizeOverride: 12)
+                if isVideo {
+                    coverTitleCard
+                    Spacer(minLength: 0)
+                    if beauty {
+                        LensTray(controller: LensStore.live, compact: true, initial: .beauty, beautyOnly: false)
+                            .padding(.vertical, 8 * scale)
+                            .background(Color.black.opacity(0.46))
+                            .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+                    }
+                    HStack(spacing: 44 * scale) {
+                        Button(action: presentShare) {
+                            VStack(spacing: 6 * scale) {
+                                CreateIco.nodesShare(.white, side: 26 * scale)
+                                AppText(Copy.t(.inboxShare), style: Type.caption, color: .white, sizeOverride: 12)
+                            }
                         }
-                        Spacer(minLength: 0)
+                        .buttonStyle(.plain)
+                        VStack(spacing: 6 * scale) {
+                            CreateIco.heart(.white, side: 26 * scale)
+                            AppText(Copy.t(.createFansClub), style: Type.caption, color: .white, sizeOverride: 12)
+                        }
                     }
-                    .padding(.horizontal, 18 * scale)
-                    .padding(.top, 10 * scale)
-                }
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 18 * scale) {
-                        section(Copy.t(.createBanner))
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8 * scale) {
-                                ForEach(Array(BannerTints.enumerated()), id: \.offset) { i, tint in
-                                    RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
-                                        .fill(Color(rgb: tint))
-                                        .frame(width: 88 * scale, height: 54 * scale)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
-                                                .stroke(banner == i ? CreateTokens.liveAccent : CreateTokens.liveAccent.opacity(0.12), lineWidth: banner == i ? 2 : 1)
-                                        )
-                                        .onTapGesture { banner = i }
+                    .padding(.bottom, 18 * scale)
+                    HStack(spacing: 12 * scale) {
+                        Button(action: onGoLive) {
+                            AppText(Copy.t(.createGoLive), style: Type.labelBold, color: .white, sizeOverride: 17)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 50 * scale)
+                                .background(LinearGradient(colors: liveCta, startPoint: .leading, endPoint: .trailing))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(PressScaleStyle(pressedScale: 0.97))
+                        .disabled(!canGoVideo)
+                        Button(action: { beauty.toggle() }) {
+                            CreateIco.wand(.white, side: 22 * scale)
+                                .frame(width: 48 * scale, height: 48 * scale)
+                                .background(
+                                    LinearGradient(
+                                        colors: beauty ? liveCta : [Color(rgb: 0xC084FC), Color(rgb: 0xA855F7)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(PressScaleStyle(pressedScale: 0.97))
+                    }
+                    .padding(.horizontal, 28 * scale)
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 18 * scale) {
+                            section(Copy.t(.createBanner))
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8 * scale) {
+                                    ForEach(Array(BannerTints.enumerated()), id: \.offset) { i, tint in
+                                        RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
+                                            .fill(Color(rgb: tint))
+                                            .frame(width: 88 * scale, height: 54 * scale)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
+                                                    .stroke(banner == i ? Color.white : Color.white.opacity(0.2), lineWidth: banner == i ? 2 : 1)
+                                            )
+                                            .onTapGesture { banner = i }
+                                    }
                                 }
                             }
-                        }
-
-                        section(Copy.t(.createTitleField))
-                        ZStack(alignment: .leading) {
-                            if title.isEmpty {
-                                AppText(Copy.t(.createLiveTitleHint), style: Type.label, color: CreateTokens.liveSub.opacity(0.45), sizeOverride: 15)
-                            }
+                            section(Copy.t(.createTitleField))
                             TextField("", text: $title)
                                 .font(.system(size: 15 * scale, weight: .medium))
-                                .foregroundColor(CreateTokens.liveInk)
-                        }
-                        .padding(.horizontal, 14 * scale)
-                        .padding(.vertical, 12 * scale)
-                        .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
-                                .stroke(CreateTokens.liveBorder, lineWidth: 1.5)
-                        )
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 7 * scale) {
-                                ForEach(suggestions, id: \.self) { s in
-                                    let on = title == s
-                                    AppText(s, style: Type.label, color: on ? .white : CreateTokens.liveChip, sizeOverride: 12.5)
-                                        .padding(.horizontal, 14 * scale)
-                                        .padding(.vertical, 7 * scale)
-                                        .background(on ? CreateTokens.liveAccent : Color.white)
-                                        .clipShape(Capsule())
-                                        .overlay(Capsule().stroke(on ? CreateTokens.liveAccent : CreateTokens.liveAccent.opacity(0.18), lineWidth: 1.5))
-                                        .onTapGesture { title = s }
-                                }
-                            }
-                        }
-
-                        if !isVideo {
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 14 * scale)
+                                .padding(.vertical, 12 * scale)
+                                .background(Color.white.opacity(0.12))
+                                .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
                             section(Copy.t(.createSpeakerSeats))
                             HStack(spacing: 8 * scale) {
                                 ForEach([4, 6, 8, 10, -1], id: \.self) { n in
@@ -267,107 +309,142 @@ private struct LiveSetupForm: View {
                                     AppText(
                                         n == -1 ? Copy.t(.createCustom) : "\(n)",
                                         style: on ? Type.labelBold : Type.label,
-                                        color: on ? .white : CreateTokens.liveChip,
+                                        color: .white,
                                         sizeOverride: n == -1 ? 11 : 14
                                     )
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 13 * scale)
-                                    .background(on ? CreateTokens.liveAccent : Color.white)
+                                    .background(on ? Color.white.opacity(0.28) : Color.white.opacity(0.1))
                                     .clipShape(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
-                                            .stroke(on ? CreateTokens.liveAccent : CreateTokens.liveAccent.opacity(0.15), lineWidth: 1.5)
-                                    )
                                     .onTapGesture { seats = n }
                                 }
                             }
-                            if seats == -1 {
-                                HStack {
-                                    ZStack(alignment: .leading) {
-                                        if customSeats.isEmpty {
-                                            AppText(Copy.t(.createSeatsHint), style: Type.caption, color: CreateTokens.liveSub.opacity(0.45), sizeOverride: 14)
-                                        }
-                                        TextField("", text: $customSeats)
-                                            .keyboardType(.numberPad)
-                                            .font(.system(size: 15 * scale, weight: .semibold))
-                                            .foregroundColor(CreateTokens.liveInk)
-                                            .onChange(of: customSeats) { v in
-                                                let digits = String(v.filter(\.isNumber).prefix(2))
-                                                if let n = Int(digits) { customSeats = String(min(45, n)) }
-                                                else { customSeats = digits }
-                                            }
-                                    }
-                                    AppText(Copy.t(.createSeatsMax), style: Type.micro, color: CreateTokens.liveSub.opacity(0.4), sizeOverride: 12)
-                                }
-                                .padding(.horizontal, 16 * scale)
-                                .padding(.vertical, 12 * scale)
-                                .background(Color.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
-                                        .stroke(CreateTokens.liveBorder, lineWidth: 1.5)
-                                )
-                            }
                         }
-
-                        section(Copy.t(.createAudience))
-                        HStack(spacing: 8 * scale) {
-                            audienceBtn(.publicRoom, .createAudiencePublic, .createAudiencePublicSub)
-                            audienceBtn(.friends, .createAudienceFriends, .createAudienceFriendsSub)
-                            audienceBtn(.privateRoom, .createAudiencePrivate, .createAudiencePrivateSub)
-                        }
-                        if audience == .privateRoom {
-                            ZStack(alignment: .leading) {
-                                if password.isEmpty {
-                                    AppText(Copy.t(.createPasswordHint), style: Type.label, color: CreateTokens.liveSub.opacity(0.45), sizeOverride: 14)
-                                }
-                                SecureField("", text: $password)
-                                    .font(.system(size: 14 * scale, weight: .medium))
-                                    .foregroundColor(CreateTokens.liveInk)
-                            }
-                            .padding(.horizontal, 14 * scale)
-                            .padding(.vertical, 12 * scale)
-                            .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
-                                    .stroke(CreateTokens.liveAccent.opacity(0.25), lineWidth: 1.5)
-                            )
-                        }
-                        Color.clear.frame(height: 88 * scale)
+                        .padding(.horizontal, 18 * scale)
+                        .padding(.top, 14 * scale)
                     }
-                    .padding(.horizontal, 18 * scale)
-                    .padding(.top, 14 * scale)
+                    Button(action: onNextSeats) {
+                        AppText(Copy.t(.partyStart), style: Type.labelBold, color: .white, sizeOverride: 16)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50 * scale)
+                            .background(LinearGradient(colors: liveCta, startPoint: .leading, endPoint: .trailing))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(PressScaleStyle(pressedScale: 0.97))
+                    .disabled(!canNextAudio)
+                    .padding(.horizontal, 28 * scale)
+                    .padding(.vertical, 12 * scale)
                 }
 
-                let enabled = isVideo ? canGoVideo : canNextAudio
-                RewardEligibilityChip(el: rewards)
-                    .padding(.horizontal, 18 * scale)
-                    .padding(.bottom, 10 * scale)
-                Button(action: { if isVideo { onGoLive() } else { onNextSeats() } }) {
-                    AppText(
-                        isVideo ? Copy.t(.createGoLiveBtn) : (canNextAudio ? Copy.t(.createNextSeats) : Copy.t(.createSelectSeats)),
-                        style: Type.labelBold,
-                        color: enabled ? .white : CreateTokens.liveSub.opacity(0.4),
-                        sizeOverride: 16
-                    )
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56 * scale)
-                    .background {
-                        if enabled {
-                            CreateTokens.liveCta
-                        } else {
-                            CreateTokens.liveSoft
-                        }
+                HStack(spacing: 28 * scale) {
+                    goLiveTab(Copy.t(.tabPartyNav), on: !isVideo) {
+                        beauty = false
+                        broadcast = .audio
                     }
-                    .clipShape(Capsule())
+                    goLiveTab(Copy.t(.tabLive), on: isVideo) { broadcast = .video }
                 }
-                .buttonStyle(PressScaleStyle(pressedScale: 0.97))
-                .disabled(!enabled)
-                .padding(.horizontal, 18 * scale)
-                .padding(.bottom, insets.bottom + 14 * scale)
+                .padding(.top, 10 * scale)
+                .padding(.bottom, insets.bottom + 6 * scale)
+            }
+
+            if moreOpen {
+                Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { moreOpen = false }
+                VStack(alignment: .leading, spacing: 0) {
+                    moreRow(Copy.t(.createAudiencePublic), .publicRoom)
+                    moreRow(Copy.t(.createAudienceFriends), .friends)
+                }
+                .frame(width: 168 * scale)
+                .background(Color(rgb: 0x1A1A1A).opacity(0.95))
+                .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+                .padding(.top, insets.top + 52 * scale)
+                .padding(.trailing, 14 * scale)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
+        .onAppear {
+            if title.isEmpty { title = String(brand.name.prefix(30)) }
+            if isVideo { CallPermissions.request(video: true) {} }
+        }
+        .onChange(of: isVideo) { v in if v { CallPermissions.request(video: true) {} } }
+        .sheet(isPresented: $pickCover) {
+            MediaPicker(source: .photoLibrary) { url in
+                coverImage = UIImage(contentsOfFile: url.path)
+                pickCover = false
+            }
+        }
+    }
+
+    private var coverTitleCard: some View {
+        HStack(spacing: 12 * scale) {
+            ZStack {
+                LinearGradient(colors: [Color(rgb: 0xC084FC), Color(rgb: 0x7C3AED)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                if let coverImage {
+                    Image(uiImage: coverImage).resizable().scaledToFill()
+                } else {
+                    VStack(spacing: 2 * scale) {
+                        CreateIco.coverGlyph(.white, side: 20 * scale)
+                        AppText(Copy.t(.createCoverChip), style: Type.micro, color: .white, sizeOverride: 10)
+                    }
+                }
+            }
+            .frame(width: 56 * scale, height: 56 * scale)
+            .clipShape(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous))
+            .onTapGesture { pickCover = true }
+            TextField("", text: $title)
+                .font(.system(size: 16 * scale, weight: .semibold))
+                .foregroundColor(.white)
+                .onChange(of: title) { v in
+                    if v.count > 30 { title = String(v.prefix(30)) }
+                }
+            AppText("\(shownTitle.count)/30", style: Type.micro, color: Color.white.opacity(0.55), sizeOverride: 11)
+        }
+        .padding(10 * scale)
+        .background(Color.white.opacity(0.22))
+        .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+        .padding(.horizontal, 16 * scale)
+    }
+
+    private func presentShare() {
+        let text = "Watch me live on \(brand.name)"
+        let ac = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return }
+        var top = root
+        while let shown = top.presentedViewController { top = shown }
+        top.present(ac, animated: true)
+    }
+
+    private func roundTool(_ action: @escaping () -> Void, @ViewBuilder icon: () -> some View) -> some View {
+        Button(action: action) {
+            icon()
+                .frame(width: 36 * scale, height: 36 * scale)
+                .background(Color.white.opacity(0.22))
+                .clipShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func goLiveTab(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4 * scale) {
+                AppText(label, style: on ? Type.labelBold : Type.label, color: on ? .white : Color.white.opacity(0.55), sizeOverride: 15)
+                Capsule()
+                    .fill(on ? Color(rgb: 0xF472B6) : Color.clear)
+                    .frame(width: 18 * scale, height: 3 * scale)
+            }
+            .padding(.horizontal, 8 * scale)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func moreRow(_ label: String, _ kind: LiveAudience) -> some View {
+        Button(action: { audience = kind; moreOpen = false }) {
+            AppText(label, style: audience == kind ? Type.labelBold : Type.label, color: .white, sizeOverride: 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14 * scale)
+                .padding(.vertical, 10 * scale)
+        }
+        .buttonStyle(.plain)
     }
 
     private func section(_ text: String) -> some View {
@@ -462,7 +539,7 @@ private struct SeatArrangeView: View {
             .padding(.horizontal, 18 * scale)
             .padding(.bottom, insets.bottom + 14 * scale)
         }
-        .background(Color(rgb: 0x0B0818).ignoresSafeArea())
+        .background(PartyLiveBackdrop())
         .onAppear { hostSeat = 0 }
     }
 }
@@ -525,14 +602,14 @@ private struct LiveRoomView: View {
                         .ignoresSafeArea()
                 }
             } else if !config.isVideo {
-                CreateTokens.liveSetupWash.ignoresSafeArea()
+                PartyLiveBackdrop()
             } else {
                 Color(rgb: 0x0D0D12).ignoresSafeArea()
                 CreateIco.cam(Color.white.opacity(0.4), side: 40 * scale, off: true)
             }
 
-            // Figma HUD theming: audio rooms sit on the light lavender wash, video on camera.
-            let light = !config.isVideo
+            // Chandelier wallpaper is dark, so the HUD stays the white-on-photo variant.
+            let light = false
             let pill = light ? Color.white.opacity(0.72) : CreateTokens.livePill
             let pillBorder = light ? CreateTokens.liveBorder : Color.white.opacity(0.14)
             let ink = light ? CreateTokens.liveInk : Color.white

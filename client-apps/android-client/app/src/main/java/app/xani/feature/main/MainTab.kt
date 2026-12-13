@@ -2,6 +2,7 @@ package app.xani.feature.main
 
 enum class MainTab {
     Home,
+    Party,
     Feed,
     Games,
     Create,
@@ -10,8 +11,8 @@ enum class MainTab {
     ;
 
     val cinematic: Boolean
-        get() = this == Home || this == Feed || this == Games || this == Create || this == Profile
+        get() = this == Feed || this == Games || this == Create
 
     val lightSurface: Boolean
-        get() = this == Inbox
+        get() = this == Home || this == Party || this == Inbox || this == Profile
 }

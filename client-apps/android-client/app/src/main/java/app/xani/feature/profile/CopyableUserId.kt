@@ -147,7 +147,7 @@ private fun CopyableValue(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (flash) ProfileIco.Check(Color(0xFF22C55E), rdp(14))
-                    else ProfileIco.CopyLink(MeProfile.Gold.copy(alpha = 0.9f), rdp(14))
+                    else ProfileIco.CopyLink(MeProfile.Mute, rdp(14))
                 }
             }
         } else {

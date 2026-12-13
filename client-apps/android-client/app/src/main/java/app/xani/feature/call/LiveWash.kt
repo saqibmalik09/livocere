@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,17 +67,20 @@ object LiveWash {
 }
 
 /**
- * Default Royal Live audio-room wallpaper: the red crystal field. A host who
+ * Default audio / party-room wallpaper: the chandelier lounge. A host who
  * picks their own photo replaces this; until then every audio room shows it.
  */
 @Composable
 fun RoyalCrystalBackdrop(modifier: Modifier = Modifier) {
-    Image(
-        painter = painterResource(R.drawable.royal_live_room_bg),
-        contentDescription = null,
-        modifier = modifier,
-        contentScale = ContentScale.Crop,
-    )
+    Box(modifier.clipToBounds()) {
+        Image(
+            painter = painterResource(R.drawable.party_live_bg),
+            contentDescription = null,
+            modifier = Modifier.matchParentSize(),
+            contentScale = ContentScale.Crop,
+        )
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.28f)))
+    }
 }
 
 /**

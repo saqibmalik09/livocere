@@ -11,7 +11,8 @@ struct InboxView: View {
     @ObservedObject private var inbox = InboxController.shared
     @State private var lane: InboxLane = .chats
     @State private var query = ""
-    @State private var showSearch = false
+    @State private var friendsTab = false
+    @State private var noticeSheet = false
     @State private var openId: Int?
     @State private var shown: InboxChat?
     @State private var slide: CGFloat = 1
@@ -24,10 +25,20 @@ struct InboxView: View {
     @State private var chatError = false
     var onImmersive: (Bool) -> Void
     var onUnread: (Int) -> Void
+    var onSettings: () -> Void
+    var onOpenParty: () -> Void
+    @ObservedObject private var follows = FollowStore.shared
 
-    init(onImmersive: @escaping (Bool) -> Void = { _ in }, onUnread: @escaping (Int) -> Void = { _ in }) {
+    init(
+        onImmersive: @escaping (Bool) -> Void = { _ in },
+        onUnread: @escaping (Int) -> Void = { _ in },
+        onSettings: @escaping () -> Void = {},
+        onOpenParty: @escaping () -> Void = {}
+    ) {
         self.onImmersive = onImmersive
         self.onUnread = onUnread
+        self.onSettings = onSettings
+        self.onOpenParty = onOpenParty
     }
 
     var body: some View {
@@ -130,136 +141,308 @@ struct InboxView: View {
     }
 
     private var list: some View {
-        VStack(spacing: 0) {
-            HStack {
-                AppText(Copy.t(.inboxTitle), style: Type.h2, color: Light.text, sizeOverride: 22)
-                Spacer()
-                Button {
-                    showSearch.toggle()
-                    if !showSearch { query = "" }
-                } label: {
-                    Circle()
-                        .fill(showSearch ? Dark.primary.opacity(0.1) : Light.surface)
-                        .frame(width: 36 * scale, height: 36 * scale)
-                        .overlay(
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 14 * scale, weight: .semibold))
-                                .foregroundColor(showSearch ? Dark.primary : Light.textSoft)
+        ZStack(alignment: .top) {
+            Color.white.ignoresSafeArea()
+            LinearGradient(
+                colors: [Color(rgb: 0xFFEAF4), Color(rgb: 0xFFF6FB), .white],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 180 * scale)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea(edges: .top)
+
+            VStack(spacing: 0) {
+                if noticeSheet || lane == .activity {
+                    HStack {
+                        Button {
+                            noticeSheet = false
+                            lane = .chats
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 16 * scale, weight: .semibold))
+                                .foregroundColor(Color(rgb: 0x1A1A1A))
+                                .frame(width: 36 * scale, height: 36 * scale)
+                        }
+                        AppText(
+                            Copy.t(lane == .activity ? .inboxActivity : .inboxNotifications),
+                            style: Type.labelBold,
+                            color: Color(rgb: 0x1A1A1A),
+                            sizeOverride: 18
                         )
-                }
-            }
-            .padding(.horizontal, 20 * scale)
-            .padding(.top, insets.top + 8 * scale)
-            if showSearch {
-                TextField(Copy.t(.inboxSearch), text: $query)
-                    .padding(10 * scale)
-                    .background(Light.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
-                    .padding(.horizontal, 20 * scale)
-                    .padding(.top, 8 * scale)
-                    // People who are not in the inbox yet are found in the
-                    // directory, debounced inside the controller.
-                    .onChange(of: query) { next in inbox.searchPeople(next) }
-            }
-            HStack(spacing: 6 * scale) {
-                ForEach(InboxLane.allCases, id: \.self) { tab in
-                    let on = lane == tab
-                    let label: CopyKey = tab == .chats ? .inboxChats : tab == .notifications ? .inboxNotifications : .inboxActivity
-                    Button { lane = tab } label: {
-                        AppText(Copy.t(label), style: Type.labelStrong, color: on ? .white : Light.sub, sizeOverride: 13)
-                            .frame(maxWidth: .infinity, minHeight: 32 * scale)
-                            .background(
-                                Capsule().fill(on ? Color.clear : Light.surface)
-                            )
-                            .background(
-                                Capsule().fill(Gradients.brand).opacity(on ? 1 : 0)
-                            )
+                        Spacer()
                     }
+                    .padding(.horizontal, 8 * scale)
+                    .padding(.top, insets.top + 6 * scale)
+                    if lane == .activity { activityTab } else { notifyTab }
+                } else {
+                    HStack(spacing: 0) {
+                        inboxHeaderTab(Copy.t(.tabMessage), !friendsTab) { friendsTab = false }
+                        inboxHeaderTab(Copy.t(.inboxFriends), friendsTab) { friendsTab = true }
+                        Spacer()
+                        Button(action: onSettings) {
+                            ChatIco.gearOutline(Color(rgb: 0x1A1A1A), side: 22 * scale)
+                                .frame(width: 36 * scale, height: 36 * scale)
+                        }
+                    }
+                    .padding(.horizontal, 8 * scale)
+                    .padding(.top, insets.top + 4 * scale)
+                    HStack(spacing: 8 * scale) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14 * scale, weight: .medium))
+                            .foregroundColor(Color(rgb: 0xB0B0BE))
+                        TextField(Copy.t(.inboxSearchUser), text: $query)
+                            .font(.system(size: 14 * scale))
+                            .foregroundColor(Color(rgb: 0x1A1A1A))
+                            .onChange(of: query) { next in inbox.searchPeople(next) }
+                        Button { newChat = true } label: {
+                            ChatIco.filterSliders(Color(rgb: 0x6B6B7A), side: 18 * scale)
+                                .frame(width: 28 * scale, height: 28 * scale)
+                        }
+                    }
+                    .padding(.horizontal, 14 * scale)
+                    .padding(.vertical, 10 * scale)
+                    .background(Color(rgb: 0xF4F0F6))
+                    .clipShape(RoundedRectangle(cornerRadius: 22 * scale, style: .continuous))
+                    .padding(.horizontal, 16 * scale)
+                    .padding(.vertical, 8 * scale)
+                    chatsTab
                 }
-            }
-            .padding(.horizontal, 20 * scale)
-            .padding(.vertical, 8 * scale)
-            switch lane {
-            case .chats: chatsTab
-            case .notifications: notifyTab
-            case .activity: activityTab
             }
         }
+    }
+
+    private func inboxHeaderTab(_ label: String, _ on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4 * scale) {
+                AppText(label, style: Type.labelBold, color: on ? Color(rgb: 0x1A1A1A) : Color(rgb: 0xB0B0BE), sizeOverride: on ? 22 : 16)
+                Capsule()
+                    .fill(on ? Color(rgb: 0xB44CFF) : Color.clear)
+                    .frame(width: on ? 22 * scale : 0, height: 3 * scale)
+            }
+            .padding(.horizontal, 10 * scale)
+            .padding(.vertical, 6 * scale)
+        }
+        .buttonStyle(.plain)
     }
 
     private var chatsTab: some View {
         let pinned = inbox.pinned
         let archived = inbox.archived
-        // Searching an inbox means finding a conversation: by who it is with,
-        // or by something said in it. Anything not already in the inbox is a
-        // person, listed separately below.
-        let filtered = inbox.chats.filter {
-            !archived.contains($0.id) && (query.isEmpty
-                || $0.name.localizedCaseInsensitiveContains(query)
-                || $0.handle.localizedCaseInsensitiveContains(query)
-                || inbox.mentions($0.id, query))
+        let searching = !query.isEmpty
+        let filtered = inbox.chats.filter { chat in
+            guard !archived.contains(chat.id) else { return false }
+            if friendsTab {
+                let rel = follows.relations[chat.peerId]
+                guard rel?.following == true, rel?.followsYou == true else { return false }
+            }
+            return searching
+                ? (chat.name.localizedCaseInsensitiveContains(query)
+                    || chat.handle.localizedCaseInsensitiveContains(query)
+                    || inbox.mentions(chat.id, query))
+                : true
         }
         .sorted { (pinned.contains($0.id) ? 1 : 0) > (pinned.contains($1.id) ? 1 : 0) }
         let known = Set(inbox.chats.map(\.peerId))
-        let newPeople = query.isEmpty ? [] : inbox.peopleResults.filter { !known.contains($0.peerId) }
-        let archivedChats = inbox.chats.filter { archived.contains($0.id) }
-        return ZStack(alignment: .bottomTrailing) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    storiesRow
-                    if filtered.contains(where: { pinned.contains($0.id) }) {
-                        AppText(Copy.t(.inboxPinned), style: Type.micro, color: Light.muted, sizeOverride: 11)
+        let newPeople = searching ? inbox.peopleResults.filter { !known.contains($0.peerId) } : []
+        let archivedChats = friendsTab ? [] : inbox.chats.filter { archived.contains($0.id) }
+        let notice = inbox.system.first
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if !friendsTab && !searching {
+                    shortcutsRow
+                    officialRow(
+                        wash: [Color(rgb: 0xFFC44D), Color(rgb: 0xF59E0B)],
+                        icon: { ChatIco.houseFill(.white, side: 22 * scale) },
+                        title: Copy.t(.inboxPartyMember),
+                        sub: Copy.t(.inboxPartyActive, ["n": "\(inbox.chats.filter(\.group).count)"]),
+                        action: onOpenParty
+                    )
+                    officialRow(
+                        wash: [Color(rgb: 0x60A5FA), Color(rgb: 0x2563EB)],
+                        icon: { ChatIco.bellFill(.white, side: 22 * scale) },
+                        title: Copy.t(.inboxSystemMessage),
+                        sub: {
+                            let msg = notice?.msg.isEmpty == false ? notice?.msg : notice?.title
+                            return (msg?.isEmpty == false ? msg : Copy.t(.inboxSystem)) ?? Copy.t(.inboxSystem)
+                        }(),
+                        time: notice?.time ?? "",
+                        badge: inbox.system.count,
+                        action: { noticeSheet = true; lane = .notifications }
+                    )
+                }
+                if filtered.contains(where: { pinned.contains($0.id) }) {
+                    AppText(Copy.t(.inboxPinned), style: Type.micro, color: Light.muted, sizeOverride: 11)
+                        .padding(.horizontal, 20 * scale)
+                        .padding(.vertical, 6 * scale)
+                }
+                ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, chat in
+                    let isPinned = pinned.contains(chat.id)
+                    let prevPinned = idx > 0 && pinned.contains(filtered[idx - 1].id)
+                    if !isPinned && prevPinned {
+                        AppText(Copy.t(.inboxAll), style: Type.micro, color: Light.muted, sizeOverride: 11)
                             .padding(.horizontal, 20 * scale)
                             .padding(.vertical, 6 * scale)
                     }
-                    ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, chat in
-                        let isPinned = pinned.contains(chat.id)
-                        let prevPinned = idx > 0 && pinned.contains(filtered[idx - 1].id)
-                        if !isPinned && prevPinned {
-                            AppText(Copy.t(.inboxAll), style: Type.micro, color: Light.muted, sizeOverride: 11)
-                                .padding(.horizontal, 20 * scale)
-                                .padding(.vertical, 6 * scale)
-                        }
-                        chatRow(chat)
+                    chatRow(chat)
+                }
+                if !newPeople.isEmpty {
+                    AppText(Copy.t(.inboxPeople), style: Type.micro, color: Light.muted, sizeOverride: 11)
+                        .padding(.horizontal, 20 * scale)
+                        .padding(.vertical, 6 * scale)
+                    ForEach(newPeople) { person in
+                        personRow(person)
                     }
-                    if !newPeople.isEmpty {
-                        AppText(Copy.t(.inboxPeople), style: Type.micro, color: Light.muted, sizeOverride: 11)
-                            .padding(.horizontal, 20 * scale)
-                            .padding(.vertical, 6 * scale)
-                        ForEach(newPeople) { person in
-                            personRow(person)
-                        }
+                }
+                if filtered.isEmpty && newPeople.isEmpty && searching {
+                    AppText(Copy.t(.inboxNoResults).replacingOccurrences(of: "{q}", with: query),
+                            style: Type.caption, color: Light.sub)
+                        .padding(.horizontal, 20 * scale)
+                        .padding(.vertical, 24 * scale)
+                }
+                if filtered.isEmpty && newPeople.isEmpty && !searching {
+                    VStack(spacing: 8 * scale) {
+                        AppText(
+                            Copy.t(friendsTab ? .inboxNoneFriends : .inboxNoneChats),
+                            style: Type.labelBold,
+                            color: Color(rgb: 0x1A1A1A),
+                            sizeOverride: 16,
+                            alignment: .center
+                        )
+                        AppText(
+                            Copy.t(friendsTab ? .inboxNoneFriendsSub : .inboxNoneChatsSub),
+                            style: Type.caption,
+                            color: Color(rgb: 0x8A8A9A),
+                            sizeOverride: 13,
+                            alignment: .center
+                        )
                     }
-                    if filtered.isEmpty && newPeople.isEmpty && !query.isEmpty {
-                        AppText(Copy.t(.inboxNoResults).replacingOccurrences(of: "{q}", with: query),
-                                style: Type.caption, color: Light.sub)
-                            .padding(.horizontal, 20 * scale)
-                            .padding(.vertical, 24 * scale)
-                    }
-                    if !archivedChats.isEmpty {
-                        Button { archivedOpen.toggle() } label: {
-                            HStack {
-                                AppText(Copy.t(.inboxArchived), style: Type.labelStrong, color: Light.text)
-                                Spacer()
-                                AppText("\(archivedChats.count)", style: Type.caption, color: Light.sub)
-                            }
-                            .padding(20 * scale)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 28 * scale)
+                    .padding(.vertical, 36 * scale)
+                }
+                if !archivedChats.isEmpty {
+                    Button { archivedOpen.toggle() } label: {
+                        HStack {
+                            AppText(Copy.t(.inboxArchived), style: Type.labelStrong, color: Light.text)
+                            Spacer()
+                            AppText("\(archivedChats.count)", style: Type.caption, color: Light.sub)
                         }
-                        if archivedOpen {
-                            ForEach(archivedChats) { chat in chatRow(chat) }
-                        }
+                        .padding(20 * scale)
                     }
-                    Color.clear.frame(height: reserve + 72 * scale)
+                    if archivedOpen {
+                        ForEach(archivedChats) { chat in chatRow(chat) }
+                    }
+                }
+                Color.clear.frame(height: reserve + 16 * scale)
+            }
+        }
+        .scrollBounceBehavior(.always)
+    }
+
+    private var shortcutsRow: some View {
+        HStack {
+            shortcut(
+                Copy.t(.inboxTeam, ["name": brand.name]),
+                [Color(rgb: 0xC084FC), Color(rgb: 0xEC4899)],
+                badge: inbox.system.count
+            ) { ChatIco.teamMark(.white, side: 26 * scale) } action: {
+                noticeSheet = true
+                lane = .notifications
+            }
+            shortcut(Copy.t(.inboxNewFollow), [Color(rgb: 0xFFC44D), Color(rgb: 0xF59E0B)]) {
+                ChatIco.heartFill(.white, side: 26 * scale)
+            } action: {
+                noticeSheet = true
+                lane = .notifications
+            }
+            shortcut(Copy.t(.inboxEventCenter), [Color(rgb: 0xFF8EC4), Color(rgb: 0xFF5AAA)], dot: !inbox.system.isEmpty) {
+                ChatIco.flagFill(.white, side: 24 * scale)
+            } action: {
+                RolesRouter.shared.openHome()
+            }
+        }
+        .padding(.horizontal, 12 * scale)
+        .padding(.vertical, 10 * scale)
+    }
+
+    private func shortcut<I: View>(
+        _ label: String,
+        _ wash: [Color],
+        badge: Int = 0,
+        dot: Bool = false,
+        @ViewBuilder icon: () -> I,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8 * scale) {
+                ZStack(alignment: .topTrailing) {
+                    Circle()
+                        .fill(LinearGradient(colors: wash, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 56 * scale, height: 56 * scale)
+                        .overlay(icon())
+                    if badge > 0 {
+                        Text(badge > 9 ? "9+" : "\(badge)")
+                            .font(.system(size: 9 * scale, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 18 * scale, height: 18 * scale)
+                            .background(Color(rgb: 0xFF4D6A))
+                            .clipShape(Circle())
+                            .offset(x: 4 * scale, y: -2 * scale)
+                    } else if dot {
+                        Circle()
+                            .fill(Color(rgb: 0xFF4D6A))
+                            .frame(width: 8 * scale, height: 8 * scale)
+                            .offset(x: 2 * scale, y: -2 * scale)
+                    }
+                }
+                AppText(label, style: Type.caption, color: Color(rgb: 0x5C5C6A), sizeOverride: 11, lineLimit: 1)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func officialRow<I: View>(
+        wash: [Color],
+        @ViewBuilder icon: () -> I,
+        title: String,
+        sub: String,
+        time: String = "",
+        badge: Int = 0,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12 * scale) {
+                ZStack(alignment: .topTrailing) {
+                    Circle()
+                        .fill(LinearGradient(colors: wash, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 48 * scale, height: 48 * scale)
+                        .overlay(icon())
+                    if badge > 0 {
+                        Text(badge > 9 ? "9+" : "\(badge)")
+                            .font(.system(size: 8 * scale, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 16 * scale, height: 16 * scale)
+                            .background(Color(rgb: 0xFF4D6A))
+                            .clipShape(Circle())
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2 * scale) {
+                    AppText(title, style: Type.labelBold, color: Color(rgb: 0x1A1A1A), sizeOverride: 15, lineLimit: 1)
+                    if !sub.isEmpty {
+                        AppText(sub, style: Type.caption, color: Color(rgb: 0x8A8A9A), sizeOverride: 12, lineLimit: 1)
+                    }
+                }
+                Spacer()
+                if !time.isEmpty {
+                    AppText(time, style: Type.caption, color: Color(rgb: 0xB0B0BE), sizeOverride: 11)
                 }
             }
-            .scrollBounceBehavior(.always)
-            Button { newChat = true } label: {
-                Circle().fill(Gradients.brand).frame(width: 52 * scale, height: 52 * scale)
-                    .overlay(Image(systemName: "bubble.left.and.bubble.right.fill").foregroundColor(.white))
-            }
-            .padding(.trailing, 16 * scale)
-            .padding(.bottom, reserve + 12 * scale)
+            .padding(.horizontal, 16 * scale)
+            .padding(.vertical, 10 * scale)
         }
+        .buttonStyle(.plain)
     }
 
     private var storiesRow: some View {
@@ -336,7 +519,6 @@ struct InboxView: View {
         Button {
             let chat = inbox.openDirect(person: person)
             query = ""
-            showSearch = false
             openChat(chat.id)
         } label: {
             HStack(spacing: 14 * scale) {

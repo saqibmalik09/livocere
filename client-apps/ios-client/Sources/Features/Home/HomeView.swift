@@ -23,6 +23,9 @@ struct HomeView: View {
     let active: Bool
     let device: DeviceClass
     var onImmersive: (Bool) -> Void = { _ in }
+    var audioOnly: Bool = false
+    var moments: Bool = false
+    var onGoLive: () -> Void = {}
 
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
@@ -53,25 +56,19 @@ struct HomeView: View {
 
     var body: some View {
         let posts: [FeedPost] = {
+            guard moments else { return [] }
             switch lane {
             case .live: return []
             case .following: return feed.items.filter(isFollowed)
             case .forYou: return feed.items
             }
         }()
-        let live = lane == .live ? (FeedStore.live().data ?? []) : []
+        let live = FeedStore.live().data ?? []
 
         ZStack {
-            Color.black.ignoresSafeArea()
+            (moments ? Color.black : Color.white).ignoresSafeArea()
 
-            switch lane {
-            case .live:
-                LiveBrowsePane(tiles: live) { tile in
-                    viewing = tile
-                    minimized = nil
-                }
-                .padding(.top, insets.top + 56 * scale)
-            case .following, .forYou:
+            if moments {
                 if posts.isEmpty {
                     if lane == .following {
                         emptyFollowing
@@ -81,14 +78,27 @@ struct HomeView: View {
                 } else {
                     pager(posts)
                 }
+            } else {
+                LiveBrowsePane(
+                    tiles: live,
+                    audioOnly: audioOnly,
+                    onOpen: { tile in
+                        viewing = tile
+                        minimized = nil
+                    },
+                    onSearch: { overlay = .search },
+                    onGoLive: onGoLive
+                )
             }
 
-            topBar
-                .opacity(holding ? 0 : 1)
-                .animation(.easeInOut(duration: 0.18), value: holding)
-                .allowsHitTesting(!holding)
+            if moments {
+                topBar
+                    .opacity(holding ? 0 : 1)
+                    .animation(.easeInOut(duration: 0.18), value: holding)
+                    .allowsHitTesting(!holding)
+            }
 
-            if lane == .live, let pip = minimized, viewing == nil {
+            if !moments, let pip = minimized, viewing == nil {
                 LivePipCard(
                     stream: pip,
                     onRestore: { viewing = pip; minimized = nil },

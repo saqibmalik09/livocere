@@ -27,6 +27,16 @@ enum CreateIco {
         ], viewport: 30, side: side)
     }
 
+    /// Circular flip arrows on the video go-live chrome.
+    static func flip(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M19.8 8.4C18.2 5.6 15.2 4 12 4C8.2 4 5 6.6 4.2 10.2", .stroke(tint, 1.8)),
+            .data("M19.8 8.4L16.4 9.2M19.8 8.4L19.2 5", .stroke(tint, 1.8)),
+            .data("M4.2 15.6C5.8 18.4 8.8 20 12 20C15.8 20 19 17.4 19.8 13.8", .stroke(tint, 1.8)),
+            .data("M4.2 15.6L7.6 14.8M4.2 15.6L4.8 19", .stroke(tint, 1.8)),
+        ], viewport: 24, side: side)
+    }
+
     static func flash(_ tint: Color, side: CGFloat, off: Bool = false) -> some View {
         var shapes: [VShape] = []
         if off {
@@ -122,5 +132,46 @@ enum CreateIco {
             .data("M4 13c0 5 4 9 9 9s9-4 9-9", .stroke(tint, 1.8)),
             .line(13, 22, 13, 25, .stroke(tint, 1.8)),
         ], viewport: 26, side: side)
+    }
+
+    static func dots(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .circle(4.5, 12, 1.7, .fill(tint)),
+            .circle(12, 12, 1.7, .fill(tint)),
+            .circle(19.5, 12, 1.7, .fill(tint)),
+        ], viewport: 24, side: side)
+    }
+
+    static func nodesShare(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .circle(6.2, 12, 2.3, .stroke(tint, 1.7)),
+            .circle(17.4, 5.6, 2.3, .stroke(tint, 1.7)),
+            .circle(17.4, 18.4, 2.3, .stroke(tint, 1.7)),
+            .line(8.2, 10.6, 15.2, 6.8, .stroke(tint, 1.5)),
+            .line(8.2, 13.4, 15.2, 17.2, .stroke(tint, 1.5)),
+        ], viewport: 24, side: side)
+    }
+
+    static func heart(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M12 20.2C6.4 15.6 3.8 12.9 3.8 9.4C3.8 6.9 5.7 5.1 8.1 5.1C9.6 5.1 11 5.9 12 7.3C13 5.9 14.4 5.1 15.9 5.1C18.3 5.1 20.2 6.9 20.2 9.4C20.2 12.9 17.6 15.6 12 20.2Z", .stroke(tint, 1.7)),
+        ], viewport: 24, side: side)
+    }
+
+    static func wand(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M13 2.8L14.7 10.4 22.2 12 14.7 13.6 13 21.2 11.3 13.6 3.8 12 11.3 10.4Z", .fill(tint)),
+            .data("M6.2 3.2L7 6.6 10.4 7.4 7 8.2 6.2 11.6 5.4 8.2 2 7.4 5.4 6.6Z", .fill(tint)),
+            .data("M19.2 15.6L19.9 18 22.3 18.7 19.9 19.4 19.2 21.8 18.5 19.4 16.1 18.7 18.5 18Z", .fill(tint)),
+        ], viewport: 24, side: side)
+    }
+
+    static func coverGlyph(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .box(2.4, 6.6, 14.6, 11.2, 2.2, .stroke(tint, 1.6)),
+            .circle(7.2, 10.6, 1.5, .fill(tint)),
+            .data("M4.2 16.8L8 12.8 10.4 15 13.6 11.2 16.8 16.8", .stroke(tint, 1.5)),
+            .data("M18.4 4.6v5.4M15.7 7.3h5.4", .stroke(tint, 1.8)),
+        ], viewport: 24, side: side)
     }
 }

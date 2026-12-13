@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +67,8 @@ import app.xani.core.net.can
 import app.xani.core.result.Envelope
 import app.xani.feature.home.PostViewer
 import app.xani.feature.main.LocalFeedBottomReserve
+import app.xani.feature.roles.RolesRouter
+import app.xani.feature.social.FollowStore
 import app.xani.i18n.Copy
 import app.xani.ui.brand.LocalBrand
 import app.xani.ui.components.SearchIcon
@@ -77,6 +80,7 @@ import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
+import app.xani.ui.vector.fill
 import app.xani.ui.vector.stroke
 import kotlinx.coroutines.launch
 
@@ -88,6 +92,8 @@ fun InboxScreen(
     onUnread: (Int) -> Unit,
     /** Chat opened from a live: back should restore that broad, not only close the thread. */
     onReturnToLive: (roomId: Long) -> Unit = {},
+    onSettings: () -> Unit = {},
+    onOpenParty: () -> Unit = {},
 ) {
     val host = LocalFeatureHost.current
     val brand = LocalBrand.current
@@ -111,11 +117,9 @@ fun InboxScreen(
     // Derived, not corrected after the fact: a revoke never draws one frame of
     // a lane this account is no longer allowed to see.
     val lane = if (!canChat && picked == InboxLane.Chats) InboxLane.Notifications else picked
-    val lanes = remember(canChat) {
-        InboxLane.entries.filter { canChat || it != InboxLane.Chats }
-    }
     var query by rememberSaveable { mutableStateOf("") }
-    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var friendsTab by rememberSaveable { mutableStateOf(false) }
+    var noticeSheet by rememberSaveable { mutableStateOf(false) }
     var overlay by remember { mutableStateOf(InboxOverlay.None) }
     var openId by remember { mutableStateOf<Int?>(null) }
     var contextId by remember { mutableStateOf<Int?>(null) }
@@ -125,9 +129,9 @@ fun InboxScreen(
     var archivedOpen by rememberSaveable { mutableStateOf(false) }
     var chatError by remember { mutableStateOf(false) }
 
-    val openChat = openId?.let { inbox.chat(it) }
+    val openedThread = openId?.let { inbox.chat(it) }
     var heldChat by remember { mutableStateOf<InboxChat?>(null) }
-    val shownChat = openChat ?: heldChat
+    val shownChat = openedThread ?: heldChat
     val widthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
     val slide by animateFloatAsState(
         targetValue = if (openId != null) 0f else 1f,
@@ -161,6 +165,7 @@ fun InboxScreen(
         if (!inbox.noticesRequest.value) return@LaunchedEffect
         inbox.noticesRequest.value = false
         openId = null
+        noticeSheet = true
         picked = InboxLane.Notifications
     }
     LaunchedEffect(inbox.unreadTotal, inbox.chats.size, inbox.muted.value) { onUnread(inbox.unreadTotal) }
@@ -172,7 +177,7 @@ fun InboxScreen(
     }
     DisposableEffect(Unit) { onDispose { onImmersive(false) } }
 
-    BackHandler(enabled = immersive) {
+    BackHandler(enabled = immersive || noticeSheet) {
         when {
             openId != null -> {
                 val roomId = app.xani.feature.social.LiveWatchReturn.take()
@@ -183,164 +188,187 @@ fun InboxScreen(
             // The composer, the player and the post viewer own their own Back.
             overlay == InboxOverlay.StoryCreate || storyGroup != null || viewingPost != null -> Unit
             overlay != InboxOverlay.None -> overlay = InboxOverlay.None
+            noticeSheet -> noticeSheet = false
             contextId != null -> contextId = null
         }
     }
 
     val bottom = LocalFeedBottomReserve.current
+    val openChat: (Int) -> Unit = { id ->
+        try {
+            val chat = inbox.chat(id)
+            if (chat == null) {
+                chatError = true
+            } else {
+                app.xani.feature.social.LiveWatchReturn.clear()
+                onImmersive(true)
+                inbox.markRead(id)
+                heldChat = chat
+                openId = id
+            }
+        } catch (_: Throwable) {
+            chatError = true
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
-            .background(Colors.Background),
+            .background(Color.White),
     ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(rdp(180))
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to Color(0xFFFFEAF4),
+                        0.55f to Color(0xFFFFF6FB),
+                        1.00f to Color.White,
+                    ),
+                ),
+        )
         Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { translationX = (slide - 1f) * widthPx * 0.3f },
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = rdp(20), end = rdp(16), top = rdp(10), bottom = rdp(4)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                XaniText(copy.t(Copy.InboxTitle), Type.H2, color = Colors.Text, fontSizeOverride = 24f, modifier = Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .size(rdp(36))
-                        .clip(CircleShape)
-                        .background(if (showSearch) Dark.Primary.copy(alpha = 0.1f) else Colors.Surface)
-                        .border(rdp(1), Colors.Border, CircleShape)
-                        .pressable {
-                            showSearch = !showSearch
-                            if (!showSearch) query = ""
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SearchIcon(rdp(17), if (showSearch) Dark.Primary else Colors.TextSoft)
-                }
-            }
-            if (showSearch) {
+            if (noticeSheet || lane == InboxLane.Activity) {
                 Row(
                     Modifier
-                        .padding(horizontal = rdp(20), vertical = rdp(8))
-                        .clip(RoundedCornerShape(rdp(12)))
-                        .background(Colors.Input)
-                        .border(rdp(1), Colors.BorderStrong, RoundedCornerShape(rdp(12)))
+                        .fillMaxWidth()
+                        .padding(start = rdp(8), end = rdp(16), top = rdp(6), bottom = rdp(4)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(rdp(36)).pressable {
+                            noticeSheet = false
+                            picked = InboxLane.Chats
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        VectorCanvas(
+                            shapes = listOf(VShape.D("M14 4L7 11l7 7", stroke(Color(0xFF1A1A1A), 2f))),
+                            viewport = 22f,
+                            modifier = Modifier.size(rdp(18)),
+                        )
+                    }
+                    XaniText(
+                        if (lane == InboxLane.Activity) copy.t(Copy.InboxActivity) else copy.t(Copy.InboxNotifications),
+                        Type.LabelBold,
+                        color = Color(0xFF1A1A1A),
+                        fontSizeOverride = 18f,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (lane == InboxLane.Activity) {
+                    ActivityLane(copy, bottom, onOpenPost = { postId ->
+                        scope.launch {
+                            runFeature(null) { Xani.media.post(postId) }?.value?.let { viewingPost = it }
+                        }
+                    })
+                } else {
+                    NotifyList(inbox, copy, bottom)
+                }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = rdp(8), end = rdp(8), top = rdp(4)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    InboxHeaderTab(copy.t(Copy.TabMessage), !friendsTab) { friendsTab = false }
+                    InboxHeaderTab(copy.t(Copy.InboxFriends), friendsTab) { friendsTab = true }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier.size(rdp(36)).pressable(onClick = onSettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ChatIco.GearOutline(Color(0xFF1A1A1A), rdp(22))
+                    }
+                }
+                Row(
+                    Modifier
+                        .padding(horizontal = rdp(16), vertical = rdp(8))
+                        .clip(RoundedCornerShape(rdp(22)))
+                        .background(Color(0xFFF4F0F6))
                         .padding(horizontal = rdp(14), vertical = rdp(10)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SearchIcon(rdp(15), Dark.Primary)
-                    Spacer(Modifier.width(rdp(10)))
+                    SearchIcon(rdp(16), Color(0xFFB0B0BE))
+                    Spacer(Modifier.width(rdp(8)))
                     BasicTextField(
                         value = query,
                         onValueChange = { query = it.take(80) },
-                        textStyle = Type.Label.copy(color = Colors.Text),
-                        cursorBrush = SolidColor(Dark.Primary),
+                        textStyle = Type.Label.copy(color = Color(0xFF1A1A1A)),
+                        cursorBrush = SolidColor(Color(0xFFB44CFF)),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         decorationBox = { inner ->
                             Box {
-                                if (query.isEmpty()) XaniText(copy.t(Copy.InboxSearch), Type.Label, color = Colors.Hint)
+                                if (query.isEmpty()) XaniText(copy.t(Copy.InboxSearchUser), Type.Label, color = Color(0xFFB0B0BE), fontSizeOverride = 14f)
                                 inner()
                             }
                         },
                     )
-                }
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = rdp(20), vertical = rdp(8)),
-                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-            ) {
-                lanes.forEach { tab ->
-                    val on = lane == tab
-                    val label = when (tab) {
-                        InboxLane.Chats -> copy.t(Copy.InboxChats)
-                        InboxLane.Notifications -> copy.t(Copy.InboxNotifications) +
-                            inbox.noticesUnread.value.let { if (it > 0) " · $it" else "" }
-                        InboxLane.Activity -> copy.t(Copy.InboxActivity)
-                    }
                     Box(
-                        Modifier
-                            .weight(1f)
-                            .height(rdp(32))
-                            .clip(RoundedCornerShape(rdp(20)))
-                            .background(if (on) Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)) else Brush.linearGradient(listOf(Colors.Surface, Colors.Surface)))
-                            .then(if (on) Modifier else Modifier.border(rdp(1), Colors.Border, RoundedCornerShape(rdp(20))))
-                            .pressable { picked = tab },
+                        Modifier.size(rdp(28)).pressable { overlay = InboxOverlay.NewChat },
                         contentAlignment = Alignment.Center,
                     ) {
-                        XaniText(label, Type.LabelStrong, color = if (on) Color.White else Colors.Sub, fontSizeOverride = 13f)
+                        ChatIco.FilterSliders(Color(0xFF6B6B7A), rdp(18))
                     }
                 }
-            }
-            when (lane) {
-                InboxLane.Chats -> ChatList(
+                val messageLeading: (@Composable () -> Unit)? =
+                    if (friendsTab || query.isNotBlank()) {
+                        null
+                    } else {
+                        {
+                            InboxShortcuts(
+                                copy = copy,
+                                brand = brand.name,
+                                teamBadge = inbox.noticesUnread.value,
+                                eventDot = inbox.noticesUnread.value > 0,
+                                onTeam = { noticeSheet = true; picked = InboxLane.Notifications },
+                                onFollow = { noticeSheet = true; picked = InboxLane.Notifications },
+                                onEvent = { RolesRouter.openHome() },
+                            )
+                            InboxOfficialRow(
+                                wash = listOf(Color(0xFFFFC44D), Color(0xFFF59E0B)),
+                                icon = { ChatIco.HouseFill(Color.White, rdp(22)) },
+                                title = copy.t(Copy.InboxPartyMember),
+                                sub = copy.t(Copy.InboxPartyActive, "n" to "${inbox.chats.count { it.group }}"),
+                                onClick = onOpenParty,
+                            )
+                            val notice = inbox.system.firstOrNull()
+                            InboxOfficialRow(
+                                wash = listOf(Color(0xFF60A5FA), Color(0xFF2563EB)),
+                                icon = { ChatIco.BellFill(Color.White, rdp(22)) },
+                                title = copy.t(Copy.InboxSystemMessage),
+                                sub = notice?.msg?.ifBlank { notice.title }.orEmpty().ifBlank { copy.t(Copy.InboxSystem) },
+                                time = notice?.time.orEmpty(),
+                                badge = inbox.noticesUnread.value,
+                                onClick = { noticeSheet = true; picked = InboxLane.Notifications },
+                            )
+                        }
+                    }
+                ChatList(
                     inbox = inbox,
                     copy = copy,
                     query = query,
+                    friendsOnly = friendsTab,
                     archivedOpen = archivedOpen,
                     onArchived = { archivedOpen = !archivedOpen },
-                    onOpen = { id ->
-                        try {
-                            val chat = inbox.chat(id)
-                            if (chat == null) {
-                                chatError = true
-                            } else {
-                                // List open is not from a live — don't steal Back to LIVE.
-                                app.xani.feature.social.LiveWatchReturn.clear()
-                                onImmersive(true)
-                                inbox.markRead(id)
-                                heldChat = chat
-                                openId = id
-                            }
-                        } catch (_: Throwable) {
-                            chatError = true
-                        }
-                    },
+                    onOpen = openChat,
                     onContext = { contextId = it },
                     onStory = { overlay = InboxOverlay.StoryCreate },
                     onViewStory = { storyGroup = it },
                     bottom = bottom,
+                    leading = messageLeading,
+                    emptyTitle = if (friendsTab) copy.t(Copy.InboxNoneFriends) else copy.t(Copy.InboxNoneChats),
+                    emptySub = if (friendsTab) copy.t(Copy.InboxNoneFriendsSub) else copy.t(Copy.InboxNoneChatsSub),
                 )
-                InboxLane.Notifications -> NotifyList(inbox, copy, bottom)
-                InboxLane.Activity -> ActivityLane(copy, bottom, onOpenPost = { postId ->
-                    // One read brings the post; the viewer opens over the inbox
-                    // exactly as it does over a profile grid.
-                    scope.launch {
-                        runFeature(null) { Xani.media.post(postId) }?.value?.let { viewingPost = it }
-                    }
-                })
             }
         }
-
-        if (lane == InboxLane.Chats) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = rdp(16), bottom = bottom + rdp(12))
-                    .size(rdp(52))
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
-                    .pressable { overlay = InboxOverlay.NewChat },
-                contentAlignment = Alignment.Center,
-            ) {
-                ChatIco.ChatBubble(Color.White, rdp(22))
-            }
-        }
-
-        // Near-black canvas under the translucent tab bar so Chat matches Home
-        // there. Thread rows stay on Colors.Background; this is chrome only.
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(bottom)
-                .background(Dark.Background),
-        )
 
         when (overlay) {
             InboxOverlay.NewChat -> NewChatScreen(
@@ -425,6 +453,188 @@ fun InboxScreen(
     }
 }
 
+private val InboxInk = Color(0xFF1A1A1A)
+private val InboxMute = Color(0xFFB0B0BE)
+private val InboxPurple = Color(0xFFB44CFF)
+
+@Composable
+private fun InboxHeaderTab(label: String, on: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .pressable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = rdp(10), vertical = rdp(6)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        XaniText(
+            label,
+            Type.LabelBold,
+            color = if (on) InboxInk else InboxMute,
+            fontSizeOverride = if (on) 22f else 16f,
+        )
+        Box(
+            Modifier
+                .padding(top = rdp(4))
+                .width(rdp(if (on) 22 else 0))
+                .height(rdp(3))
+                .clip(RoundedCornerShape(rdp(2)))
+                .background(if (on) InboxPurple else Color.Transparent),
+        )
+    }
+}
+
+@Composable
+private fun InboxShortcuts(
+    copy: Copy,
+    brand: String,
+    teamBadge: Int,
+    eventDot: Boolean,
+    onTeam: () -> Unit,
+    onFollow: () -> Unit,
+    onEvent: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = rdp(12), vertical = rdp(10)),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        InboxShortcut(
+            label = copy.t(Copy.InboxTeam, "name" to brand),
+            wash = listOf(Color(0xFFC084FC), Color(0xFFEC4899)),
+            badge = teamBadge,
+            onClick = onTeam,
+        ) { ChatIco.TeamMark(Color.White, rdp(26)) }
+        InboxShortcut(
+            label = copy.t(Copy.InboxNewFollow),
+            wash = listOf(Color(0xFFFFC44D), Color(0xFFF59E0B)),
+            onClick = onFollow,
+        ) { ChatIco.HeartFill(Color.White, rdp(26)) }
+        InboxShortcut(
+            label = copy.t(Copy.InboxEventCenter),
+            wash = listOf(Color(0xFFFF8EC4), Color(0xFFFF5AAA)),
+            dot = eventDot,
+            onClick = onEvent,
+        ) { ChatIco.FlagFill(Color.White, rdp(24)) }
+    }
+}
+
+@Composable
+private fun InboxShortcut(
+    label: String,
+    wash: List<Color>,
+    badge: Int = 0,
+    dot: Boolean = false,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Column(
+        Modifier
+            .width(rdp(96))
+            .pressable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(rdp(56))
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(wash)),
+                contentAlignment = Alignment.Center,
+            ) { icon() }
+            if (badge > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .size(rdp(18))
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF4D6A)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(
+                        if (badge > 9) "9+" else badge.toString(),
+                        Type.LabelBold,
+                        color = Color.White,
+                        fontSizeOverride = 9f,
+                    )
+                }
+            } else if (dot) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .size(rdp(8))
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF4D6A)),
+                )
+            }
+        }
+        XaniText(
+            label,
+            Type.Caption,
+            color = Color(0xFF5C5C6A),
+            fontSizeOverride = 11f,
+            maxLines = 1,
+            align = TextAlign.Center,
+            modifier = Modifier.padding(top = rdp(8)),
+        )
+    }
+}
+
+@Composable
+private fun InboxOfficialRow(
+    wash: List<Color>,
+    icon: @Composable () -> Unit,
+    title: String,
+    sub: String,
+    time: String = "",
+    badge: Int = 0,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(16), vertical = rdp(10)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(rdp(48))
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(wash)),
+                contentAlignment = Alignment.Center,
+            ) { icon() }
+            if (badge > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .size(rdp(16))
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF4D6A)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(
+                        if (badge > 9) "9+" else badge.toString(),
+                        Type.LabelBold,
+                        color = Color.White,
+                        fontSizeOverride = 8f,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(rdp(12)))
+        Column(Modifier.weight(1f)) {
+            XaniText(title, Type.LabelBold, color = InboxInk, fontSizeOverride = 15f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotBlank()) {
+                XaniText(sub, Type.Caption, color = Color(0xFF8A8A9A), fontSizeOverride = 12f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (time.isNotBlank()) {
+            XaniText(time, Type.Caption, color = Color(0xFFB0B0BE), fontSizeOverride = 11f)
+        }
+    }
+}
+
 @Composable
 private fun ChatErrorModal(copy: Copy, onDismiss: () -> Unit) {
     Box(
@@ -462,6 +672,7 @@ private fun ChatList(
     inbox: InboxController,
     copy: Copy,
     query: String,
+    friendsOnly: Boolean = false,
     archivedOpen: Boolean,
     onArchived: () -> Unit,
     onOpen: (Int) -> Unit,
@@ -469,6 +680,9 @@ private fun ChatList(
     onStory: () -> Unit,
     onViewStory: (StoryGroupData) -> Unit,
     bottom: androidx.compose.ui.unit.Dp,
+    leading: (@Composable () -> Unit)? = null,
+    emptyTitle: String? = null,
+    emptySub: String? = null,
 ) {
     val seq = inbox.seq.longValue
     val pinned = inbox.pinned.value
@@ -480,13 +694,19 @@ private fun ChatList(
     // what keeps the subscription alive.
     val peopleHits = inbox.peopleResults.value
     val typingNow = inbox.typing.value
+    val relations by FollowStore.relations.collectAsState()
     // A chat matches on who it is with *or* on something said in it, which is
     // how people actually look for a conversation ("where did she send the
     // address?"). Both sides are already on the device, so it answers per
     // keystroke with no request.
-    val filtered = remember(query, inbox.chats.size, archived, pinned, seq) {
+    val filtered = remember(query, inbox.chats.size, archived, pinned, seq, friendsOnly, relations) {
         inbox.chats.filter { c ->
-            c.id !in archived && (!searching || c.name.contains(query, true) || c.handle.contains(query, true) || inbox.mentions(c.id, query))
+            c.id !in archived &&
+                (!friendsOnly || run {
+                    val rel = relations[c.peerId]
+                    rel?.following == true && rel.followsYou
+                }) &&
+                (!searching || c.name.contains(query, true) || c.handle.contains(query, true) || inbox.mentions(c.id, query))
         }.sortedByDescending { if (it.id in pinned) 1 else 0 }
     }
     val pinnedChats = remember(filtered, pinned) { filtered.filter { it.id in pinned } }
@@ -501,8 +721,11 @@ private fun ChatList(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottom + rdp(72)),
+        contentPadding = PaddingValues(bottom = bottom + rdp(16)),
     ) {
+        if (leading != null) {
+            item(key = "leading") { leading() }
+        }
         if (searching) {
             if (filtered.isEmpty() && newPeople.isEmpty()) {
                 item(key = "no-hits") {
@@ -515,8 +738,26 @@ private fun ChatList(
                     )
                 }
             }
-        } else item(key = "stories") {
-            StoriesRail(copy = copy, onCreate = onStory, onOpen = onViewStory)
+        }
+        if (!searching && filtered.isEmpty() && newPeople.isEmpty() && emptyTitle != null) {
+            item(key = "empty") {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = rdp(28), vertical = rdp(36)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    XaniText(emptyTitle, Type.LabelBold, color = Color(0xFF1A1A1A), fontSizeOverride = 16f, align = TextAlign.Center)
+                    XaniText(
+                        emptySub.orEmpty(),
+                        Type.Caption,
+                        color = Color(0xFF8A8A9A),
+                        fontSizeOverride = 13f,
+                        align = TextAlign.Center,
+                        modifier = Modifier.padding(top = rdp(8)),
+                    )
+                }
+            }
         }
         if (pinnedChats.isNotEmpty()) {
             item(key = "pinned-label") {

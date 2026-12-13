@@ -46,14 +46,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
-import app.xani.R
 import app.xani.i18n.Copy
-import app.xani.ui.components.RoyalIcon
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.system.LocalSystemNav
-import app.xani.ui.theme.Colors
-import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
@@ -62,20 +58,10 @@ import app.xani.ui.vector.fill
 import app.xani.ui.vector.stroke
 
 /** Content row height (not including system-nav inset). Keep in lockstep with [feedBottomReserve]. */
-private const val MainBarContentDp = 51
+private const val MainBarContentDp = 66
 
-/**
- * Live-directory copper wash, darkened into the bar. Top of the fill is a
- * warm brown (same 9A3412 / 7C2D12 family as the Home Live top fade); it
- * sinks into [Dark.Background] at the system-nav edge. Alpha stays ~0.96 so
- * Chat's light list cannot read as a white slab. Same brush on every tab.
- */
-private val MainBarFill = Brush.verticalGradient(
-    0.00f to Color(0xF53E1A10),
-    0.22f to Color(0xF524140E),
-    0.55f to Color(0xF50E0A0C),
-    1.00f to Dark.Background.copy(alpha = 0.96f),
-)
+private val NavOn = Color(0xFFB44CFF)
+private val NavOff = Color(0xFF3A3A42)
 
 val LocalFeedBottomReserve = compositionLocalOf { MainBarContentDp.dp }
 
@@ -105,81 +91,58 @@ fun MainBottomBar(
     val floor = LocalSystemNav.current.bottomFloorPx
     val nav = WindowInsets.navigationBars.getBottom(density)
     val inset = with(density) { maxOf(nav, floor).toDp() }
-    // Always Home-dark chrome. Inbox is a light list; switching this bar to
-    // Colors.Background made Chat look like a white slab under a black Create blob.
-    val light = false
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MainBarFill),
+            .background(Color.White),
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(Color(0x33F5C14A)),
+                .background(Color(0xFFEDEDF3)),
         )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(rdp(MainBarContentDp))
-                .padding(start = rdp(6), end = rdp(6), bottom = rdp(2)),
+                .padding(start = rdp(4), end = rdp(4), top = rdp(6), bottom = rdp(4)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround,
         ) {
             if (showHome) {
                 NavItem(
-                    label = copy.t(Copy.TabHome),
+                    label = copy.t(Copy.TabLive),
                     active = tab == MainTab.Home,
-                    light = light,
                     onClick = { onTab(MainTab.Home) },
-                ) { tint, on -> HomeGlyph(tint, on) }
+                ) { tint -> LiveNavGlyph(tint) }
             }
-
+            NavItem(
+                label = copy.t(Copy.TabPartyNav),
+                active = tab == MainTab.Party,
+                onClick = { onTab(MainTab.Party) },
+            ) { tint -> PartyNavGlyph(tint, tab == MainTab.Party) }
             if (showFeed) {
                 NavItem(
-                    label = copy.t(Copy.TabFeed),
+                    label = copy.t(Copy.TabMoments),
                     active = tab == MainTab.Feed,
-                    light = light,
                     onClick = { onTab(MainTab.Feed) },
-                ) { tint, on -> FeedGlyph(tint, on) }
+                ) { tint -> MomentsNavGlyph(tint) }
             }
-
-            if (showGames) {
-                NavItem(
-                    label = copy.t(Copy.TabGames),
-                    active = tab == MainTab.Games,
-                    light = light,
-                    onClick = { onTab(MainTab.Games) },
-                ) { tint, _ -> GamesGlyph(tint) }
-            }
-
-            if (showCreate) {
-                CreateItem(
-                    label = copy.t(Copy.TabCreate),
-                    active = tab == MainTab.Create,
-                    light = light,
-                    onClick = { onTab(MainTab.Create) },
-                )
-            }
-
             if (showInbox) {
                 NavItem(
-                    label = copy.t(Copy.TabInbox),
+                    label = copy.t(Copy.TabMessage),
                     active = tab == MainTab.Inbox,
-                    light = light,
                     onClick = { onTab(MainTab.Inbox) },
                     badge = inboxUnread,
-                ) { tint, on -> InboxGlyph(tint, on) }
+                ) { tint -> MessageNavGlyph(tint, tab == MainTab.Inbox) }
             }
-
             NavItem(
-                label = copy.t(Copy.TabProfile),
+                label = copy.t(Copy.TabMe),
                 active = tab == MainTab.Profile,
-                light = light,
                 onClick = { onTab(MainTab.Profile) },
-            ) { tint, _ -> ProfileGlyph(tint) }
+            ) { tint -> MeNavGlyph(tint) }
         }
         Spacer(Modifier.height(inset))
     }
@@ -189,30 +152,29 @@ fun MainBottomBar(
 private fun NavItem(
     label: String,
     active: Boolean,
-    light: Boolean,
     onClick: () -> Unit,
     badge: Int = 0,
-    icon: @Composable (Color, Boolean) -> Unit,
+    icon: @Composable (Color) -> Unit,
 ) {
-    val on = if (light) Colors.Text else Color.White
-    val tint = if (active) Dark.Gold else on.copy(alpha = 0.42f)
-    Box(
+    val tint = if (active) NavOn else NavOff
+    Column(
         modifier = Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .sizeIn(minWidth = 60.dp, minHeight = 54.dp)
             .semantics { contentDescription = label }
-            .pressable(role = Role.Tab, pressedScale = 1f, onClick = onClick)
-            .padding(vertical = rdp(2)),
-        contentAlignment = Alignment.Center,
+            .pressable(role = Role.Tab, pressedScale = 1f, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            icon(tint, active)
+            icon(tint)
             if (badge > 0) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
+                        .offset(x = rdp(6), y = rdp(-4))
                         .size(rdp(14))
                         .clip(RoundedCornerShape(rdp(7)))
-                        .background(Dark.Accent),
+                        .background(Color(0xFFFF4D6A)),
                     contentAlignment = Alignment.Center,
                 ) {
                     XaniText(
@@ -224,6 +186,14 @@ private fun NavItem(
                 }
             }
         }
+        XaniText(
+            label,
+            Type.LabelBold,
+            color = tint,
+            fontSizeOverride = 11f,
+            modifier = Modifier.padding(top = rdp(3)),
+            maxLines = 1,
+        )
     }
 }
 
@@ -459,29 +429,83 @@ private fun DrawScope.drawCreateMedallion(
 }
 
 @Composable
-private fun HomeGlyph(tint: Color, filled: Boolean) {
-    RoyalIcon(R.drawable.royal_icon_crown, rdp(28))
-}
-
-/** Reel / play-in-a-frame glyph for the Feed tab (For You / Following reels). */
-@Composable
-private fun FeedGlyph(tint: Color, filled: Boolean) {
-    RoyalIcon(R.drawable.royal_icon_planet, rdp(26))
-}
-
-@Composable
-private fun GamesGlyph(tint: Color) {
-    RoyalIcon(R.drawable.royal_icon_game, rdp(28))
+private fun LiveNavGlyph(tint: Color) {
+    VectorCanvas(
+        shapes = listOf(
+            VShape.Box(3f, 5.5f, 18f, 12.5f, 2.4f, stroke(tint, 1.7f)),
+            VShape.D("M10 9.2l5.2 2.6-5.2 2.6z", fill(tint)),
+            VShape.D("M9 19.4h6", stroke(tint, 1.7f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(rdp(28)),
+    )
 }
 
 @Composable
-private fun InboxGlyph(tint: Color, active: Boolean) {
-    RoyalIcon(R.drawable.royal_icon_chat, rdp(26))
+private fun PartyNavGlyph(tint: Color, on: Boolean) {
+    val horn = "M3.6 9.2L14.4 5.4v13.2L3.6 14.8z"
+    val handle = "M7.6 14.6l-1.8 5.6h2.6l1.6-5.6z"
+    VectorCanvas(
+        shapes = if (on) {
+            listOf(
+                VShape.D(horn, fill(tint)),
+                VShape.Box(2.2f, 9.2f, 2.4f, 5.6f, 1.2f, fill(tint)),
+                VShape.D(handle, fill(tint)),
+                VShape.D("M16.6 8.2c1.5 1.2 1.5 6.4 0 7.6", stroke(tint, 1.7f)),
+                VShape.D("M18.8 6.4c2.3 1.8 2.3 9.4 0 11.2", stroke(tint, 1.7f)),
+                VShape.D("M21 4.8c3.1 2.4 3.1 12 0 14.4", stroke(tint, 1.7f)),
+            )
+        } else {
+            listOf(
+                VShape.D(horn, stroke(tint, 1.65f)),
+                VShape.Box(2.2f, 9.2f, 2.4f, 5.6f, 1.2f, stroke(tint, 1.65f)),
+                VShape.D(handle, stroke(tint, 1.65f)),
+                VShape.D("M16.6 8.2c1.5 1.2 1.5 6.4 0 7.6", stroke(tint, 1.55f)),
+                VShape.D("M18.8 6.4c2.3 1.8 2.3 9.4 0 11.2", stroke(tint, 1.55f)),
+            )
+        },
+        viewport = 24f,
+        modifier = Modifier.size(rdp(28)),
+    )
 }
 
 @Composable
-private fun ProfileGlyph(tint: Color) {
-    RoyalIcon(R.drawable.royal_icon_smile, rdp(26))
+private fun MomentsNavGlyph(tint: Color) {
+    VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(12f, 12f, 8.2f, stroke(tint, 1.7f)),
+            VShape.D("M12 12l4.2-4.2M12 12l-1.6 5", stroke(tint, 1.7f)),
+            VShape.Circle(12f, 12f, 1.3f, fill(tint)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(rdp(28)),
+    )
+}
+
+@Composable
+private fun MessageNavGlyph(tint: Color, on: Boolean) {
+    val body = "M4.4 6.2h15.2c1.3 0 2.4 1.1 2.4 2.4v8c0 1.3-1.1 2.4-2.4 2.4H10.2L4.4 21.6V8.6c0-1.3 1.1-2.4 2.4-2.4z"
+    VectorCanvas(
+        shapes = if (on) {
+            listOf(VShape.D(body, fill(tint)))
+        } else {
+            listOf(VShape.D(body, stroke(tint, 1.7f)))
+        },
+        viewport = 24f,
+        modifier = Modifier.size(rdp(28)),
+    )
+}
+
+@Composable
+private fun MeNavGlyph(tint: Color) {
+    VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(12f, 8f, 3.2f, stroke(tint, 1.7f)),
+            VShape.D("M5.5 19.2c.6-3.4 3.2-5.2 6.5-5.2s5.9 1.8 6.5 5.2", stroke(tint, 1.7f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(rdp(28)),
+    )
 }
 
 @Composable
@@ -507,6 +531,36 @@ internal fun CreateMark(size: Dp, tint: Color) {
         viewport = 24f,
         modifier = Modifier.size(size),
     )
+}
+
+@Composable
+internal fun LiveGoFab(copy: Copy, onClick: () -> Unit, modifier: Modifier = Modifier, party: Boolean = false) {
+    val wash = if (party) listOf(Color(0xFFFFC44D), Color(0xFFF59E0B), Color(0xFFE08A14))
+    else listOf(Color(0xFF8B5CF6), Color(0xFF6D28D9))
+    Row(
+        modifier
+            .clip(RoundedCornerShape(rdp(28)))
+            .background(Brush.horizontalGradient(wash))
+            .pressable(onClick = onClick)
+            .padding(start = rdp(14), end = rdp(16), top = rdp(11), bottom = rdp(11)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+    ) {
+        VectorCanvas(
+            shapes = listOf(
+                VShape.Box(3f, 5f, 18f, 14f, 3f, stroke(Color.White, 1.6f)),
+                VShape.D("M10 9.2l6 2.8-6 2.8z", fill(Color.White)),
+            ),
+            viewport = 24f,
+            modifier = Modifier.size(rdp(18)),
+        )
+        XaniText(
+            if (party) copy.t(Copy.PartyFab) else copy.t(Copy.LiveBadge),
+            Type.LabelBold,
+            color = Color.White,
+            fontSizeOverride = 13f,
+        )
+    }
 }
 
 @Composable

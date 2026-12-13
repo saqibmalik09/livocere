@@ -1,123 +1,161 @@
 import SwiftUI
 
-enum LiveCategory: String, CaseIterable { case explore, live, pk, audio }
-enum LiveMedia: String, CaseIterable { case all, video, audio }
+enum LiveCategory: String, CaseIterable {
+    case follow, explore, nearby, browse, party
+}
+
+private enum PartyLane {
+    case popular, pk, event
+}
 
 struct LiveBrowsePane: View {
     let tiles: [LiveTile]
+    var audioOnly: Bool = false
     var onOpen: (LiveTile) -> Void
+    var onSearch: () -> Void = {}
+    var onRanking: () -> Void = {}
+    var onGoLive: () -> Void = {}
+
     @Environment(\.uiScale) private var scale
     @Environment(\.feedBottomReserve) private var reserve
+    @Environment(\.systemSafeInsets) private var insets
     @ObservedObject private var bannerStore = BannerStore.shared
-    @State private var category: LiveCategory = .explore
-    @State private var media: LiveMedia = .all
+    @State private var category: LiveCategory = .follow
     @State private var country = "ALL"
     @State private var countryOpen = false
-    @State private var countryQuery = ""
     @State private var bannerIdx = 0
+    @State private var partyLane: PartyLane = .popular
 
     private let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+    private let purple = Color(rgb: 0xB44CFF)
+
+    private var homeIso: String {
+        if #available(iOS 16.0, *) {
+            return Locale.current.region?.identifier.uppercased() ?? ""
+        }
+        return Locale.current.regionCode?.uppercased() ?? ""
+    }
+
+    private var selectedCodes: Set<String> {
+        guard country != "ALL" else { return [] }
+        return Set(country.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { $0.count == 2 })
+    }
 
     private var filtered: [LiveTile] {
-        tiles.filter { t in
-            (country == "ALL" || t.country == country)
-                && (media == .all || (media == .video && t.kind == .video) || (media == .audio && t.kind == .audio))
-                && (category != .pk || t.pk)
-                && (category != .audio || t.kind == .audio)
+        let nearby = category == .nearby && homeIso.count == 2
+        return tiles.filter { t in
+            let countryOk: Bool
+            if nearby {
+                countryOk = t.country.uppercased() == homeIso
+            } else if selectedCodes.isEmpty {
+                countryOk = true
+            } else {
+                countryOk = selectedCodes.contains(t.country.uppercased())
+            }
+            guard countryOk else { return false }
+            switch category {
+            case .follow:
+                return false
+            case .explore:
+                return t.kind == .video || t.kind == .audio
+            case .nearby, .browse:
+                return t.kind == .video
+            case .party:
+                guard t.kind == .audio else { return false }
+                switch partyLane {
+                case .popular: return true
+                case .pk: return t.pk
+                case .event: return t.category.localizedCaseInsensitiveContains("event")
+                }
+            }
         }
     }
 
-    private var selectedCountry: LiveCountry {
-        FeedStore.countries.first { $0.code == country } ?? FeedStore.countries[0]
+    private var chipCountries: [LiveCountry] {
+        FeedStore.countries.filter { $0.code != "ALL" }
     }
 
     private var banners: [BannerData] { bannerStore.items }
+    private var showPromo: Bool { true }
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color(rgb: 0x07070F).ignoresSafeArea()
+            Color.white.ignoresSafeArea()
+            LinearGradient(
+                colors: [Color(rgb: 0xFFEAF4), Color(rgb: 0xFFF6FB), .white],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 220 * scale)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea(edges: .top)
+
             VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        catTab("✦", Copy.t(.liveExplore), .explore)
-                        catTab("●", Copy.t(.homeLive), .live)
-                        catTab("⚔", Copy.t(.livePkBattle), .pk)
-                        catTab("🎙", Copy.t(.liveAudioTab), .audio)
-                    }
-                    .padding(.horizontal, 14 * scale)
-                }
-                Color.white.opacity(0.06).frame(height: 1)
-
-                HStack(spacing: 6 * scale) {
-                    mediaPill(Copy.t(.liveAll), .all)
-                    mediaPill(Copy.t(.liveVideoPill), .video)
-                    mediaPill(Copy.t(.liveAudioPill), .audio)
-                    Spacer(minLength: 0)
-                    Button(action: { countryOpen.toggle() }) {
-                        HStack(spacing: 6 * scale) {
-                            AppText(selectedCountry.flag, style: Type.label, sizeOverride: 15)
-                            AppText(selectedCountry.label, style: Type.labelBold, color: country != "ALL" ? .white : Color.white.opacity(0.6), sizeOverride: 12)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10 * scale, weight: .semibold))
-                                .foregroundColor(Color.white.opacity(0.5))
-                                .rotationEffect(.degrees(countryOpen ? 180 : 0))
-                        }
-                        .padding(.horizontal, 12 * scale)
-                        .padding(.vertical, 6 * scale)
-                        .background(country != "ALL" ? Color(rgb: 0x8B5CF6).opacity(0.22) : Color.white.opacity(0.07))
-                        .overlay(
-                            Capsule().stroke(country != "ALL" ? Color(rgb: 0x8B5CF6).opacity(0.5) : Color.white.opacity(0.12), lineWidth: 1)
-                        )
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14 * scale)
-                .padding(.vertical, 9 * scale)
-
-                ScrollView {
-                    if !banners.isEmpty {
-                        banner
+                header
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        if showPromo {
+                            Group {
+                                if banners.isEmpty {
+                                    welcomeBanner
+                                } else {
+                                    banner
+                                }
+                            }
                             .padding(.horizontal, 12 * scale)
-                            .padding(.top, 4 * scale)
-                    }
-
-                    HStack {
-                        AppText(
-                            category == .explore ? Copy.t(.liveTrendingNow) : (category == .pk ? Copy.t(.livePkBattles) : Copy.t(.liveNow)),
-                            style: Type.labelBold,
-                            color: .white,
-                            sizeOverride: 15
-                        )
-                        Spacer()
-                        AppText(Copy.t(.liveCount, ["n": "\(filtered.count)"]), style: Type.labelBold, color: Color(rgb: 0x8B5CF6), sizeOverride: 12)
-                    }
-                    .padding(.horizontal, 16 * scale)
-                    .padding(.top, 16 * scale)
-                    .padding(.bottom, 6 * scale)
-
-                    LazyVGrid(columns: cols, spacing: 10 * scale) {
-                        ForEach(filtered) { tile in
-                            LiveCardView(tile: tile, showPk: category == .pk) { onOpen(tile) }
+                            .padding(.top, 10 * scale)
+                        }
+                        countryRow
+                            .padding(.top, 8 * scale)
+                            .padding(.bottom, 4 * scale)
+                        if category != .follow && !audioOnly {
+                            HStack {
+                                AppText(sectionTitle, style: Type.labelBold, color: Color(rgb: 0x1A1A1A), sizeOverride: 15)
+                                Spacer()
+                                AppText(Copy.t(.liveCount, ["n": "\(filtered.count)"]), style: Type.labelBold, color: purple, sizeOverride: 12)
+                            }
+                            .padding(.horizontal, 16 * scale)
+                            .padding(.vertical, 4 * scale)
+                        }
+                        if filtered.isEmpty {
+                            FollowEmptyCard(
+                                title: audioOnly ? Copy.t(.partyNone) : (category == .follow ? Copy.t(.liveNoneMy) : Copy.t(.liveNoneLive)),
+                                sub: audioOnly ? Copy.t(.partyNoneSub) : (category == .follow ? Copy.t(.liveNoneMySub) : Copy.t(.liveNoneLiveSub)),
+                                showGoLive: category == .follow || audioOnly,
+                                party: audioOnly,
+                                onGoLive: onGoLive
+                            )
+                            .padding(.horizontal, 12 * scale)
+                            .padding(.top, 8 * scale)
+                        } else {
+                            LazyVGrid(columns: cols, spacing: 10 * scale) {
+                                ForEach(filtered) { tile in
+                                    LiveCardView(tile: tile, showPk: tile.pk) { onOpen(tile) }
+                                }
+                            }
+                            .padding(.horizontal, 12 * scale)
                         }
                     }
-                    .padding(.horizontal, 12 * scale)
                     .padding(.bottom, reserve + 20 * scale)
                 }
             }
 
             if countryOpen {
-                Color.black.opacity(0.001)
-                    .ignoresSafeArea()
-                    .onTapGesture { countryOpen = false; countryQuery = "" }
-                countryDropdown
-                    .padding(.top, 88 * scale)
-                    .padding(.horizontal, 14 * scale)
+                CountryFilterSheet(
+                    selected: country,
+                    onSelect: { country = $0; countryOpen = false },
+                    onClose: { countryOpen = false }
+                )
+                .zIndex(20)
             }
         }
-        .task {
-            await bannerStore.load()
+        .onAppear {
+            if audioOnly { category = .party }
         }
+        .onChange(of: audioOnly) { on in
+            category = on ? .party : (category == .party ? .follow : category)
+        }
+        .task { await bannerStore.load() }
         .task(id: banners.count) {
             guard !banners.isEmpty else { return }
             if bannerIdx >= banners.count { bannerIdx = 0 }
@@ -129,42 +167,213 @@ struct LiveBrowsePane: View {
         }
     }
 
-    private func catTab(_ icon: String, _ label: String, _ value: LiveCategory) -> some View {
+    private var sectionTitle: String {
+        switch category {
+        case .explore, .browse: return Copy.t(.liveTrendingNow)
+        case .follow: return Copy.t(.liveFollow)
+        case .party: return Copy.t(.liveParty)
+        case .nearby: return Copy.t(.liveNearby)
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            if audioOnly {
+                followTab(Copy.t(.tabMe), .follow)
+                followTab(Copy.t(.liveParty), .party)
+                Spacer(minLength: 0)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        followTab(Copy.t(.liveFollow), .follow)
+                        followTab(Copy.t(.liveExplore), .explore)
+                        followTab(Copy.t(.liveNearby), .nearby)
+                        followTab(Copy.t(.liveBrowse), .browse)
+                    }
+                }
+            }
+            Button(action: onSearch) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 18 * scale, weight: .medium))
+                    .foregroundColor(Color(rgb: 0x1A1A1A))
+                    .frame(width: 36 * scale, height: 36 * scale)
+            }
+            .buttonStyle(.plain)
+            Button(action: onRanking) {
+                Image("HomeTrophy")
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 30 * scale, height: 30 * scale)
+                    .frame(width: 36 * scale, height: 36 * scale)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8 * scale)
+        .padding(.top, 4 * scale)
+    }
+
+    private func followTab(_ label: String, _ value: LiveCategory) -> some View {
         let on = category == value
         return Button(action: { category = value }) {
-            VStack(spacing: 6 * scale) {
-                HStack(spacing: 5 * scale) {
-                    AppText(icon, style: Type.label, color: on ? Color(rgb: 0xA78BFA) : Color.white.opacity(0.4), sizeOverride: 11)
-                    AppText(label, style: on ? Type.labelBold : Type.label, color: on ? .white : Color.white.opacity(0.42), sizeOverride: 13)
-                }
+            VStack(spacing: 4 * scale) {
+                AppText(
+                    label,
+                    style: Type.labelBold,
+                    color: on ? Color(rgb: 0x1A1A1A) : Color(rgb: 0xB0B0BE),
+                    sizeOverride: on ? 22 : 16
+                )
                 Capsule()
-                    .fill(on ? Color(rgb: 0x8B5CF6) : Color.clear)
-                    .frame(width: 26 * scale, height: 2 * scale)
+                    .fill(on ? purple : Color.clear)
+                    .frame(width: on ? 22 * scale : 0, height: 3 * scale)
             }
-            .padding(.horizontal, 14 * scale)
-            .padding(.vertical, 10 * scale)
+            .padding(.horizontal, 10 * scale)
+            .padding(.vertical, 6 * scale)
         }
         .buttonStyle(.plain)
     }
 
-    private func mediaPill(_ label: String, _ value: LiveMedia) -> some View {
-        let on = media == value
-        return Button(action: { media = value }) {
-            AppText(label, style: on ? Type.labelBold : Type.label, color: on ? .white : Color.white.opacity(0.45), sizeOverride: 12)
-                .padding(.horizontal, 12 * scale)
-                .padding(.vertical, 5 * scale)
-                .background(on ? Color(rgb: 0x8B5CF6).opacity(0.28) : Color.white.opacity(0.06))
-                .overlay(Capsule().stroke(on ? Color(rgb: 0x8B5CF6).opacity(0.55) : Color.white.opacity(0.1), lineWidth: 1))
+    private var countryRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8 * scale) {
+                if audioOnly {
+                    partyChip(Copy.t(.livePopular), partyLane == .popular, Color(rgb: 0xB44CFF)) {
+                        partyLane = .popular
+                        country = "ALL"
+                    }
+                    partyChip(Copy.t(.livePkBattle), partyLane == .pk, Color(rgb: 0xFF5AAA), "bolt.fill") {
+                        partyLane = .pk
+                    }
+                    partyChip(Copy.t(.partyEventChip), partyLane == .event, Color(rgb: 0xFF5AAA), "flag.fill") {
+                        partyLane = .event
+                    }
+                    if let home = chipCountries.first(where: { $0.code.uppercased() == homeIso }) {
+                        Button(action: { country = home.code }) {
+                            Text(home.flag)
+                                .font(.system(size: 16 * scale))
+                                .frame(width: 34 * scale, height: 34 * scale)
+                                .background(Color.white)
+                                .overlay(Circle().stroke(country == home.code ? purple : Color(rgb: 0xE6E6EE), lineWidth: 1))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    popularChip
+                    ForEach(Array(chipCountries.chunked(4).enumerated()), id: \.offset) { _, group in
+                        flagGroup(group)
+                    }
+                }
+                Button(action: { countryOpen.toggle() }) {
+                    Image(systemName: "line.horizontal.3.decrease")
+                        .font(.system(size: 13 * scale, weight: .semibold))
+                        .foregroundColor(Color(rgb: 0x6B6B7A))
+                        .frame(width: 34 * scale, height: 34 * scale)
+                        .background(Color(rgb: 0xF4F4F8))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12 * scale)
+        }
+    }
+
+    private func partyChip(_ label: String, _ on: Bool, _ tint: Color, _ symbol: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5 * scale) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11 * scale, weight: .semibold))
+                        .foregroundColor(on ? purple : tint)
+                }
+                AppText(label, style: Type.labelBold, color: on ? purple : tint, sizeOverride: 13)
+            }
+            .padding(.horizontal, 12 * scale)
+            .padding(.vertical, 7 * scale)
+            .background(on ? Color(rgb: 0xF3E8FF) : Color.white)
+            .overlay(Capsule().stroke(on ? purple : Color(rgb: 0xE6E6EE), lineWidth: 1))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var popularChip: some View {
+        let on = country == "ALL"
+        return Button(action: { country = "ALL" }) {
+            AppText(Copy.t(.livePopular), style: Type.labelBold, color: on ? purple : Color(rgb: 0x5C5C6A), sizeOverride: 13)
+                .padding(.horizontal, 14 * scale)
+                .padding(.vertical, 7 * scale)
+                .background(on ? Color.white : Color(rgb: 0xF4F4F8))
+                .overlay(Capsule().stroke(on ? purple : Color(rgb: 0xE6E6EE), lineWidth: on ? 1.5 : 1))
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)
     }
 
+    private func flagGroup(_ group: [LiveCountry]) -> some View {
+        let codes = group.map(\.code).joined(separator: ",")
+        let selected = selectedCodes
+        let groupCodes = Set(group.map { $0.code.uppercased() })
+        let on = country != "ALL" && (selected == groupCodes || (selected.count == 1 && groupCodes.contains(selected.first ?? "")))
+        return Button(action: { country = codes }) {
+            HStack(spacing: 6 * scale) {
+                ForEach(Array(group.prefix(4)), id: \.code) { c in
+                    Text(c.flag)
+                        .font(.system(size: 16 * scale))
+                }
+            }
+            .padding(.horizontal, 10 * scale)
+            .padding(.vertical, 7 * scale)
+            .background(Color(rgb: 0xF3F0F7))
+            .overlay(Capsule().stroke(on ? purple : Color.clear, lineWidth: 1))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var welcomeBanner: some View {
+        let brand = Brand.current
+        let tag = brand.tagline.trimmingCharacters(in: .whitespaces).isEmpty ? Copy.t(.liveWelcomeTag) : brand.tagline
+        return ZStack {
+            LinearGradient(
+                colors: [Color(rgb: 0xD8B4FE), Color(rgb: 0xA855F7), Color(rgb: 0x7C3AED)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            HStack {
+                VStack(alignment: .leading, spacing: 2 * scale) {
+                    HStack(spacing: 4 * scale) {
+                        Image(systemName: "crown.fill").foregroundColor(Color(rgb: 0xFFE082)).font(.system(size: 12 * scale))
+                        AppText(Copy.t(.liveWelcomeLead), style: Type.labelBold, color: .white, sizeOverride: 13)
+                    }
+                    AppText(brand.name, style: Type.labelBold, color: .white, sizeOverride: 26)
+                    AppText(tag, style: Type.caption, color: Color.white.opacity(0.88), sizeOverride: 11)
+                }
+                Spacer(minLength: 8 * scale)
+                BrandMark(side: 46 * scale)
+                    .frame(width: 64 * scale, height: 64 * scale)
+                    .background(Color(rgb: 0x6D28D9))
+                    .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+            }
+            .padding(.horizontal, 18 * scale)
+            HStack(spacing: 4 * scale) {
+                Capsule().fill(Color.white).frame(width: 14 * scale, height: 5 * scale)
+                ForEach(0..<3, id: \.self) { _ in
+                    Circle().fill(Color.white.opacity(0.4)).frame(width: 5 * scale, height: 5 * scale)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(10 * scale)
+        }
+        .frame(height: 92 * scale)
+        .clipShape(RoundedRectangle(cornerRadius: 18 * scale, style: .continuous))
+    }
+
     private var banner: some View {
         ZStack(alignment: .bottomTrailing) {
-            Color(rgb: 0x110C22)
+            Color(rgb: 0x7C3AED)
             ForEach(Array(banners.enumerated()), id: \.element.id) { i, b in
-                RemoteImage(url: bannerStore.imageURL(b.imageKey), contentMode: .fill, fallback: Color(rgb: 0x110C22))
+                RemoteImage(url: bannerStore.imageURL(b.imageKey), contentMode: .fill, fallback: Color(rgb: 0x7C3AED))
                     .opacity(i == bannerIdx ? 1 : 0)
                     .animation(.easeInOut(duration: 0.7), value: bannerIdx)
             }
@@ -177,62 +386,64 @@ struct LiveBrowsePane: View {
                             .onTapGesture { bannerIdx = i }
                     }
                 }
-                .padding(14 * scale)
+                .padding(12 * scale)
             }
         }
-        .frame(height: 150 * scale)
+        .frame(height: 92 * scale)
         .clipShape(RoundedRectangle(cornerRadius: 18 * scale, style: .continuous))
     }
 
-    private var countryDropdown: some View {
-        let list = countryQuery.isEmpty
-            ? FeedStore.countries
-            : FeedStore.countries.filter {
-                $0.label.localizedCaseInsensitiveContains(countryQuery) || $0.code.localizedCaseInsensitiveContains(countryQuery)
-            }
-        return VStack(spacing: 0) {
-            HStack(spacing: 10 * scale) {
-                Image(systemName: "magnifyingglass").foregroundColor(Color.white.opacity(0.4)).font(.system(size: 13 * scale))
-                TextField(Copy.t(.liveSearchCountry), text: $countryQuery)
-                    .font(.system(size: 13 * scale))
-                    .foregroundColor(.white)
-            }
-            .padding(.horizontal, 16 * scale)
-            .padding(.vertical, 12 * scale)
-            Color.white.opacity(0.07).frame(height: 1)
-            ScrollView {
-                if list.isEmpty {
-                    AppText(Copy.t(.liveNoCountries), style: Type.caption, color: Color.white.opacity(0.35), sizeOverride: 13, alignment: .center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24 * scale)
-                } else {
-                    ForEach(list) { c in
-                        Button(action: {
-                            country = c.code
-                            countryOpen = false
-                            countryQuery = ""
-                        }) {
-                            HStack(spacing: 12 * scale) {
-                                AppText(c.flag, style: Type.label, sizeOverride: 20)
-                                AppText(c.label, style: country == c.code ? Type.labelBold : Type.caption, color: country == c.code ? .white : Color.white.opacity(0.72), sizeOverride: 14)
-                                Spacer()
-                                if country == c.code {
-                                    Image(systemName: "checkmark").foregroundColor(Color(rgb: 0x8B5CF6)).font(.system(size: 12 * scale, weight: .bold))
-                                }
-                            }
-                            .padding(.horizontal, 18 * scale)
-                            .padding(.vertical, 11 * scale)
-                        }
-                        .buttonStyle(.plain)
+}
+
+private struct FollowEmptyCard: View {
+    let title: String
+    let sub: String
+    var showGoLive: Bool = true
+    var party: Bool = false
+    var onGoLive: () -> Void
+    @Environment(\.uiScale) private var scale
+    private let purple = Color(rgb: 0x7C3AED)
+    private let orange = Color(rgb: 0xFF9A1F)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if party {
+                HStack(spacing: 4 * scale) {
+                    ForEach([10, 18, 12, 16], id: \.self) { h in
+                        RoundedRectangle(cornerRadius: 3 * scale, style: .continuous)
+                            .fill(orange)
+                            .frame(width: 5 * scale, height: CGFloat(h) * scale)
                     }
                 }
+                .padding(.bottom, 16 * scale)
+            } else {
+                Image(systemName: "video.fill")
+                    .font(.system(size: 28 * scale))
+                    .foregroundColor(purple)
+                    .padding(.bottom, 16 * scale)
             }
-            .frame(maxHeight: 272 * scale)
+            AppText(title, style: Type.labelBold, color: Color(rgb: 0x1A1A1A), sizeOverride: 16, alignment: .center)
+            AppText(sub, style: Type.caption, color: Color(rgb: 0x8A8A9A), sizeOverride: 13, alignment: .center)
+                .padding(.top, 8 * scale)
+                .padding(.horizontal, 12 * scale)
+            if showGoLive {
+                Button(action: onGoLive) {
+                    AppText(Copy.t(party ? .partyStart : .liveGoNow), style: Type.labelBold, color: .white, sizeOverride: 14)
+                        .padding(.horizontal, 28 * scale)
+                        .padding(.vertical, 12 * scale)
+                        .background(party ? orange : purple)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 20 * scale)
+            }
         }
-        .background(Color(rgb: 0x120C23).opacity(0.97))
-        .overlay(RoundedRectangle(cornerRadius: 18 * scale, style: .continuous).stroke(Color(rgb: 0x8B5CF6).opacity(0.25), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 18 * scale, style: .continuous))
-        .shadow(color: Color.black.opacity(0.7), radius: 20, y: 10)
+        .padding(.horizontal, 22 * scale)
+        .padding(.vertical, 36 * scale)
+        .frame(maxWidth: .infinity)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 22 * scale, style: .continuous))
+        .shadow(color: Color(rgb: 0x6D28D9).opacity(0.10), radius: 16, y: 6)
     }
 }
 
@@ -282,49 +493,50 @@ private struct LiveCardView: View {
                     .clipShape(Capsule())
                     .padding(8 * scale)
                 }
-                // Slightly wider than square: the bottom slice of the cover is
-                // given to the footer instead, so the title pill fits in full
-                // without the card growing. Covers are still uploaded at 3:4
-                // and are centre-cropped into this frame.
-                .aspectRatio(1.15, contentMode: .fit)
+                .aspectRatio(1, contentMode: .fit)
 
-                // Fixed footer height so every card in a row is equally tall.
-                // The diamonds sit beside the host's name — centred in that
-                // row, so a long count never drifts on the Y axis or crowds
-                // the title — and the broadcast title has the whole second
-                // line to itself. The profile row is compact (20pt avatar,
-                // tighter type) so both rows fit the height with no clipping.
                 VStack(alignment: .leading, spacing: 4 * scale) {
                     HStack(spacing: 6 * scale) {
                         Circle().fill(color).frame(width: 20 * scale, height: 20 * scale)
                             .overlay(AppText(tile.initials, style: Type.labelBold, color: .white, sizeOverride: 9))
                         VStack(alignment: .leading, spacing: 0) {
-                            AppText(tile.name, style: Type.labelBold, color: .white, sizeOverride: 11, lineLimit: 1)
-                            AppText(tile.host, style: Type.caption, color: Color.white.opacity(0.4), sizeOverride: 9, lineLimit: 1)
+                            AppText(tile.name, style: Type.labelBold, color: Color(rgb: 0x1A1A1A), sizeOverride: 11, lineLimit: 1)
+                            AppText(tile.host, style: Type.caption, color: Color(rgb: 0x8A8A9A), sizeOverride: 9, lineLimit: 1)
                         }
                         Spacer(minLength: 4 * scale)
                         HStack(spacing: 2 * scale) {
                             AppText("💎", style: Type.caption, sizeOverride: 10)
-                            AppText(tile.diamonds, style: Type.labelBold, color: Color(rgb: 0xC4B5FD), sizeOverride: 10, lineLimit: 1)
+                            AppText(tile.diamonds, style: Type.labelBold, color: Color(rgb: 0x7C3AED), sizeOverride: 10, lineLimit: 1)
                         }
                         .fixedSize()
                         .layoutPriority(1)
                     }
-                    // The title is whatever the host typed: one line, truncated
-                    // inside the card, with no neighbour to collide with.
-                    AppText(tile.category, style: Type.caption, color: Color.white.opacity(0.5), sizeOverride: 9.5, lineLimit: 1)
+                    AppText(tile.category, style: Type.caption, color: Color(rgb: 0x8A8A9A), sizeOverride: 9.5, lineLimit: 1)
                         .padding(.horizontal, 7 * scale)
                         .padding(.vertical, 1.5 * scale)
-                        .background(Color.white.opacity(0.07))
+                        .background(Color(rgb: 0xF4F4F8))
                         .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
                 }
                 .frame(height: 66 * scale, alignment: .center)
                 .padding(.horizontal, 9 * scale)
             }
-            .background(Color(rgb: 0x110C22))
-            .overlay(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
+            .background(Color.white)
+            .overlay(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).stroke(Color(rgb: 0xEDEDF3), lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
         }
         .buttonStyle(PressScaleStyle(pressedScale: 0.97))
+    }
+}
+
+private extension Array {
+    func chunked(_ size: Int) -> [[Element]] {
+        guard size > 0 else { return [] }
+        var out: [[Element]] = []
+        var i = 0
+        while i < count {
+            out.append(Array(self[i..<Swift.min(i + size, count)]))
+            i += size
+        }
+        return out
     }
 }

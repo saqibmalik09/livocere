@@ -2,6 +2,7 @@ import Foundation
 
 enum CopyKey: String {
     case tabHome, tabGames, tabCreate, tabInbox, tabProfile
+    case tabLive, tabPartyNav, tabMoments, tabMessage, tabMe
     case homeForYou, homeFollowing, homeLive, homeFollowEmpty, liveBadge
     case homeCommentsCount, homeReply, homeViewReplies, homeAddComment
     case homeFeedEmpty, homeFeedOffline, homeFeedRetry, homeCommentsEmpty, homeCommentsOff, homePosting, homeFailed, profileNoPosts
@@ -10,8 +11,11 @@ enum CopyKey: String {
     case homeSoundOriginal, homeSoundPosts, homeSoundSave, homeSoundUse, homeSoundStory, homeSoundFind
     case homeSearchHint, homeSearchGo, homeSearchRecent, homeSearchSeeMore, homeSearchYouMayLike, homeSearchRefresh
     case liveExplore, livePkBattle, liveAudioTab, liveAll, liveVideoPill, liveAudioPill
-    case liveSearchCountry, liveNoCountries, liveEvent, liveFeatured, liveFeaturedSub
+    case liveSearchCountry, liveCountryHot, liveNoCountries, liveEvent, liveFeatured, liveFeaturedSub
     case liveTrendingNow, livePkBattles, liveNow, liveCount, liveFollow, liveSendGift, liveSaySomething
+    case liveNearby, liveBrowse, liveGoNow, livePopular, liveParty
+    case partyNone, partyNoneSub, partyStart, partyFab, partyEventChip
+    case liveNoneMy, liveNoneMySub, liveNoneLive, liveNoneLiveSub, liveWelcomeLead, liveWelcomeTag
     case liveLeaveTitle, liveMinimize, liveMinimizeSub, liveClose, liveCloseSub, liveCancelStay
     case liveKeepOpen, liveHostLeaveKeep, liveHostLeaveKeepSub, liveHostExitTitle, liveHostEnd, liveHostEndSub, liveHostStay
     case liveGiftsTitle, liveGiftSend, liveGiftSendTo, liveGiftBalance, liveGiftRecharge, liveGiftNotEnough, liveGiftFailed
@@ -28,7 +32,7 @@ enum CopyKey: String {
     case createAddSound, createPost, createGoLive, createGoLiveTitle, createGoLiveBtn
     case createPhoto, createText, createTextHint, create5m, create60s, create15s
     case createTextTitle, createTextType, createNext, createCoHosts
-    case createCover, createCoverHint, createLiveHint, createVideo, createAudioOnly
+    case createCover, createCoverChip, createFansClub, createCoverHint, createLiveHint, createVideo, createAudioOnly
     case createRoomSize, createSeats, createSeatsHint, createChipCode, createChipAma, createChipStudy
     case createSaved, createEndLive
     case createFlashOn, createFlashOff, createTimer, createGrid, createSpeed, createBeauty
@@ -40,6 +44,9 @@ enum CopyKey: String {
     case createAudience, createAudiencePublic, createAudienceFriends, createAudiencePrivate
     case createAudiencePublicSub, createAudienceFriendsSub, createAudiencePrivateSub
     case createPasswordHint, createNextSeats, createSelectSeats
+    case liveRulesTitle, liveRules1Title, liveRules1Body, liveRules2Title, liveRules2Body
+    case liveRules3Title, liveRules3Body, liveRules4Title, liveRules4Body
+    case liveRules5Title, liveRules5Body, liveRulesCheck, liveRulesBtn
     case createArrangeRoom, createArrangeHint, createStartAudioRoom, createLiveChatHint
     case profileReceiving, profileEditTitle, profileChangePhoto, profileUsername, profileNameLabel
     case profileGender, profileGenderMale, profileGenderFemale, profileGenderPreferNot
@@ -56,7 +63,12 @@ enum CopyKey: String {
     case profileBlocked, profileSafeMode, profileContentDisplay, profileDisplay, profileLanguage, profileTranslation
     case profileNotifications, profileSupportLegal, profileLocationContacts, profileVersion
     case inboxTitle, inboxBody
+    case inboxSearchUser, inboxTeam, inboxNewFollow, inboxEventCenter
+    case inboxPartyMember, inboxPartyActive, inboxSystemMessage
+    case inboxNoneChats, inboxNoneChatsSub, inboxNoneFriends, inboxNoneFriendsSub
     case profileCopy, profileVerified, profileFollowing, profileFollowers, profileLikes, profileRestricted
+    case profileFriends, profileVisitors, profileActivate, profileVipSub, profileRecharge, profileInviteBanner
+    case profileFans, storeMall, storeMyProps, storeKindVip, profileMedal, profileUserLevel, profileIncome, balanceWithdraw, faceTitle
     case profileCoins, profileDiamonds, profileEdit, profileShare
     case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileWhatsOnMind, profileStatusTitle, profileCopied, profileUsernameLocked, profileUsernameAgainIn, profileBio
     case profileUsernameAvailable, profileUsernameTaken, profileUsernameRule, profileUsernameChecking, profileSaveFailed
@@ -155,6 +167,7 @@ enum Copy {
 
 private let En: [CopyKey: String] = [
     .tabHome: "Home", .tabGames: "Games", .tabCreate: "Create", .tabInbox: "Inbox", .tabProfile: "Profile",
+    .tabLive: "Live", .tabPartyNav: "Party", .tabMoments: "Moments", .tabMessage: "Message", .tabMe: "Me",
     .homeForYou: "For You", .homeFollowing: "Following", .homeLive: "Live",
     .homeFollowEmpty: "Follow creators to see their videos", .liveBadge: "LIVE",
     .homeCommentsCount: "{n} comments", .homeReply: "Reply", .homeViewReplies: "View {n} replies", .homeAddComment: "Add comment…",
@@ -171,10 +184,20 @@ private let En: [CopyKey: String] = [
     .homeSearchSeeMore: "See more", .homeSearchYouMayLike: "You may like", .homeSearchRefresh: "Refresh",
     .liveExplore: "Explore", .livePkBattle: "PK Battle", .liveAudioTab: "Audio",
     .liveAll: "All", .liveVideoPill: "Video", .liveAudioPill: "Audio",
-    .liveSearchCountry: "Search country…", .liveNoCountries: "No countries found",
+    .liveSearchCountry: "Enter country name", .liveCountryHot: "HOT", .liveNoCountries: "No countries found",
     .liveEvent: "LIVE EVENT", .liveFeatured: "🔥 Top Featured Streams", .liveFeaturedSub: "Tap to join a live now",
     .liveTrendingNow: "Trending Now", .livePkBattles: "PK Battles", .liveNow: "Live Now", .liveCount: "{n} live",
     .liveFollow: "Follow", .liveSendGift: "Send Gift", .liveSaySomething: "Say something…",
+    .liveNearby: "Nearby", .liveBrowse: "Browse", .liveGoNow: "Go Live Now", .livePopular: "Popular", .liveParty: "Party",
+    .partyNone: "No party rooms active right now",
+    .partyNoneSub: "Start a Party room and invite friends to chat on stage.",
+    .partyStart: "Start a Party", .partyFab: "PARTY", .partyEventChip: "Event",
+    .liveNoneMy: "No followed hosts are live right now",
+    .liveNoneMySub: "Start your own HD live stream or switch back to Popular.",
+    .liveNoneLive: "Nobody is live right now",
+    .liveNoneLiveSub: "Go live and you'll show up here instantly.",
+    .liveWelcomeLead: "Welcome to",
+    .liveWelcomeTag: "Connect · Chat · Enjoy",
     .liveLeaveTitle: "Leave this broadcast?", .liveMinimize: "Minimize", .liveMinimizeSub: "Keep watching in mini player",
     .liveClose: "Close", .liveCloseSub: "Leave this stream", .liveCancelStay: "Cancel, stay in stream",
     .liveKeepOpen: "Don't close my room", .liveHostLeaveKeep: "Leave room",
@@ -215,7 +238,8 @@ private let En: [CopyKey: String] = [
     .createTextTitle: "Share your thoughts", .createTextType: "Type something…",
     .createNext: "Next", .createCoHosts: "Co-hosts",
     .create5m: "5m", .create60s: "60s", .create15s: "15s",
-    .createCover: "Cover image", .createCoverHint: "Select and preview a cover",
+    .createCover: "Cover image", .createCoverChip: "Cover", .createFansClub: "Fans Club",
+    .createCoverHint: "Select and preview a cover",
     .createLiveHint: "Weekend coding session & Q&A", .createVideo: "Video", .createAudioOnly: "Audio",
     .createRoomSize: "Room size", .createSeats: "Custom number of seats", .createSeatsHint: "Enter number (max 45)",
     .createChipCode: "Coding live", .createChipAma: "Ask me anything", .createChipStudy: "Study with me",
@@ -239,6 +263,19 @@ private let En: [CopyKey: String] = [
     .createSelectSeats: "Select seats to continue", .createArrangeRoom: "Arrange Room",
     .createArrangeHint: "{n} seats · tap a seat to claim host · drag to reorder",
     .createStartAudioRoom: "Start Audio Room", .createLiveChatHint: "Say something…",
+    .liveRulesTitle: "Please abide by the rules of the public livestream room",
+    .liveRules1Title: "Pornographic behaviour is strictly prohibited",
+    .liveRules1Body: "Any pornographic or vulgar content is strictly prohibited in the livestream room",
+    .liveRules2Title: "Minors livestreaming is strictly prohibited",
+    .liveRules2Body: "Minors livestreaming is prohibited in the livestream room, and sexual abuse and sexual exploitation of minors is strictly prohibited",
+    .liveRules3Title: "Disclosure of personal privacy is strictly prohibited",
+    .liveRules3Body: "It is strictly forbidden to leak your own or other people's privacy in the livestream room.",
+    .liveRules4Title: "Acts of terrorism are strictly prohibited",
+    .liveRules4Body: "Any discussion of violence and terrorist activities is strictly prohibited in the livestream room",
+    .liveRules5Title: "Insults, provocations and confrontations are strictly prohibited",
+    .liveRules5Body: "Any verbal abuse, harassment, or hostile provocation is strictly prohibited in the livestream room",
+    .liveRulesCheck: "I have read and agreed to Livestreamer Agreement and Livestreamer Code of Conduct",
+    .liveRulesBtn: "I have known and agreed",
     .profileReceiving: "Receiving", .profileEditTitle: "Edit profile", .profileChangePhoto: "Change photo",
     .profileUsername: "Username", .profileNameLabel: "Name",
     .profileGender: "Gender", .profileGenderMale: "Male", .profileGenderFemale: "Female",
@@ -275,8 +312,25 @@ private let En: [CopyKey: String] = [
     .profileNotifications: "Notifications", .profileSupportLegal: "Support & Legal",
     .profileLocationContacts: "Location & Contacts", .profileVersion: "{app} v1.0.0",
     .inboxTitle: "Inbox", .inboxBody: "Chats, notifications, and activity arrive next.",
+    .inboxSearchUser: "Please enter user's name",
+    .inboxTeam: "{name} Team",
+    .inboxNewFollow: "New Follow",
+    .inboxEventCenter: "Event Center",
+    .inboxPartyMember: "My Party Membership",
+    .inboxPartyActive: "Active: {n}",
+    .inboxSystemMessage: "System message",
+    .inboxNoneChats: "No conversations yet",
+    .inboxNoneChatsSub: "Search any user by name or ID above to start a real-time chat.",
+    .inboxNoneFriends: "No Friend Messages Yet",
+    .inboxNoneFriendsSub: "Messages from mutual friends in your Friends list will appear here.",
     .profileCopy: "Copy", .profileVerified: "Verified", .profileFollowing: "Following",
     .profileFollowers: "Followers", .profileLikes: "Likes", .profileRestricted: "Restricted", .profileCoins: "Coins", .profileDiamonds: "Diamonds",
+    .profileFriends: "Friends", .profileVisitors: "Visitors", .profileActivate: "Activate",
+    .profileVipSub: "Become and enjoy exclusive privileges", .profileRecharge: "Recharge",
+    .profileInviteBanner: "Earn coins by inviting new users", .profileFans: "Fans",
+    .storeMall: "Mall", .storeMyProps: "My Props", .storeKindVip: "VIP",
+    .profileMedal: "Medal", .profileUserLevel: "Level", .profileIncome: "Income", .balanceWithdraw: "Withdraw",
+    .faceTitle: "Face verification",
     .profileEdit: "Edit Profile", .profileShare: "Share", .profileLatest: "Latest", .profilePopular: "Popular",
     .profileSearch: "Search profile, posts, sounds…", .profileName: "Your Name",
     .profileStatus: "Living the moment", .profileWhatsOnMind: "What's on your mind?", .profileStatusTitle: "Status",

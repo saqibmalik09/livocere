@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -58,16 +59,17 @@ import app.xani.ui.theme.rdp
  * stay the light surface they already are.
  */
 internal object MeProfile {
-    val Canvas = Color(0xFF12080C)
-    val Ink = Color(0xFFF7F0F2)
-    val Mute = Color(0xFFC4B0B6)
-    val Dim = Color(0xFF8A737A)
-    val Line = Color(0xFF3A242C)
-    val Card = Color(0xFF1E1216)
+    val Canvas = Color(0xFFFFFFFF)
+    val Ink = Color(0xFF1A1A1A)
+    val Mute = Color(0xFF8A8A9A)
+    val Dim = Color(0xFFB0B0BE)
+    val Line = Color(0xFFEDEDF3)
+    val Card = Color(0xFFFFFFFF)
     val Gold = Color(0xFFE8C36A)
     val GoldDeep = Color(0xFFC9A227)
     val Cream = Color(0xFFF3E2C5)
     val Ruby = Color(0xFFE23D5C)
+    val PinkWash = Color(0xFFFFEAF4)
 }
 
 @Composable
@@ -96,6 +98,10 @@ internal fun ProfileHeader(
     onFace: () -> Unit = {},
     /** Bumped when returning from the face screen so the Me row re-reads status. */
     faceEpoch: Int = 0,
+    onRecharge: () -> Unit = {},
+    onWithdraw: () -> Unit = {},
+    onHelp: () -> Unit = {},
+    onFindFriends: () -> Unit = {},
 ) {
     val flag = remember(countryIso) { isoFlag(countryIso) }
     // Face status for the Me list row — label flips to "Face verified" once
@@ -106,277 +112,364 @@ internal fun ProfileHeader(
     // Me list: "Face verified" when done; otherwise "Face verification" with
     // the live status (Not verified / Under review / …) as the trailing value.
     val faceTitle = if (faceOk) copy.t(Copy.FaceOkVerified) else copy.t(Copy.FaceTitle)
-    val faceValue = if (faceOk || face == null) "" else faceStatusLabel(copy, face!!).first
     // Durable org seats from the live session (access event keeps them fresh).
     val access = rememberAccess()
     val roleTitles = remember(access) {
         access.memberships.map { it.roleTitle }.filter { it.isNotBlank() }.distinct()
     }
-    Column(Modifier.fillMaxWidth()) {
-        JewelBand {
-            Box(Modifier.fillMaxWidth()) {
+    val wornBadges by FrameStore.badges.collectAsState()
+    val nobel = nobelCategory(shelf)
+    val nobelTitle = nobel?.title?.trim()?.takeIf { it.isNotEmpty() } ?: copy.t(Copy.StoreKindVip)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to MeProfile.PinkWash,
+                    0.28f to Color(0xFFFFF6FB),
+                    1f to Color.White,
+                ),
+            )
+            .statusBarsPadding(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = rdp(16), end = rdp(12), top = rdp(10))
+                .pressable(onClick = onEdit),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MyAvatar(size = rdp(64), onPick = onPickPhoto, onHold = onHoldPhoto)
+            Spacer(Modifier.width(rdp(12)))
+            Column(Modifier.weight(1f)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = rdp(20), end = rdp(52), top = rdp(4), bottom = rdp(4)),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(rdp(6)),
                 ) {
-                    MyAvatar(size = rdp(94), onPick = onPickPhoto, onHold = onHoldPhoto)
-                    Spacer(Modifier.width(rdp(14)))
-                    Column(Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-                        ) {
-                            XaniText(
-                                snapshot.displayName.ifBlank { handle },
-                                Type.LabelBold.copy(lineHeight = 22.sp),
-                                color = MeProfile.Ink,
-                                fontSizeOverride = 20f,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .pressable(onClick = onEdit),
-                            )
-                            if (flag.isNotEmpty()) {
-                                XaniText(flag, Type.Label, fontSizeOverride = 16f)
-                            }
-                            GenderBadge(snapshot.gender, size = rdp(22))
-                            if (snapshot.verified) ProfileIco.Verified(rdp(16))
-                            val wornBadges by FrameStore.badges.collectAsState()
-                            wornBadges[ProfileStore.currentUserId]?.takeIf { it.url.isNotEmpty() }?.let { b ->
-                                NameBadge(b.url, b.mime, rdp(18))
-                            }
-                        }
-                        CopyableUsername(
-                            username = snapshot.username,
-                            onCopied = onCopied,
-                            modifier = Modifier.padding(top = rdp(1)),
-                        )
-                        CopyableUserId(
-                            copy = copy,
-                            userId = ProfileStore.currentUserId,
-                            compact = true,
-                            onCopied = onCopied,
-                            modifier = Modifier.padding(top = rdp(3)),
-                        )
-                        ProfileRoleChips(
-                            titles = roleTitles,
-                            onDark = true,
-                            onClick = onRoles,
-                        )
-                        XaniText(
-                            copy.t(Copy.ProfileEdit),
-                            Type.Caption.copy(lineHeight = 16.sp),
-                            color = MeProfile.Gold,
-                            fontSizeOverride = 13f,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .padding(top = rdp(5))
-                                .pressable(onClick = onEdit),
-                        )
-                        Row(
-                            modifier = Modifier.padding(top = rdp(8)),
-                            horizontalArrangement = Arrangement.spacedBy(rdp(8)),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            BalanceChip(snapshot.coins, onBalance) {
-                                ProfileIco.Coin(MeProfile.Gold, rdp(14))
-                            }
-                            BalanceChip(snapshot.diamonds, onBalance) {
-                                ProfileIco.Diamond(Color(0xFF7DD3FC), rdp(14))
-                            }
-                        }
+                    XaniText(
+                        snapshot.displayName.ifBlank { handle },
+                        Type.LabelBold.copy(lineHeight = 22.sp),
+                        color = MeProfile.Ink,
+                        fontSizeOverride = 18f,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                Row(
+                    modifier = Modifier.padding(top = rdp(4)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+                ) {
+                    if (flag.isNotEmpty()) XaniText(flag, Type.Label, fontSizeOverride = 14f)
+                    GenderChip(snapshot.gender)
+                    if (snapshot.verified) ProfileIco.Verified(rdp(14))
+                    wornBadges[ProfileStore.currentUserId]?.takeIf { it.url.isNotEmpty() }?.let { b ->
+                        NameBadge(b.url, b.mime, rdp(16))
                     }
                 }
-                Hit(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = rdp(4), top = rdp(2)),
-                    onClick = onSettings,
-                ) {
-                    ProfileIco.Gear(MeProfile.Gold, rdp(24))
+                CopyableUserId(
+                    copy = copy,
+                    userId = ProfileStore.currentUserId,
+                    compact = true,
+                    onCopied = onCopied,
+                    modifier = Modifier.padding(top = rdp(4)),
+                )
+                if (roleTitles.isNotEmpty()) {
+                    ProfileRoleChips(
+                        titles = roleTitles,
+                        onDark = false,
+                        onClick = onRoles,
+                    )
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = rdp(8), end = rdp(8), top = rdp(16), bottom = rdp(18)),
-            ) {
-                JewelStat(snapshot.profileViews, copy.t(Copy.ProfileVisitors), onVisits)
-                JewelStat(snapshot.friends, copy.t(Copy.ProfileFriends))
-                JewelStat(snapshot.following, copy.t(Copy.ProfileFollowing)) {
-                    onStats(ProfileStatsKind.Following)
-                }
-                JewelStat(snapshot.followers, copy.t(Copy.ProfileFollowers)) {
-                    onStats(ProfileStatsKind.Followers)
-                }
+            ProfileIco.Chevron(MeProfile.Dim, rdp(16))
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = rdp(8), vertical = rdp(14)),
+        ) {
+            JewelStat(snapshot.friends, copy.t(Copy.ProfileFriends))
+            JewelStat(snapshot.following, copy.t(Copy.ProfileFollow)) {
+                onStats(ProfileStatsKind.Following)
             }
+            JewelStat(snapshot.followers, copy.t(Copy.ProfileFollowers)) {
+                onStats(ProfileStatsKind.Followers)
+            }
+            JewelStat(snapshot.profileViews, copy.t(Copy.ProfileVisitors), onVisits)
         }
 
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = rdp(16))
-                .padding(top = rdp(14)),
+                .padding(horizontal = rdp(14)),
+            verticalArrangement = Arrangement.spacedBy(rdp(12)),
         ) {
-            val checkNow = copy.t(Copy.ProfileCheckNow)
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(rdp(10)),
-            ) {
-                ActionBannerRow {
-                    ActionTile(
-                        title = copy.t(Copy.StoreKindVip),
-                        hint = checkNow,
-                        brush = Brush.linearGradient(listOf(Color(0xFF8B5A2B), Color(0xFFC9A227))),
-                        modifier = Modifier.weight(1f),
-                        onClick = { onStore(svipScope(shelf, copy), false) },
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.profile_vip_icon),
-                            contentDescription = null,
-                            modifier = Modifier.size(rdp(64)),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
-                    val nobel = nobelCategory(shelf)
-                    ActionTile(
-                        title = nobel?.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Nobel",
-                        hint = checkNow,
-                        brush = Brush.linearGradient(listOf(Color(0xFF7C3AED), Color(0xFF4C1D95))),
-                        modifier = Modifier.weight(1f),
-                        onClick = onNobel,
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.profile_nobel_icon),
-                            contentDescription = null,
-                            modifier = Modifier.size(rdp(64)),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
-                }
-                ActionBannerRow {
-                    ActionTile(
-                        title = copy.t(Copy.RolesTitle),
-                        hint = checkNow,
-                        brush = Brush.linearGradient(listOf(Color(0xFFFB923C), Color(0xFFEA580C))),
-                        modifier = Modifier.weight(1f),
-                        onClick = onRoles,
-                    ) {
-                        ProfileIco.Roles(Color.White, rdp(26))
-                    }
-                    ActionTile(
-                        title = copy.t(Copy.StoreMall),
-                        hint = checkNow,
-                        brush = Brush.linearGradient(listOf(Color(0xFFF472B6), Color(0xFFDB2777))),
-                        modifier = Modifier.weight(1f),
-                        onClick = { onStore(StoreScope.All, false) },
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.profile_mall_icon),
-                            contentDescription = null,
-                            modifier = Modifier.size(rdp(64)),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
-                }
-                ActionBannerRow {
-                    ActionTile(
-                        title = copy.t(Copy.StoreMyProps),
-                        hint = checkNow,
-                        brush = Brush.linearGradient(listOf(Color(0xFFF9A8D4), Color(0xFFF59E0B))),
-                        modifier = Modifier.weight(1f),
-                        onClick = { onStore(StoreScope.All, true) },
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.profile_props_icon),
-                            contentDescription = null,
-                            modifier = Modifier.size(rdp(64)),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
-                    ActionTile(
-                        title = copy.t(Copy.ProfileWalletShort),
-                        hint = checkNow,
-                        brush = Brush.linearGradient(listOf(Color(0xFFFBBF24), Color(0xFFEA580C))),
-                        modifier = Modifier.weight(1f),
-                        onClick = onBalance,
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.profile_wallet_icon),
-                            contentDescription = null,
-                            modifier = Modifier.size(rdp(64)),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
-                }
-            }
-            Box(
+            Row(
                 Modifier
-                    .padding(top = rdp(12))
                     .fillMaxWidth()
-                    .height(rdp(72))
-                    .clip(RoundedCornerShape(rdp(14)))
-                    .background(Brush.horizontalGradient(listOf(Color(0xFFF97316), Color(0xFFFBBF24))))
-                    .pressable(onClick = onInvite),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                XaniText(
-                    "Invite Friends to get Coins",
-                    Type.LabelBold,
-                    color = Color.White,
-                    fontSizeOverride = 18f,
-                    modifier = Modifier.padding(start = rdp(16)),
-                )
-            }
-            Column(
-                Modifier
-                    .padding(top = rdp(14))
-                    .fillMaxWidth()
+                    .shadow(rdp(8), RoundedCornerShape(rdp(16)), ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f))
                     .clip(RoundedCornerShape(rdp(16)))
-                    .background(MeProfile.Card),
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF5C3D16), Color(0xFF8A5A1A), Color(0xFFC9A227))))
+                    .pressable(onClick = { onStore(svipScope(shelf, copy), false) })
+                    .padding(horizontal = rdp(14), vertical = rdp(14)),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                LinkRow(
-                    title = copy.t(Copy.ProfileIncome),
-                    value = snapshot.coins,
-                    onClick = onRewards,
+                Box(
+                    Modifier
+                        .size(rdp(36))
+                        .clip(RoundedCornerShape(rdp(10)))
+                        .background(Color(0x33FFFFFF)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.profile_income_icon),
-                        contentDescription = null,
-                        modifier = Modifier.size(rdp(22)),
-                        contentScale = ContentScale.Fit,
+                    ProfileIco.Diamond(MeProfile.Gold, rdp(20))
+                }
+                Spacer(Modifier.width(rdp(10)))
+                Column(Modifier.weight(1f)) {
+                    XaniText(nobelTitle, Type.LabelBold, color = Color.White, fontSizeOverride = 15f, maxLines = 1)
+                    XaniText(
+                        copy.t(Copy.ProfileVipSub),
+                        Type.Caption,
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSizeOverride = 11f,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Hairline()
-                GiftingRow(
-                    copy = copy,
-                    sender = snapshot.senderLevel,
-                    receiver = snapshot.receiverLevel,
-                    onClick = onIncome,
-                )
-                Hairline()
-                LinkRow(
-                    title = copy.t(Copy.ProfileMedal),
-                    onClick = { onStore(mallScope(shelf, "badge", copy), false) },
-                ) { ProfileIco.Medal(MeProfile.Gold, rdp(18)) }
-                Hairline()
-                // Always tappable — even when already "Face verified" — so the
-                // status screen stays reachable; Continue there returns here.
-                LinkRow(
-                    title = faceTitle,
-                    value = faceValue,
-                    chevron = true,
-                    onClick = onFace,
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(16)))
+                        .background(Brush.horizontalGradient(listOf(Color(0xFFF6C453), Color(0xFFE08A14))))
+                        .pressable(onClick = { onStore(svipScope(shelf, copy), false) })
+                        .padding(horizontal = rdp(14), vertical = rdp(7)),
                 ) {
-                    if (faceOk) ProfileIco.Verified(rdp(18))
-                    else ProfileIco.Face(MeProfile.Gold, rdp(18))
+                    XaniText(copy.t(Copy.ProfileActivate), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            ) {
+                WalletActionCard(
+                    modifier = Modifier.weight(1f),
+                    amount = snapshot.coins,
+                    action = copy.t(Copy.ProfileRecharge),
+                    wash = listOf(Color(0xFFFFF6E0), Color(0xFFFFE7B8)),
+                    actionBrush = listOf(Color(0xFFFBBF24), Color(0xFFF59E0B)),
+                    onClick = onRecharge,
+                ) { ProfileIco.ProfileCoin(rdp(28)) }
+                WalletActionCard(
+                    modifier = Modifier.weight(1f),
+                    amount = snapshot.diamonds,
+                    action = copy.t(Copy.BalanceWithdraw),
+                    wash = listOf(Color(0xFFF3E8FF), Color(0xFFE9D5FF)),
+                    actionBrush = listOf(Color(0xFFC084FC), Color(0xFF7C3AED)),
+                    onClick = onWithdraw,
+                ) { ProfileIco.ReceiveDiamond(rdp(28)) }
+            }
+
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(rdp(72))
+                    .shadow(rdp(6), RoundedCornerShape(rdp(14)), ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f))
+                    .clip(RoundedCornerShape(rdp(14)))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF1A1208), Color(0xFF3D2A12), Color(0xFF1A1208))))
+                    .pressable(onClick = onInvite),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = rdp(10)),
+                    horizontalArrangement = Arrangement.spacedBy((-6).dp),
+                ) {
+                    ProfileIco.ProfileCoin(rdp(22))
+                    ProfileIco.ProfileCoin(rdp(18))
+                }
+                Row(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = rdp(10)),
+                    horizontalArrangement = Arrangement.spacedBy((-6).dp),
+                ) {
+                    ProfileIco.ProfileCoin(rdp(18))
+                    ProfileIco.ProfileCoin(rdp(22))
+                }
+                XaniText(
+                    copy.t(Copy.ProfileInviteBanner),
+                    Type.LabelBold,
+                    color = MeProfile.Gold,
+                    fontSizeOverride = 16f,
+                    align = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = rdp(56)),
+                )
+            }
+
+            MeGridCard {
+                Row(Modifier.fillMaxWidth()) {
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.RewardsTitle), Brush.verticalGradient(listOf(Color(0xFFFFC44D), Color(0xFFFF9A1F))), onRewards) {
+                        ProfileIco.MeCalendar()
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.ProfileUserLevel), Brush.verticalGradient(listOf(Color(0xFFFF7EB8), Color(0xFFFF4F9C))), onIncome) {
+                        ProfileIco.MeGem()
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.ProfileFans), Brush.verticalGradient(listOf(Color(0xFFFF8EC4), Color(0xFFFF5AAA))), onFindFriends) {
+                        ProfileIco.MeHeart()
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.StoreMall), Brush.verticalGradient(listOf(Color(0xFF6CB0FF), Color(0xFF3B7CFF))), { onStore(StoreScope.All, false) }) {
+                        ProfileIco.MePad()
+                    }
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.StoreMyProps), Brush.verticalGradient(listOf(Color(0xFFD4A4FF), Color(0xFFA855F7))), { onStore(StoreScope.All, true) }) {
+                        ProfileIco.MePack()
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.ProfileShare), Brush.verticalGradient(listOf(Color(0xFF5EEAF6), Color(0xFF22C3E8))), onInvite) {
+                        ProfileIco.MeShop()
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.ProfileLiveCenter), Brush.verticalGradient(listOf(Color(0xFFE9A4FF), Color(0xFFC084FC))), onLive) {
+                        ProfileIco.MeHost()
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.RolesTitle), Brush.verticalGradient(listOf(Color(0xFFFF8EC4), Color(0xFFFF5AAA))), onRoles) {
+                        ProfileIco.MeFlag()
+                    }
+                }
+            }
+
+            MeGridCard {
+                val pale = Color(0xFFF6E6F0)
+                val ink = Color(0xFF5A4E68)
+                Row(Modifier.fillMaxWidth()) {
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.StoreKindVip), Brush.linearGradient(listOf(pale, pale)), { onStore(svipScope(shelf, copy), false) }) {
+                        ProfileIco.MeMedal(ink)
+                    }
+                    MeGridIcon(Modifier.weight(1f), nobelTitle, Brush.linearGradient(listOf(pale, pale)), onNobel) {
+                        ProfileIco.MeShield(ink)
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.RolesTitle), Brush.linearGradient(listOf(pale, pale)), onRoles) {
+                        ProfileIco.MeJoin(ink)
+                    }
+                    MeGridIcon(Modifier.weight(1f), faceTitle, Brush.linearGradient(listOf(pale, pale)), onFace) {
+                        ProfileIco.MeSmile(ink)
+                    }
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.ProfileHelpCentre), Brush.linearGradient(listOf(pale, pale)), onHelp) {
+                        ProfileIco.MeHelp(ink)
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.ProfileIncome), Brush.linearGradient(listOf(pale, pale)), onRewards) {
+                        ProfileIco.MeHeadset(ink)
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.ProfileMedal), Brush.linearGradient(listOf(pale, pale)), { onStore(mallScope(shelf, "badge", copy), false) }) {
+                        ProfileIco.MeHex(ink)
+                    }
+                    MeGridIcon(Modifier.weight(1f), copy.t(Copy.ProfileDrawerSettings), Brush.linearGradient(listOf(pale, pale)), onSettings) {
+                        ProfileIco.MeDevice(ink)
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(rdp(12)))
+        Spacer(Modifier.height(rdp(16)))
+    }
+}
+
+@Composable
+private fun GenderChip(gender: ProfileGender) {
+    val mark = genderMark(gender) ?: return
+    val tint = if (mark == "♂") Color(0xFF2563EB) else Color(0xFFEC4899)
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(rdp(10)))
+            .background(tint.copy(alpha = 0.12f))
+            .padding(horizontal = rdp(6), vertical = rdp(2)),
+    ) {
+        XaniText(mark, Type.LabelBold, color = tint, fontSizeOverride = 11f)
+    }
+}
+
+@Composable
+private fun WalletActionCard(
+    modifier: Modifier,
+    amount: String,
+    action: String,
+    wash: List<Color>,
+    actionBrush: List<Color>,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Column(
+        modifier
+            .height(rdp(92))
+            .shadow(rdp(8), RoundedCornerShape(rdp(16)), ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.1f))
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(Brush.linearGradient(wash))
+            .pressable(onClick = onClick)
+            .padding(rdp(12)),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            icon()
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(14)))
+                    .background(Brush.horizontalGradient(actionBrush))
+                    .padding(horizontal = rdp(10), vertical = rdp(5)),
+            ) {
+                XaniText(action, Type.LabelBold, color = Color.White, fontSizeOverride = 11f, maxLines = 1)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        XaniText(amount, Type.LabelBold, color = MeProfile.Ink, fontSizeOverride = 18f)
+    }
+}
+
+@Composable
+private fun MeGridCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(rdp(8), RoundedCornerShape(rdp(18)), ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.1f))
+            .clip(RoundedCornerShape(rdp(18)))
+            .background(Color.White)
+            .padding(horizontal = rdp(4), vertical = rdp(6)),
+        content = content,
+    )
+}
+
+@Composable
+private fun MeGridIcon(
+    modifier: Modifier,
+    label: String,
+    brush: Brush,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Column(
+        modifier
+            .pressable(onClick = onClick)
+            .padding(vertical = rdp(10)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(rdp(52))
+                .clip(RoundedCornerShape(rdp(16)))
+                .background(brush),
+            contentAlignment = Alignment.Center,
+        ) { icon() }
+        XaniText(
+            label,
+            Type.Caption,
+            color = Color(0xFF6B6278),
+            fontSizeOverride = 11f,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = rdp(6), start = rdp(2), end = rdp(2)),
+        )
     }
 }
 
@@ -576,7 +669,7 @@ private fun RowScope.JewelStat(value: String, label: String, onClick: (() -> Uni
             .padding(vertical = rdp(4)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        XaniText(value, Type.LabelBold, color = MeProfile.Ink, fontSizeOverride = 20f, maxLines = 1)
+        XaniText(value, Type.LabelBold, color = Color(0xFF5C5C6A), fontSizeOverride = 20f, maxLines = 1)
         XaniText(label, Type.Caption, color = MeProfile.Mute, fontSizeOverride = 11f, maxLines = 1)
     }
 }

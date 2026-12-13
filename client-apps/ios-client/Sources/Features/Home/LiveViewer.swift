@@ -46,9 +46,13 @@ struct LiveViewerScreen: View {
     var body: some View {
         let color = Color(rgb: stream.color)
         ZStack {
-            LinearGradient(colors: [color.opacity(0.75), Color(rgb: 0x07070F), color.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                .ignoresSafeArea()
-            AppText(stream.initials, style: Type.wordmark, color: Color.white.opacity(0.14), sizeOverride: 88)
+            if stream.kind == .audio {
+                PartyLiveBackdrop()
+            } else {
+                LinearGradient(colors: [color.opacity(0.75), Color(rgb: 0x07070F), color.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
+                AppText(stream.initials, style: Type.wordmark, color: Color.white.opacity(0.14), sizeOverride: 88)
+            }
 
             // The broadcast when the tile has a room (SFU seat or the CDN
             // playlist, whichever the server handed us); the wash until then.

@@ -28,6 +28,11 @@ class Copy(private val lang: String) {
         const val TabCreate = "tab.create"
         const val TabInbox = "tab.inbox"
         const val TabProfile = "tab.profile"
+        const val TabLive = "tab.live"
+        const val TabPartyNav = "tab.party"
+        const val TabMoments = "tab.moments"
+        const val TabMessage = "tab.message"
+        const val TabMe = "tab.me"
         const val HomeForYou = "home.foryou"
         const val HomeFollowing = "home.following"
         const val HomeLive = "home.live"
@@ -56,12 +61,18 @@ class Copy(private val lang: String) {
         const val HomeSearchYouMayLike = "home.search_you_may_like"
         const val HomeSearchRefresh = "home.search_refresh"
         const val LiveExplore = "live.explore"
+        const val LiveNearby = "live.nearby"
+        const val LiveBrowse = "live.browse"
+        const val LiveGoNow = "live.go_now"
+        const val LiveWelcomeLead = "live.welcome_lead"
+        const val LiveWelcomeTag = "live.welcome_tag"
         const val LivePkBattle = "live.pk_battle"
         const val LiveAudioTab = "live.audio_tab"
         const val LiveAll = "live.all"
         const val LiveVideoPill = "live.video_pill"
         const val LiveAudioPill = "live.audio_pill"
         const val LiveSearchCountry = "live.search_country"
+        const val LiveCountryHot = "live.country_hot"
         const val LiveNoCountries = "live.no_countries"
         const val LiveEvent = "live.event"
         const val LiveFeatured = "live.featured"
@@ -167,6 +178,11 @@ class Copy(private val lang: String) {
         const val LiveMy = "live.my"
         const val LivePopular = "live.popular"
         const val LiveParty = "live.party"
+        const val PartyNone = "party.none"
+        const val PartyNoneSub = "party.none_sub"
+        const val PartyStart = "party.start"
+        const val PartyFab = "party.fab"
+        const val PartyEventChip = "party.event"
         const val LivePk = "live.pk"
         const val LiveTopBadge = "live.top_badge"
         const val LiveNoneMy = "live.none_my"
@@ -934,6 +950,8 @@ class Copy(private val lang: String) {
         const val Create60s = "create.60s"
         const val Create15s = "create.15s"
         const val CreateCover = "create.cover"
+        const val CreateCoverChip = "create.cover_chip"
+        const val CreateFansClub = "create.fans_club"
         const val CreateCoverHint = "create.cover_hint"
         const val CreateLivePreview = "create.live_preview"
         const val CreateLiveCamAsk = "create.live_cam_ask"
@@ -1013,6 +1031,19 @@ class Copy(private val lang: String) {
         const val CreateArrangeHint = "create.arrange_hint"
         const val CreateStartAudioRoom = "create.start_audio_room"
         const val CreateLiveChatHint = "create.live_chat_hint"
+        const val LiveRulesTitle = "live.rules_title"
+        const val LiveRules1Title = "live.rules_1_title"
+        const val LiveRules1Body = "live.rules_1_body"
+        const val LiveRules2Title = "live.rules_2_title"
+        const val LiveRules2Body = "live.rules_2_body"
+        const val LiveRules3Title = "live.rules_3_title"
+        const val LiveRules3Body = "live.rules_3_body"
+        const val LiveRules4Title = "live.rules_4_title"
+        const val LiveRules4Body = "live.rules_4_body"
+        const val LiveRules5Title = "live.rules_5_title"
+        const val LiveRules5Body = "live.rules_5_body"
+        const val LiveRulesCheck = "live.rules_check"
+        const val LiveRulesBtn = "live.rules_btn"
         const val CreateGalleryAll = "create.gallery_all"
         const val CreateGalleryVideos = "create.gallery_videos"
         const val CreateGalleryPhotos = "create.gallery_photos"
@@ -1031,6 +1062,17 @@ class Copy(private val lang: String) {
         const val ProfileNoPeople = "profile.no_people"
         const val InboxTitle = "inbox.title"
         const val InboxBody = "inbox.body"
+        const val InboxSearchUser = "inbox.search_user"
+        const val InboxTeam = "inbox.team"
+        const val InboxNewFollow = "inbox.new_follow"
+        const val InboxEventCenter = "inbox.event_center"
+        const val InboxPartyMember = "inbox.party_member"
+        const val InboxPartyActive = "inbox.party_active"
+        const val InboxSystemMessage = "inbox.system_message"
+        const val InboxNoneChats = "inbox.none_chats"
+        const val InboxNoneChatsSub = "inbox.none_chats_sub"
+        const val InboxNoneFriends = "inbox.none_friends"
+        const val InboxNoneFriendsSub = "inbox.none_friends_sub"
         const val ProfileCopy = "profile.copy"
         const val ProfileVerified = "profile.verified"
         const val ProfileFollowing = "profile.following"
@@ -1039,6 +1081,10 @@ class Copy(private val lang: String) {
         const val ProfileFans = "profile.fans"
         const val ProfileFriends = "profile.friends"
         const val ProfileCheckNow = "profile.check_now"
+        const val ProfileActivate = "profile.activate"
+        const val ProfileVipSub = "profile.vip_sub"
+        const val ProfileRecharge = "profile.recharge"
+        const val ProfileInviteBanner = "profile.invite_banner"
         const val ProfileIncome = "profile.income"
         const val ProfileUserLevel = "profile.user_level"
         const val ProfileMedal = "profile.medal"
@@ -1925,6 +1971,11 @@ private fun enA() = mapOf(
     Copy.TabCreate to "Create",
     Copy.TabInbox to "Inbox",
     Copy.TabProfile to "Profile",
+    Copy.TabLive to "Live",
+    Copy.TabPartyNav to "Party",
+    Copy.TabMoments to "Moments",
+    Copy.TabMessage to "Message",
+    Copy.TabMe to "Me",
     Copy.HomeForYou to "For You",
     Copy.HomeFollowing to "Following",
     Copy.HomeLive to "Live",
@@ -1954,12 +2005,18 @@ private fun enA() = mapOf(
     Copy.HomeSearchYouMayLike to "You may like",
     Copy.HomeSearchRefresh to "Refresh",
     Copy.LiveExplore to "Explore",
+    Copy.LiveNearby to "Nearby",
+    Copy.LiveBrowse to "Browse",
+    Copy.LiveGoNow to "Go Live Now",
+    Copy.LiveWelcomeLead to "Welcome to",
+    Copy.LiveWelcomeTag to "Connect · Chat · Enjoy",
     Copy.LivePkBattle to "PK Battle",
     Copy.LiveAudioTab to "Audio",
     Copy.LiveAll to "All",
     Copy.LiveVideoPill to "Video",
     Copy.LiveAudioPill to "Audio",
-    Copy.LiveSearchCountry to "Search country…",
+    Copy.LiveSearchCountry to "Enter country name",
+    Copy.LiveCountryHot to "HOT",
     Copy.LiveNoCountries to "No countries found",
     Copy.LiveEvent to "LIVE EVENT",
     Copy.LiveFeatured to "🔥 Top Featured Streams",
@@ -2048,10 +2105,15 @@ private fun enA() = mapOf(
     Copy.LiveNoneRecentSub to "Rooms you joined show up here.",
     Copy.LivePopular to "Popular",
     Copy.LiveParty to "Party",
+    Copy.PartyNone to "No party rooms active right now",
+    Copy.PartyNoneSub to "Start a Party room and invite friends to chat on stage.",
+    Copy.PartyStart to "Start a Party",
+    Copy.PartyFab to "PARTY",
+    Copy.PartyEventChip to "Event",
     Copy.LivePk to "PK",
     Copy.LiveTopBadge to "TOP {n}",
-    Copy.LiveNoneMy to "Nobody you follow is live",
-    Copy.LiveNoneMySub to "Follow creators and their lives show up here.",
+    Copy.LiveNoneMy to "No followed hosts are live right now",
+    Copy.LiveNoneMySub to "Start your own HD live stream or switch back to Popular.",
     Copy.LiveEntranceJoined to "{name} joined",
     Copy.LiveSendGift to "Send Gift",
     Copy.LiveGiftsTitle to "Gifts",
@@ -2794,6 +2856,8 @@ private fun enA() = mapOf(
     Copy.Create60s to "60s",
     Copy.Create15s to "15s",
     Copy.CreateCover to "Cover image",
+    Copy.CreateCoverChip to "Cover",
+    Copy.CreateFansClub to "Fans Club",
     Copy.CreateCoverHint to "Select and preview a cover",
     Copy.CreateLivePreview to "Camera & beauty",
     Copy.CreateLiveCamAsk to "Tap to allow camera access",
@@ -2870,6 +2934,19 @@ private fun enA() = mapOf(
     Copy.CreateArrangeHint to "{n} seats · tap a seat to claim host · drag to reorder",
     Copy.CreateStartAudioRoom to "Start Audio Room",
     Copy.CreateLiveChatHint to "Say something…",
+    Copy.LiveRulesTitle to "Please abide by the rules of the public livestream room",
+    Copy.LiveRules1Title to "Pornographic behaviour is strictly prohibited",
+    Copy.LiveRules1Body to "Any pornographic or vulgar content is strictly prohibited in the livestream room",
+    Copy.LiveRules2Title to "Minors livestreaming is strictly prohibited",
+    Copy.LiveRules2Body to "Minors livestreaming is prohibited in the livestream room, and sexual abuse and sexual exploitation of minors is strictly prohibited",
+    Copy.LiveRules3Title to "Disclosure of personal privacy is strictly prohibited",
+    Copy.LiveRules3Body to "It is strictly forbidden to leak your own or other people's privacy in the livestream room.",
+    Copy.LiveRules4Title to "Acts of terrorism are strictly prohibited",
+    Copy.LiveRules4Body to "Any discussion of violence and terrorist activities is strictly prohibited in the livestream room",
+    Copy.LiveRules5Title to "Insults, provocations and confrontations are strictly prohibited",
+    Copy.LiveRules5Body to "Any verbal abuse, harassment, or hostile provocation is strictly prohibited in the livestream room",
+    Copy.LiveRulesCheck to "I have read and agreed to Livestreamer Agreement and Livestreamer Code of Conduct",
+    Copy.LiveRulesBtn to "I have known and agreed",
     Copy.CreateGalleryAll to "All",
     Copy.CreateGalleryVideos to "Videos",
     Copy.CreateGalleryPhotos to "Photos",
@@ -2888,6 +2965,17 @@ private fun enA() = mapOf(
     Copy.ProfileNoPeople to "No one here yet",
     Copy.InboxTitle to "Inbox",
     Copy.InboxBody to "Chats, notifications, and activity arrive next.",
+    Copy.InboxSearchUser to "Please enter user's name",
+    Copy.InboxTeam to "{name} Team",
+    Copy.InboxNewFollow to "New Follow",
+    Copy.InboxEventCenter to "Event Center",
+    Copy.InboxPartyMember to "My Party Membership",
+    Copy.InboxPartyActive to "Active: {n}",
+    Copy.InboxSystemMessage to "System message",
+    Copy.InboxNoneChats to "No conversations yet",
+    Copy.InboxNoneChatsSub to "Search any user by name or ID above to start a real-time chat.",
+    Copy.InboxNoneFriends to "No Friend Messages Yet",
+    Copy.InboxNoneFriendsSub to "Messages from mutual friends in your Friends list will appear here.",
     Copy.ProfileCopy to "Copy",
     Copy.ProfileVerified to "Face verification",
     Copy.ProfileFollowing to "Following",
@@ -2896,6 +2984,10 @@ private fun enA() = mapOf(
     Copy.ProfileFans to "Fans",
     Copy.ProfileFriends to "Friends",
     Copy.ProfileCheckNow to "Check now",
+    Copy.ProfileActivate to "Activate",
+    Copy.ProfileVipSub to "Become and enjoy exclusive privileges",
+    Copy.ProfileRecharge to "Recharge",
+    Copy.ProfileInviteBanner to "Earn coins by inviting new users",
     Copy.ProfileIncome to "Income",
     Copy.ProfileUserLevel to "User Level",
     Copy.ProfileMedal to "Medal",
@@ -2915,7 +3007,7 @@ private fun enA() = mapOf(
     Copy.ProfileWhatsOnMind to "What's on your mind?",
     Copy.ProfileStatusTitle to "Status",
     Copy.ProfileCopied to "Copied to clipboard",
-    Copy.ProfileUserId to "ID {n}",
+    Copy.ProfileUserId to "ID: {n}",
     Copy.ProfileUsernameLocked to "Username can be changed once every {n} days",
     Copy.ProfileUsernameAgainIn to "You can change your username again in {n} days",
     Copy.ProfileUsernameAvailable to "@{u} is available",

@@ -47,6 +47,19 @@ object CreateIco {
         Modifier.size(size),
     )
 
+    /** Circular flip arrows on the video go-live chrome. */
+    @Composable
+    fun Flip(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.D("M19.8 8.4C18.2 5.6 15.2 4 12 4C8.2 4 5 6.6 4.2 10.2", stroke(tint, 1.8f)),
+            VShape.D("M19.8 8.4L16.4 9.2M19.8 8.4L19.2 5", stroke(tint, 1.8f)),
+            VShape.D("M4.2 15.6C5.8 18.4 8.8 20 12 20C15.8 20 19 17.4 19.8 13.8", stroke(tint, 1.8f)),
+            VShape.D("M4.2 15.6L7.6 14.8M4.2 15.6L4.8 19", stroke(tint, 1.8f)),
+        ),
+        24f,
+        Modifier.size(size),
+    )
+
     @Composable
     fun Flash(tint: Color, size: Dp = rdp(28), off: Boolean = false) = VectorCanvas(
         buildList {
@@ -187,6 +200,65 @@ object CreateIco {
     fun Chevron(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         listOf(VShape.D("M11 4L5 10l6 6", stroke(tint, 2f))),
         16f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Dots(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.Circle(4.5f, 12f, 1.7f, fill(tint)),
+            VShape.Circle(12f, 12f, 1.7f, fill(tint)),
+            VShape.Circle(19.5f, 12f, 1.7f, fill(tint)),
+        ),
+        24f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun NodesShare(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.Circle(6.2f, 12f, 2.3f, stroke(tint, 1.7f)),
+            VShape.Circle(17.4f, 5.6f, 2.3f, stroke(tint, 1.7f)),
+            VShape.Circle(17.4f, 18.4f, 2.3f, stroke(tint, 1.7f)),
+            VShape.Line(8.2f, 10.6f, 15.2f, 6.8f, stroke(tint, 1.5f)),
+            VShape.Line(8.2f, 13.4f, 15.2f, 17.2f, stroke(tint, 1.5f)),
+        ),
+        24f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Heart(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.D(
+                "M12 20.2C6.4 15.6 3.8 12.9 3.8 9.4C3.8 6.9 5.7 5.1 8.1 5.1C9.6 5.1 11 5.9 12 7.3C13 5.9 14.4 5.1 15.9 5.1C18.3 5.1 20.2 6.9 20.2 9.4C20.2 12.9 17.6 15.6 12 20.2Z",
+                stroke(tint, 1.7f),
+            ),
+        ),
+        24f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Wand(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.D("M13 2.8L14.7 10.4 22.2 12 14.7 13.6 13 21.2 11.3 13.6 3.8 12 11.3 10.4Z", fill(tint)),
+            VShape.D("M6.2 3.2L7 6.6 10.4 7.4 7 8.2 6.2 11.6 5.4 8.2 2 7.4 5.4 6.6Z", fill(tint)),
+            VShape.D("M19.2 15.6L19.9 18 22.3 18.7 19.9 19.4 19.2 21.8 18.5 19.4 16.1 18.7 18.5 18Z", fill(tint)),
+        ),
+        24f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun CoverGlyph(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.Box(2.4f, 6.6f, 14.6f, 11.2f, 2.2f, stroke(tint, 1.6f)),
+            VShape.Circle(7.2f, 10.6f, 1.5f, fill(tint)),
+            VShape.D("M4.2 16.8L8 12.8 10.4 15 13.6 11.2 16.8 16.8", stroke(tint, 1.5f)),
+            VShape.D("M18.4 4.6v5.4M15.7 7.3h5.4", stroke(tint, 1.8f)),
+        ),
+        24f,
         Modifier.size(size),
     )
 

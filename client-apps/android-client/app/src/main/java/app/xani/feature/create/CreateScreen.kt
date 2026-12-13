@@ -143,8 +143,8 @@ fun CreateScreen(
         mutableStateOf(
             when {
                 stickyResume && canGoLive -> CreateLane.Live
-                showPostLane -> CreateLane.Post
                 canGoLive -> CreateLane.Live
+                showPostLane -> CreateLane.Post
                 else -> CreateLane.Post
             },
         )
@@ -188,7 +188,7 @@ fun CreateScreen(
     }
 
     BackHandler(enabled = active && !closing) {
-        if (lane == CreateLane.Live && showPostLane) lane = CreateLane.Post else dismiss()
+        dismiss()
     }
 
     Box(
@@ -203,7 +203,7 @@ fun CreateScreen(
             CreateLiveFlow(
                 copy = copy,
                 active = active && !closing,
-                onPost = { if (showPostLane) lane = CreateLane.Post else dismiss() },
+                onPost = { dismiss() },
                 onMinimize = onMinimize,
             )
         } else {

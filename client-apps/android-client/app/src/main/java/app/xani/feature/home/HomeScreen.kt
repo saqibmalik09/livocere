@@ -83,6 +83,9 @@ fun HomeScreen(
     onImmersive: (Boolean) -> Unit = {},
     /** Host minimized their own broadcast: the shell returns to that room. */
     onRestoreHost: () -> Unit = {},
+    /** Bottom Party tab: audio rooms only. */
+    audioOnly: Boolean = false,
+    onGoLive: () -> Unit = {},
 ) {
     val reduceMotion = rememberReduceMotion()
     val context = LocalContext.current
@@ -294,7 +297,7 @@ fun HomeScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(if (showDirectory) Color.White else Color.Black),
     ) {
         when {
             showDirectory -> {
@@ -308,6 +311,8 @@ fun HomeScreen(
                     onSearch = { overlay = HomeOverlay.Search },
                     homeCountryIso = homeCountryIso,
                     onRestoreHost = onRestoreHost,
+                    audioOnly = audioOnly,
+                    onGoLive = onGoLive,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

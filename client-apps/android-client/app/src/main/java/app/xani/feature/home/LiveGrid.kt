@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,11 +24,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -49,7 +46,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.EaseOut
@@ -72,14 +69,14 @@ import app.xani.feature.profile.ProfileStore
 import app.xani.core.net.BannerData
 import app.xani.core.net.LeaderboardRowData
 import app.xani.core.net.MediaConfig
-import app.xani.core.net.Xani
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
+import app.xani.ui.brand.LocalBrand
+import app.xani.ui.components.XaniMark
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
-import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
@@ -87,6 +84,7 @@ import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.fill
 import app.xani.ui.vector.stroke
 import app.xani.ui.components.SearchIcon
+import androidx.compose.ui.draw.shadow
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -121,11 +119,16 @@ internal fun LiveBrowsePane(
     homeCountryIso: String = "",
     /** This device is hosting: return to the room that is still composed. */
     onRestoreHost: () -> Unit = {},
+    audioOnly: Boolean = false,
+    onGoLive: () -> Unit = {},
 ) {
     val bottom = LocalFeedBottomReserve.current
-    var category by remember { mutableStateOf(LiveCategory.Popular) }
-    val popular = category == LiveCategory.Popular
-    val party = category == LiveCategory.Party
+    var category by remember { mutableStateOf(if (audioOnly) LiveCategory.Party else LiveCategory.My) }
+    LaunchedEffect(audioOnly) {
+        category = if (audioOnly) LiveCategory.Party else if (category == LiveCategory.Party) LiveCategory.My else category
+    }
+    var partyLane by remember { mutableStateOf(PartyLane.Popular) }
+    val party = audioOnly || category == LiveCategory.Party
     var bannerIdx by remember { mutableIntStateOf(0) }
     val banners by BannerStore.items.collectAsState()
     val homeIso = remember(homeCountryIso) {
@@ -135,7 +138,6 @@ internal fun LiveBrowsePane(
     // homeIso still orders the chip row; picking a country stays session-local.
     var country by remember { mutableStateOf("ALL") }
     var countryOpen by remember { mutableStateOf(false) }
-    var countryQuery by remember { mutableStateOf("") }
     val relations by FollowStore.relations.collectAsState()
     val recentRooms by LiveJoinHistory.rooms.collectAsState()
     var myList by remember { mutableStateOf(MyList.Follow) }
@@ -152,45 +154,49 @@ internal fun LiveBrowsePane(
     }
     // live_browse auto-advance — 3.2s loop; images already cached / prefetching.
     // Only while Popular or Party is showing. My, Live, and PK do not keep the timer.
-    val showBanners = (popular || party) && banners.isNotEmpty()
+    val showBanners = true
     LaunchedEffect(showBanners, banners.size) {
-        if (!showBanners) return@LaunchedEffect
+        if (!showBanners || banners.isEmpty()) return@LaunchedEffect
         if (bannerIdx >= banners.size) bannerIdx = 0
         while (true) {
             delay(3200)
             bannerIdx = (bannerIdx + 1) % banners.size
         }
     }
-    // Top gift senders for the ranking tile. One read per time this pane is
-    // shown — not on recomposition. A failure leaves the holes empty.
-    var topSenders by remember { mutableStateOf<List<LeaderboardRowData>>(emptyList()) }
-    LaunchedEffect(Unit) {
-        val board = Xani.leaderboard.board("senders", "daily").value ?: return@LaunchedEffect
-        topSenders = board.items.take(3)
-    }
-
-    val filtered = remember(tiles, category, country, relations, myList, recentRooms) {
+    val filtered = remember(tiles, category, country, relations, myList, recentRooms, homeIso, audioOnly, partyLane) {
         if (category == LiveCategory.My && myList == MyList.Recent) {
             val liveByRoom = tiles.associateBy { it.roomId }
             recentRooms.map { saved -> liveByRoom[saved.roomId] ?: saved }
         } else {
-            val matched = tiles.filter { t ->
-                (country == "ALL" || t.country.equals(country, ignoreCase = true)) &&
-                    when (category) {
-                        LiveCategory.My -> relations[t.hostId]?.following == true
-                        // Popular: video live + audio party together.
-                        LiveCategory.Popular ->
-                            t.kind == LiveKind.Video || t.kind == LiveKind.Audio
-                        // Live / Explore: video rooms only. Audio stays on Party
-                        // (and also under Popular, sorted below video).
-                        LiveCategory.Live, LiveCategory.Explore ->
-                            t.kind == LiveKind.Video
-                        LiveCategory.Party, LiveCategory.Audio -> t.kind == LiveKind.Audio
-                        LiveCategory.Pk -> t.pk
-                        else -> t.kind == LiveKind.Video
-                    }
+            val nearby = category == LiveCategory.Live && homeIso.isNotEmpty()
+            val selectedCodes = if (country == "ALL") emptySet() else {
+                country.split(',').map { it.trim().uppercase(Locale.US) }.filter { it.length == 2 }.toSet()
             }
-            // Popular: live (video) block first, audio party block under it.
+            val matched = tiles.filter { t ->
+                val countryOk = when {
+                    nearby -> t.country.equals(homeIso, ignoreCase = true)
+                    selectedCodes.isEmpty() -> true
+                    else -> t.country.uppercase(Locale.US) in selectedCodes
+                }
+                val kindOk = when (category) {
+                    LiveCategory.My ->
+                        relations[t.hostId]?.following == true &&
+                            (!audioOnly || t.kind == LiveKind.Audio)
+                    LiveCategory.Popular ->
+                        t.kind == LiveKind.Video || t.kind == LiveKind.Audio
+                    LiveCategory.Live, LiveCategory.Explore ->
+                        t.kind == LiveKind.Video
+                    LiveCategory.Party, LiveCategory.Audio -> t.kind == LiveKind.Audio
+                    LiveCategory.Pk -> t.pk
+                    else -> t.kind == LiveKind.Video
+                }
+                val laneOk = if (!audioOnly) true else when (partyLane) {
+                    PartyLane.Popular -> true
+                    PartyLane.Pk -> t.pk
+                    PartyLane.Event -> t.category.contains("event", ignoreCase = true)
+                }
+                countryOk && kindOk && laneOk
+            }
             if (category == LiveCategory.Popular) {
                 matched.sortedBy { if (it.kind == LiveKind.Video) 0 else 1 }
             } else {
@@ -204,18 +210,16 @@ internal fun LiveBrowsePane(
         buildMap { top.forEachIndexed { i, t -> put(t.id, i + 1) } }
     }
 
-    Box(modifier.fillMaxSize().background(Color(0xFF07070F))) {
+    Box(modifier.fillMaxSize().background(Color.White)) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(rdp(248))
+                .height(rdp(220))
                 .background(
                     Brush.verticalGradient(
-                        0.00f to Color(0xE8C2410C),
-                        0.14f to Color(0xCCEA580C),
-                        0.38f to Color(0x889A3412),
-                        0.62f to Color(0x447C2D12),
-                        1.00f to Color.Transparent,
+                        0.00f to Color(0xFFFFEAF4),
+                        0.45f to Color(0xFFFFF6FB),
+                        1.00f to Color.White,
                     ),
                 ),
         )
@@ -223,19 +227,29 @@ internal fun LiveBrowsePane(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = rdp(4), end = rdp(8)),
+                    .padding(start = rdp(8), end = rdp(8), top = rdp(4)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                ) {
-                    CategoryTab(copy.t(Copy.LiveMy), category == LiveCategory.My) { category = LiveCategory.My }
-                    CategoryTab(copy.t(Copy.LivePopular), category == LiveCategory.Popular) { category = LiveCategory.Popular }
-                    CategoryTab(copy.t(Copy.HomeLive), category == LiveCategory.Live) { category = LiveCategory.Live }
-                    CategoryTab(copy.t(Copy.LiveParty), category == LiveCategory.Party) { category = LiveCategory.Party }
-                    CategoryTab(copy.t(Copy.LivePk), category == LiveCategory.Pk) { category = LiveCategory.Pk }
+                if (!audioOnly) {
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FollowTab(copy.t(Copy.LiveFollow), category == LiveCategory.My) { category = LiveCategory.My; myList = MyList.Follow }
+                        FollowTab(copy.t(Copy.LiveExplore), category == LiveCategory.Popular) { category = LiveCategory.Popular }
+                        FollowTab(copy.t(Copy.LiveNearby), category == LiveCategory.Live) { category = LiveCategory.Live }
+                        FollowTab(copy.t(Copy.LiveBrowse), category == LiveCategory.Explore) { category = LiveCategory.Explore }
+                    }
+                } else {
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FollowTab(copy.t(Copy.TabMe), category == LiveCategory.My) { category = LiveCategory.My }
+                        FollowTab(copy.t(Copy.LiveParty), category == LiveCategory.Party) { category = LiveCategory.Party }
+                    }
                 }
                 Box(
                     Modifier
@@ -243,7 +257,20 @@ internal fun LiveBrowsePane(
                         .pressable(onClick = onSearch),
                     contentAlignment = Alignment.Center,
                 ) {
-                    SearchIcon(size = rdp(18), tint = Color.White)
+                    SearchIcon(size = rdp(20), tint = Color(0xFF1A1A1A))
+                }
+                Box(
+                    Modifier
+                        .size(rdp(36))
+                        .pressable(onClick = onRanking),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.home_trophy),
+                        contentDescription = copy.t(Copy.LiveRanking),
+                        modifier = Modifier.size(rdp(30)),
+                        contentScale = ContentScale.Fit,
+                    )
                 }
             }
 
@@ -262,124 +289,114 @@ internal fun LiveBrowsePane(
                 if (showBanners) {
                     item(span = { GridItemSpan(2) }, key = "banner") {
                         Box(Modifier.padding(top = rdp(10))) {
-                            BannerCarousel(
-                                banners,
-                                bannerIdx,
-                                onDot = { bannerIdx = it },
-                                height = rdp(150),
-                            )
+                            if (banners.isNotEmpty()) {
+                                BannerCarousel(
+                                    banners,
+                                    bannerIdx,
+                                    onDot = { bannerIdx = it },
+                                    height = rdp(92),
+                                )
+                            } else {
+                                WelcomeBrandBanner(copy)
+                            }
                         }
                     }
                 }
-                if (popular || party) {
-                    item(span = { GridItemSpan(2) }, key = "extras") {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = if (banners.isNotEmpty()) rdp(0) else rdp(10), bottom = rdp(4)),
-                            horizontalArrangement = Arrangement.spacedBy(rdp(10)),
-                        ) {
-                            RankingTile(
-                                modifier = Modifier.weight(1f),
-                                senders = topSenders,
-                                onClick = onRanking,
+                item(span = { GridItemSpan(2) }, key = "countries") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = rdp(8), bottom = rdp(4)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                    ) {
+                        if (audioOnly) {
+                            PartyFilterChip(
+                                label = copy.t(Copy.LivePopular),
+                                on = partyLane == PartyLane.Popular,
+                                tint = Color(0xFFB44CFF),
+                                onClick = { partyLane = PartyLane.Popular; country = "ALL" },
                             )
-                            MallTile(
-                                modifier = Modifier.weight(1f),
-                                onClick = onMall,
-                            )
-                        }
-                    }
-                }
-                if (category == LiveCategory.My) {
-                    item(span = { GridItemSpan(2) }, key = "my-banner") {
-                        MySectionBanner(
-                            onOpen = onOpen,
-                            onRestoreHost = onRestoreHost,
-                            modifier = Modifier.padding(top = rdp(6)),
-                        )
-                    }
-                    item(span = { GridItemSpan(2) }, key = "my-pills") {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = rdp(6), bottom = rdp(2)),
-                            horizontalArrangement = Arrangement.spacedBy(rdp(8)),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            MyListPill(
-                                label = copy.t(Copy.LiveRecent),
-                                on = myList == MyList.Recent,
-                                onClick = { myList = MyList.Recent },
-                            )
-                            MyListPill(
-                                label = copy.t(Copy.LiveFollow),
-                                on = myList == MyList.Follow,
-                                onClick = { myList = MyList.Follow },
-                            )
-                        }
-                    }
-                }
-                if (category != LiveCategory.My) {
-                    item(span = { GridItemSpan(2) }, key = "countries") {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(top = rdp(4), bottom = rdp(6)),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(rdp(8)),
-                        ) {
-                            CountryChip(
-                                flag = "🔥",
-                                label = copy.t(Copy.LiveRecommend),
+                            PartyFilterChip(
+                                label = copy.t(Copy.LivePkBattle),
+                                on = partyLane == PartyLane.Pk,
+                                tint = Color(0xFFFF5AAA),
+                                onClick = { partyLane = PartyLane.Pk },
+                            ) {
+                                VectorCanvas(
+                                    shapes = listOf(
+                                        VShape.D("M4 16L12 4M8 16L16 4", stroke(Color(0xFFFF5AAA), 1.6f)),
+                                    ),
+                                    viewport = 20f,
+                                    modifier = Modifier.size(rdp(12)),
+                                )
+                            }
+                            PartyFilterChip(
+                                label = copy.t(Copy.PartyEventChip),
+                                on = partyLane == PartyLane.Event,
+                                tint = Color(0xFFFF5AAA),
+                                onClick = { partyLane = PartyLane.Event },
+                            ) {
+                                VectorCanvas(
+                                    shapes = listOf(
+                                        VShape.D("M4 3v14", stroke(Color(0xFFFF5AAA), 1.6f)),
+                                        VShape.D("M5 3.4h10L12 7.4l3 4H5z", fill(Color(0xFFFF5AAA))),
+                                    ),
+                                    viewport = 20f,
+                                    modifier = Modifier.size(rdp(12)),
+                                )
+                            }
+                            val home = chipCountries.firstOrNull { it.code.equals(homeIso, ignoreCase = true) }
+                            if (home != null) {
+                                Box(
+                                    Modifier
+                                        .size(rdp(34))
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .border(1.dp, if (country == home.code) Color(0xFFB44CFF) else Color(0xFFE6E6EE), CircleShape)
+                                        .pressable(onClick = { country = home.code }),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    XaniText(home.flag, Type.Label, fontSizeOverride = 16f)
+                                }
+                            }
+                        } else {
+                            PopularChip(
+                                label = copy.t(Copy.LivePopular),
                                 on = country == "ALL",
                                 onClick = { country = "ALL" },
                             )
-                            chipCountries.forEach { c ->
-                                CountryChip(
-                                    flag = c.flag,
-                                    label = c.label,
-                                    on = country.equals(c.code, ignoreCase = true),
-                                    onClick = { country = c.code },
+                            chipCountries.chunked(4).forEach { group ->
+                                val codes = group.joinToString(",") { it.code }
+                                val selected = country.split(',').map { it.trim().uppercase(Locale.US) }.toSet()
+                                val groupCodes = group.map { it.code.uppercase(Locale.US) }.toSet()
+                                FlagGroupChip(
+                                    flags = group.map { it.flag },
+                                    on = country != "ALL" && (selected == groupCodes || (selected.size == 1 && selected.first() in groupCodes)),
+                                    onClick = { country = codes },
                                 )
                             }
-                            Row(
-                                Modifier
-                                    .clip(RoundedCornerShape(rdp(20)))
-                                    .background(
-                                        if (country != "ALL" && chipCountries.none { it.code.equals(country, ignoreCase = true) }) {
-                                            Color(0x33F5C14A)
-                                        } else {
-                                            Color.White.copy(alpha = 0.07f)
-                                        },
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (country != "ALL" && chipCountries.none { it.code.equals(country, ignoreCase = true) }) {
-                                            Color(0x99F5C14A)
-                                        } else {
-                                            Color.White.copy(alpha = 0.12f)
-                                        },
-                                        RoundedCornerShape(rdp(20)),
-                                    )
-                                    .pressable(onClick = { countryOpen = !countryOpen })
-                                    .padding(horizontal = rdp(10), vertical = rdp(6)),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(rdp(4)),
-                            ) {
-                                val rot by animateFloatAsState(if (countryOpen) 180f else 0f, tween(200), label = "chev")
-                                Box(Modifier.graphicsLayer { rotationZ = rot }) {
-                                    VectorCanvas(
-                                        shapes = listOf(VShape.D("M2 4L5 7L8 4", stroke(Color.White.copy(alpha = 0.7f), 1.4f))),
-                                        viewport = 10f,
-                                        modifier = Modifier.size(rdp(10)),
-                                    )
-                                }
-                            }
+                        }
+                        Box(
+                            Modifier
+                                .size(rdp(34))
+                                .clip(CircleShape)
+                                .background(Color(0xFFF4F4F8))
+                                .pressable(onClick = { countryOpen = !countryOpen }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            VectorCanvas(
+                                shapes = listOf(
+                                    VShape.D("M4 5h12l-4.4 6.2V17l-3.2-1.6v-4.2z", stroke(Color(0xFF6B6B7A), 1.5f)),
+                                ),
+                                viewport = 20f,
+                                modifier = Modifier.size(rdp(16)),
+                            )
                         }
                     }
-                    item(span = { GridItemSpan(2) }, key = "header") {
+                }
+                if (category != LiveCategory.My && !audioOnly) item(span = { GridItemSpan(2) }, key = "header") {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -389,25 +406,25 @@ internal fun LiveBrowsePane(
                             XaniText(
                                 when (category) {
                                     LiveCategory.Popular, LiveCategory.Explore -> copy.t(Copy.LiveTrendingNow)
-                                    LiveCategory.My -> copy.t(Copy.LiveMy)
+                                    LiveCategory.My -> copy.t(Copy.LiveFollow)
                                     LiveCategory.Party, LiveCategory.Audio -> copy.t(Copy.LiveParty)
                                     LiveCategory.Pk -> copy.t(Copy.LivePkBattles)
+                                    LiveCategory.Live -> copy.t(Copy.LiveNearby)
                                     else -> copy.t(Copy.LiveNow)
                                 },
                                 Type.LabelBold,
-                                color = Color.White,
+                                color = Color(0xFF1A1A1A),
                                 fontSizeOverride = 15f,
                             )
                             Spacer(Modifier.weight(1f))
                             XaniText(
                                 copy.t(Copy.LiveCount, "n" to "${filtered.size}"),
                                 Type.LabelBold,
-                                color = Color(0xFF8B5CF6),
+                                color = Color(0xFF7C3AED),
                                 fontSizeOverride = 12f,
                             )
                         }
                     }
-                }
                 items(
                     filtered,
                     key = { it.id },
@@ -436,167 +453,304 @@ internal fun LiveBrowsePane(
                 }
                 if (filtered.isEmpty() && loaded) {
                     item(span = { GridItemSpan(2) }, key = "empty") {
-                        if (category == LiveCategory.My) {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = rdp(36), bottom = rdp(24)),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Image(
-                                    painter = painterResource(R.drawable.my_empty),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(rdp(120)),
-                                )
-                                XaniText(
-                                    copy.t(Copy.LiveNoneRecent),
-                                    Type.LabelBold,
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSizeOverride = 15f,
-                                    modifier = Modifier.padding(top = rdp(8)),
-                                )
-                            }
-                        } else {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = rdp(48), bottom = rdp(24)),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(rdp(64))
-                                        .clip(CircleShape)
-                                        .background(Color(0x1F8B5CF6))
-                                        .border(1.dp, Color(0x408B5CF6), CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(Modifier.size(rdp(10)).clip(CircleShape).background(Color(0xFFEC4899)))
-                                }
-                                XaniText(
-                                    copy.t(Copy.LiveNoneLive),
-                                    Type.LabelBold,
-                                    color = Color.White,
-                                    fontSizeOverride = 15f,
-                                    modifier = Modifier.padding(top = rdp(14)),
-                                )
-                                XaniText(
-                                    copy.t(Copy.LiveNoneLiveSub),
-                                    Type.Caption,
-                                    color = Color.White.copy(alpha = 0.5f),
-                                    fontSizeOverride = 12f,
-                                    modifier = Modifier.padding(top = rdp(4)),
-                                )
-                            }
+                        when {
+                            audioOnly -> FollowEmptyCard(
+                                copy = copy,
+                                onGoLive = onGoLive,
+                                title = copy.t(Copy.PartyNone),
+                                sub = copy.t(Copy.PartyNoneSub),
+                                showGoLive = true,
+                                party = true,
+                            )
+                            category == LiveCategory.My -> FollowEmptyCard(copy = copy, onGoLive = onGoLive)
+                            else -> FollowEmptyCard(
+                                copy = copy,
+                                onGoLive = onGoLive,
+                                title = copy.t(Copy.LiveNoneLive),
+                                sub = copy.t(Copy.LiveNoneLiveSub),
+                                showGoLive = false,
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Country dropdown — overlay
         if (countryOpen) {
+            CountryFilterSheet(
+                copy = copy,
+                selected = country,
+                onSelect = { country = it; countryOpen = false },
+                onClose = { countryOpen = false },
+            )
+        }
+    }
+}
+
+private enum class PartyLane { Popular, Pk, Event }
+
+private val TabInk = Color(0xFF1A1A1A)
+private val TabMute = Color(0xFFB0B0BE)
+private val TabUnderline = Color(0xFFB44CFF)
+
+@Composable
+private fun FollowTab(label: String, on: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .pressable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = rdp(10), vertical = rdp(6)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        XaniText(
+            label,
+            Type.LabelBold,
+            color = if (on) TabInk else TabMute,
+            fontSizeOverride = if (on) 22f else 16f,
+        )
+        Box(
+            Modifier
+                .padding(top = rdp(4))
+                .width(rdp(if (on) 22 else 0))
+                .height(rdp(3))
+                .clip(RoundedCornerShape(rdp(2)))
+                .background(if (on) TabUnderline else Color.Transparent),
+        )
+    }
+}
+
+@Composable
+private fun PartyFilterChip(
+    label: String,
+    on: Boolean,
+    tint: Color,
+    onClick: () -> Unit,
+    icon: @Composable (() -> Unit)? = null,
+) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(rdp(20)))
+            .background(if (on) Color(0xFFF3E8FF) else Color.White)
+            .border(1.dp, if (on) Color(0xFFB44CFF) else Color(0xFFE6E6EE), RoundedCornerShape(rdp(20)))
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(12), vertical = rdp(7)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(5)),
+    ) {
+        icon?.invoke()
+        XaniText(label, Type.LabelBold, color = if (on) Color(0xFFB44CFF) else tint, fontSizeOverride = 13f)
+    }
+}
+
+@Composable
+private fun PopularChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(rdp(20)))
+            .background(if (on) Color.White else Color(0xFFF4F4F8))
+            .border(1.5.dp, if (on) Color(0xFF7C3AED) else Color(0xFFE6E6EE), RoundedCornerShape(rdp(20)))
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(14), vertical = rdp(7)),
+        contentAlignment = Alignment.Center,
+    ) {
+        XaniText(label, Type.LabelBold, color = if (on) Color(0xFF7C3AED) else Color(0xFF5C5C6A), fontSizeOverride = 13f)
+    }
+}
+
+@Composable
+private fun FlagGroupChip(flags: List<String>, on: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(rdp(20))
+    Row(
+        Modifier
+            .clip(shape)
+            .background(Color(0xFFF3F0F7))
+            .then(if (on) Modifier.border(rdp(1), Color(0xFFB44CFF), shape) else Modifier)
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(10), vertical = rdp(7)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+    ) {
+        flags.take(4).forEach { flag ->
+            XaniText(flag, Type.Label, fontSizeOverride = 16f)
+        }
+    }
+}
+
+@Composable
+private fun FollowEmptyCard(
+    copy: Copy,
+    onGoLive: () -> Unit,
+    title: String = copy.t(Copy.LiveNoneMy),
+    sub: String = copy.t(Copy.LiveNoneMySub),
+    showGoLive: Boolean = true,
+    party: Boolean = false,
+) {
+    val accent = if (party) Color(0xFFFF9A1F) else Color(0xFF7C3AED)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = rdp(8))
+            .shadow(rdp(12), RoundedCornerShape(rdp(22)), clip = false, ambientColor = Color(0x14000000), spotColor = Color(0x1A6D28D9))
+            .clip(RoundedCornerShape(rdp(22)))
+            .background(Color.White)
+            .padding(horizontal = rdp(22), vertical = rdp(36)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (party) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(rdp(4)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(10, 18, 12, 16).forEach { h ->
+                    Box(
+                        Modifier
+                            .width(rdp(5))
+                            .height(rdp(h.toFloat()))
+                            .clip(RoundedCornerShape(rdp(3)))
+                            .background(accent),
+                    )
+                }
+            }
+        } else {
+            VectorCanvas(
+                shapes = listOf(
+                    VShape.Box(2f, 8f, 13f, 9f, 2f, stroke(accent, 1.7f)),
+                    VShape.D("M15 10.2l6-3v9.6l-6-3z", fill(accent)),
+                ),
+                viewport = 24f,
+                modifier = Modifier.size(rdp(36)),
+            )
+        }
+        XaniText(
+            title,
+            Type.LabelBold,
+            color = Color(0xFF1A1A1A),
+            fontSizeOverride = 16f,
+            align = TextAlign.Center,
+            modifier = Modifier.padding(top = rdp(16)),
+        )
+        XaniText(
+            sub,
+            Type.Caption,
+            color = Color(0xFF8A8A9A),
+            fontSizeOverride = 13f,
+            align = TextAlign.Center,
+            modifier = Modifier.padding(top = rdp(8), start = rdp(12), end = rdp(12)),
+        )
+        if (showGoLive) {
             Box(
                 Modifier
-                    .fillMaxSize()
-                    .pressable(onClick = { countryOpen = false; countryQuery = "" }),
-            )
-            Column(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = rdp(56), start = rdp(14), end = rdp(14))
-                    .fillMaxWidth()
-                    .heightIn(max = rdp(340))
-                    .clip(RoundedCornerShape(rdp(18)))
-                    .background(Color(0xF7120C23))
-                    .border(1.dp, Color(0x408B5CF6), RoundedCornerShape(rdp(18))),
+                    .padding(top = rdp(20))
+                    .clip(RoundedCornerShape(rdp(24)))
+                    .background(accent)
+                    .pressable(onClick = onGoLive)
+                    .padding(horizontal = rdp(28), vertical = rdp(12)),
+                contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = rdp(16), vertical = rdp(12)),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(rdp(10)),
-                ) {
-                    SearchGlyph(Color.White.copy(alpha = 0.4f), rdp(14))
-                    BasicTextField(
-                        value = countryQuery,
-                        onValueChange = { countryQuery = it.take(30) },
-                        textStyle = Type.Caption.copy(color = Color.White),
-                        cursorBrush = SolidColor(Color(0xFF8B5CF6)),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner ->
-                            Box {
-                                if (countryQuery.isEmpty()) {
-                                    XaniText(
-                                        copy.t(Copy.LiveSearchCountry),
-                                        Type.Caption,
-                                        color = Color.White.copy(alpha = 0.4f),
-                                        fontSizeOverride = 13f,
-                                    )
-                                }
-                                inner()
-                            }
-                        },
+                XaniText(
+                    if (party) copy.t(Copy.PartyStart) else copy.t(Copy.LiveGoNow),
+                    Type.LabelBold,
+                    color = Color.White,
+                    fontSizeOverride = 14f,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeBrandBanner(copy: Copy) {
+    val brand = LocalBrand.current
+    val tag = brand.tagline.trim().ifEmpty { copy.t(Copy.LiveWelcomeTag) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(rdp(92))
+            .clip(RoundedCornerShape(rdp(18)))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(Color(0xFFD8B4FE), Color(0xFFA855F7), Color(0xFF7C3AED)),
+                ),
+            ),
+    ) {
+        XaniText(
+            "♥",
+            Type.Label,
+            color = Color(0xFFFFB4D6),
+            fontSizeOverride = 16f,
+            modifier = Modifier.align(Alignment.TopStart).padding(start = rdp(18), top = rdp(10)),
+        )
+        XaniText(
+            "♥",
+            Type.Label,
+            color = Color(0xFFFF8FBF),
+            fontSizeOverride = 12f,
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = rdp(56), bottom = rdp(10)),
+        )
+        XaniText(
+            "♥",
+            Type.Label,
+            color = Color(0xFFFFC2DC),
+            fontSizeOverride = 14f,
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = rdp(88), top = rdp(8)),
+        )
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(start = rdp(18), end = rdp(14)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    VectorCanvas(
+                        shapes = listOf(
+                            VShape.D("M8 3.2l1.6 3.2 3.4.4-2.5 2.2.7 3.4L8 10.8 4.8 12.4l.7-3.4L3 6.8l3.4-.4z", fill(Color(0xFFFFE082))),
+                        ),
+                        viewport = 16f,
+                        modifier = Modifier.size(rdp(14)).padding(end = rdp(4)),
                     )
-                }
-                Box(Modifier.fillMaxWidth().height(rdp(1)).background(Color.White.copy(alpha = 0.07f)))
-                val list = remember(countryQuery) {
-                    if (countryQuery.isEmpty()) FeedStore.countries
-                    else FeedStore.countries.filter {
-                        it.label.contains(countryQuery, ignoreCase = true) ||
-                            it.code.contains(countryQuery, ignoreCase = true)
-                    }
-                }
-                if (list.isEmpty()) {
                     XaniText(
-                        copy.t(Copy.LiveNoCountries),
-                        Type.Caption,
-                        color = Color.White.copy(alpha = 0.35f),
+                        copy.t(Copy.LiveWelcomeLead),
+                        Type.LabelBold,
+                        color = Color.White,
                         fontSizeOverride = 13f,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = rdp(24)),
-                        align = androidx.compose.ui.text.style.TextAlign.Center,
                     )
-                } else {
-                    LazyColumn {
-                        items(list.size, key = { list[it].code }) { i ->
-                            val c = list[i]
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .pressable(onClick = {
-                                        country = c.code
-                                        countryOpen = false
-                                        countryQuery = ""
-                                    })
-                                    .padding(horizontal = rdp(18), vertical = rdp(11)),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(rdp(12)),
-                            ) {
-                                XaniText(c.flag, Type.Label, fontSizeOverride = 20f)
-                                XaniText(
-                                    c.label,
-                                    if (country == c.code) Type.LabelBold else Type.Caption,
-                                    color = if (country == c.code) Color.White else Color.White.copy(alpha = 0.72f),
-                                    fontSizeOverride = 14f,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (country == c.code) {
-                                    VectorCanvas(
-                                        shapes = listOf(VShape.D("M2 7L5.5 10.5L12 4", stroke(Color(0xFF8B5CF6), 2f))),
-                                        viewport = 14f,
-                                        modifier = Modifier.size(rdp(14)),
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
+                XaniText(
+                    brand.name,
+                    Type.LabelBold,
+                    color = Color.White,
+                    fontSizeOverride = 26f,
+                    maxLines = 1,
+                )
+                if (tag.isNotEmpty()) {
+                    XaniText(
+                        tag,
+                        Type.Caption,
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSizeOverride = 11f,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .size(rdp(64))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(Color(0xFF6D28D9)),
+                contentAlignment = Alignment.Center,
+            ) {
+                XaniMark(size = rdp(46))
+            }
+        }
+        Row(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = rdp(14), bottom = rdp(8)),
+            horizontalArrangement = Arrangement.spacedBy(rdp(4)),
+        ) {
+            Box(Modifier.size(width = rdp(14), height = rdp(5)).clip(CircleShape).background(Color.White))
+            repeat(3) {
+                Box(Modifier.size(rdp(5)).clip(CircleShape).background(Color.White.copy(alpha = 0.4f)))
             }
         }
     }
@@ -1034,8 +1188,8 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
     Column(
         Modifier
             .clip(RoundedCornerShape(rdp(16)))
-            .background(Color(0xFF110C22))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(rdp(16)))
+            .background(Color.White)
+            .border(1.dp, Color(0xFFEDEDF3), RoundedCornerShape(rdp(16)))
             .pressable(role = Role.Button, pressedScale = 0.97f, onClick = onClick),
     ) {
         Box(
@@ -1210,7 +1364,7 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     XaniText(
                         tile.name,
                         Type.LabelBold,
-                        color = Color.White,
+                        color = Color(0xFF1A1A1A),
                         fontSizeOverride = 11f,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -1218,7 +1372,7 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     XaniText(
                         tile.host,
                         Type.Caption,
-                        color = Color.White.copy(alpha = 0.4f),
+                        color = Color(0xFF8A8A9A),
                         fontSizeOverride = 9f,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -1229,7 +1383,7 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     horizontalArrangement = Arrangement.spacedBy(rdp(2)),
                 ) {
                     XaniText("💎", Type.Caption, fontSizeOverride = 10f)
-                    XaniText(tile.diamonds, Type.LabelBold, color = Color(0xFFC4B5FD), fontSizeOverride = 10f, maxLines = 1)
+                    XaniText(tile.diamonds, Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 10f, maxLines = 1)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = rdp(4))) {
@@ -1238,13 +1392,13 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(rdp(6)))
-                        .background(Color.White.copy(alpha = 0.07f))
+                        .background(Color(0xFFF4F4F8))
                         .padding(horizontal = rdp(7), vertical = rdp(1.5f)),
                 ) {
                     XaniText(
                         tile.category,
                         Type.Caption,
-                        color = Color.White.copy(alpha = 0.5f),
+                        color = Color(0xFF8A8A9A),
                         fontSizeOverride = 9.5f,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -1272,8 +1426,8 @@ private fun LiveRoomRow(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: ()
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(rdp(14)))
-            .background(Color(0xFF110C22))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(rdp(14)))
+            .background(Color.White)
+            .border(1.dp, Color(0xFFEDEDF3), RoundedCornerShape(rdp(14)))
             .pressable(role = Role.Button, pressedScale = 0.97f, onClick = onClick)
             .padding(rdp(10)),
         verticalAlignment = Alignment.CenterVertically,
@@ -1303,7 +1457,7 @@ private fun LiveRoomRow(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: ()
                 XaniText(
                     tile.name,
                     Type.LabelBold,
-                    color = Color.White,
+                    color = Color(0xFF1A1A1A),
                     fontSizeOverride = 13f,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -1352,7 +1506,7 @@ private fun LiveRoomRow(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: ()
             XaniText(
                 tile.category,
                 Type.Caption,
-                color = Color.White.copy(alpha = 0.5f),
+                color = Color(0xFF8A8A9A),
                 fontSizeOverride = 11f,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -1366,26 +1520,26 @@ private fun LiveRoomRow(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: ()
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(rdp(3)),
                 ) {
-                    EyeGlyph(tint = Color.White.copy(alpha = 0.6f))
-                    XaniText(tile.viewers, Type.LabelBold, color = Color.White.copy(alpha = 0.72f), fontSizeOverride = 10f)
+                    EyeGlyph(tint = Color(0xFF8A8A9A))
+                    XaniText(tile.viewers, Type.LabelBold, color = Color(0xFF5C5C6A), fontSizeOverride = 10f)
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(rdp(2)),
                 ) {
                     XaniText("💎", Type.Caption, fontSizeOverride = 10f)
-                    XaniText(tile.diamonds, Type.LabelBold, color = Color(0xFFC4B5FD), fontSizeOverride = 10f, maxLines = 1)
+                    XaniText(tile.diamonds, Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 10f, maxLines = 1)
                 }
                 if (tile.locked || tile.friendsOnly) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(rdp(3)),
                     ) {
-                        LockGlyph(tint = Color.White.copy(alpha = 0.6f))
+                        LockGlyph(tint = Color(0xFF8A8A9A))
                         XaniText(
                             copy.t(if (tile.locked) Copy.LivePrivate else Copy.LiveFriends),
                             Type.LabelBold,
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = Color(0xFF8A8A9A),
                             fontSizeOverride = 9f,
                         )
                     }
@@ -1419,7 +1573,7 @@ private fun browseCountries(tiles: List<LiveTile>, homeIso: String): List<LiveCo
         if (c.length != 2 || !seen.add(c)) return
         out += FeedStore.countries.firstOrNull { it.code == c }
             ?: tiles.firstOrNull { it.country.equals(c, ignoreCase = true) }?.let { LiveCountry(c, it.flag, c) }
-            ?: LiveCountry(c, "🌍", c)
+            ?: LiveCountry(c, isoFlag(c), c)
     }
     add(homeIso)
     for (t in tiles) add(t.country)

@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,11 +74,14 @@ import app.xani.feature.call.LiveHostService
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveWash
+import app.xani.feature.call.RoyalCrystalBackdrop
 import app.xani.feature.call.rememberCallPermissions
 import app.xani.feature.home.RoomPassword
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.home.LiveShare
 import app.xani.i18n.Copy
+import app.xani.ui.brand.LocalBrand
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
@@ -91,11 +95,19 @@ import kotlinx.coroutines.flow.asStateFlow
  * (fresh go-live), not the viewer "closed" dialog. Bumped once per request;
  * CreateScreen + CreateLiveFlow each advance past the last handled gen.
  */
+internal enum class CreateGoLiveKind { Video, Party }
+
 internal object CreateLiveEntry {
     private val _freshGen = MutableStateFlow(0)
     val freshGen: StateFlow<Int> = _freshGen.asStateFlow()
+    @Volatile
+    var kind: CreateGoLiveKind = CreateGoLiveKind.Video
+        private set
 
-    fun requestFreshSetup() {
+    fun requestFreshSetup() = request(CreateGoLiveKind.Video)
+
+    fun request(kind: CreateGoLiveKind) {
+        this.kind = kind
         _freshGen.value = _freshGen.value + 1
     }
 }
@@ -153,8 +165,12 @@ internal fun CreateLiveFlow(
 ) {
     val context = LocalContext.current
     LiveListingPrefs.install(context)
+    LiveRulesConsent.install(context)
     val userId = ProfileStore.currentUserId.takeIf { it != 0L }
         ?: runCatching { Xani.session.currentUserId }.getOrDefault(0L)
+    var rulesOpen by rememberSaveable(userId) {
+        mutableStateOf(!LiveRulesConsent.agreed(userId))
+    }
     val saved = remember(userId) { LiveListingPrefs.load(userId) }
     val savedBanner = when {
         saved.banner == BannerCover -> BannerCover
@@ -171,14 +187,21 @@ internal fun CreateLiveFlow(
     var step by rememberSaveable { mutableStateOf(if (resumeRoom) 2 else 0) } // 0 setup, 1 seats, 2 room
     var broadcast by rememberSaveable {
         mutableStateOf(
-            if (sticky.present && (sticky.kind == "audio" || !sticky.video)) LiveBroadcast.Audio
-            else LiveBroadcast.Video,
+            when {
+                sticky.present && (sticky.kind == "audio" || !sticky.video) -> LiveBroadcast.Audio
+                CreateLiveEntry.kind == CreateGoLiveKind.Party -> LiveBroadcast.Audio
+                else -> LiveBroadcast.Video
+            },
         )
     }
     // Prefill from the last go-live so the host does not retype title / re-pick
     // banner every time Create remounts the Live lane.
+    val brandName = LocalBrand.current.name.trim()
     var title by rememberSaveable(userId) {
         mutableStateOf(sticky.title.ifBlank { saved.title })
+    }
+    LaunchedEffect(userId, brandName) {
+        if (title.isBlank() && brandName.isNotEmpty()) title = brandName.take(30)
     }
     var audience by rememberSaveable {
         mutableStateOf(
@@ -216,6 +239,9 @@ internal fun CreateLiveFlow(
         if (resumeRoom) return@LaunchedEffect
         if (liveUi?.over == true) LiveSession.dismiss()
         step = 0
+        if (!resumeRoom) {
+            broadcast = if (CreateLiveEntry.kind == CreateGoLiveKind.Party) LiveBroadcast.Audio else LiveBroadcast.Video
+        }
     }
 
     LaunchedEffect(userId, saved.coverKey) {
@@ -262,6 +288,15 @@ internal fun CreateLiveFlow(
     BackHandler(enabled = step > 0) { step = 0 }
     BackHandler(enabled = step == 0) { onPost() }
 
+    fun gateRules(then: () -> Unit) {
+        if (!LiveRulesConsent.agreed(userId)) {
+            rulesOpen = true
+            return
+        }
+        then()
+    }
+
+    Box(Modifier.fillMaxSize()) {
     AnimatedContent(
         targetState = step,
         transitionSpec = {
@@ -318,17 +353,32 @@ internal fun CreateLiveFlow(
                 onClose = onPost,
                 onFlipCam = { frontCam = !frontCam },
                 onGoLive = {
-                    permissions(true) {
-                        commitListingPrefs()
-                        step = 2
+                    gateRules {
+                        permissions(true) {
+                            commitListingPrefs()
+                            step = 2
+                        }
                     }
                 },
                 onNextSeats = {
-                    permissions(false) {
-                        commitListingPrefs()
-                        step = 2
+                    gateRules {
+                        permissions(false) {
+                            commitListingPrefs()
+                            step = 2
+                        }
                     }
                 },
+            )
+        }
+    }
+        if (step == 0 && rulesOpen) {
+            LiveRulesModal(
+                copy = copy,
+                onAgree = {
+                    LiveRulesConsent.markAgreed(userId)
+                    rulesOpen = false
+                },
+                onClose = onPost,
             )
         }
     }
@@ -368,9 +418,11 @@ private fun LiveSetupForm(
     val me by ProfileStore.state.collectAsState()
     val letter = me.displayName.ifBlank { me.username }.trim().take(1).uppercase().ifBlank { "R" }
     var announcement by rememberSaveable { mutableStateOf("") }
-    var agreed by rememberSaveable { mutableStateOf(true) }
     var beauty by remember { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val brand = LocalBrand.current
+    val scope = rememberCoroutineScope()
     var camOk by remember {
         mutableStateOf(
             context.checkSelfPermission(Manifest.permission.CAMERA) ==
@@ -387,9 +439,13 @@ private fun LiveSetupForm(
     val gold = Color(0xFFF6C445)
     val goldSoft = Color(0xFFF8E7B0)
     val goldInk = Color(0xFFC9841A)
+    val liveCta = listOf(Color(0xFFF472B6), Color(0xFFC026D3), Color(0xFFA855F7))
+    val shownTitle = title.ifBlank { brand.name }.take(30)
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (isVideo && camOk) {
+        if (!isVideo) {
+            RoyalCrystalBackdrop(Modifier.fillMaxSize())
+        } else if (camOk) {
             CameraPreview(
                 modifier = Modifier.fillMaxSize(),
                 front = front,
@@ -405,28 +461,100 @@ private fun LiveSetupForm(
                 .navigationBarsPadding(),
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = rdp(16), vertical = rdp(10)),
+                Modifier.fillMaxWidth().padding(horizontal = rdp(14), vertical = rdp(8)),
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier.size(rdp(36)).pressable(onClick = onClose),
-                    contentAlignment = Alignment.Center,
-                ) { CreateIco.Close(Color.White, rdp(18)) }
-                Spacer(Modifier.weight(1f))
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(22)))
-                        .border(1.dp, gold, RoundedCornerShape(rdp(22)))
-                        .padding(rdp(3)),
-                ) {
-                    ModeChip("Voice room", !isVideo, gold) { onBroadcast(LiveBroadcast.Audio) }
-                    ModeChip("Live room", isVideo, gold) { onBroadcast(LiveBroadcast.Video) }
+                if (isVideo) {
+                    RoundTool(onClick = onFlipCam) { CreateIco.Flip(Color.White, rdp(18)) }
+                    Spacer(Modifier.width(rdp(8)))
                 }
-                Spacer(Modifier.weight(1f))
-                Spacer(Modifier.size(rdp(36)))
+                RoundTool(onClick = { moreOpen = !moreOpen }) { CreateIco.Dots(Color.White, rdp(16)) }
+                Spacer(Modifier.width(rdp(8)))
+                RoundTool(onClick = onClose) { CreateIco.Close(Color.White, rdp(14)) }
             }
 
-            if (!isVideo) {
+            if (isVideo) {
+                CoverTitleCard(
+                    copy = copy,
+                    title = shownTitle,
+                    onTitle = { onTitle(it.take(30)) },
+                    cover = cover,
+                    onPickCover = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                )
+                Spacer(Modifier.weight(1f))
+                if (beauty) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(topStart = rdp(16), topEnd = rdp(16)))
+                            .background(Color.Black.copy(alpha = 0.46f))
+                            .padding(vertical = rdp(8)),
+                    ) {
+                        LensTray(
+                            controller = Lens.live,
+                            copy = copy,
+                            compact = true,
+                            initial = LensCatalog.Category.Beauty,
+                            beautyOnly = false,
+                        )
+                    }
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = rdp(18)),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(44), Alignment.CenterHorizontally),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.pressable {
+                            LiveShare.share(context, scope, copy, brand, 0L)
+                        },
+                    ) {
+                        CreateIco.NodesShare(Color.White, rdp(26))
+                        Spacer(Modifier.height(rdp(6)))
+                        XaniText(copy.t(Copy.LiveShare), Type.Caption, color = Color.White, fontSizeOverride = 12f)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CreateIco.Heart(Color.White, rdp(26))
+                        Spacer(Modifier.height(rdp(6)))
+                        XaniText(copy.t(Copy.CreateFansClub), Type.Caption, color = Color.White, fontSizeOverride = 12f)
+                    }
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = rdp(28)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(rdp(50))
+                            .clip(RoundedCornerShape(rdp(25)))
+                            .background(Brush.horizontalGradient(liveCta))
+                            .pressable(enabled = canGoVideo, onClick = onGoLive),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(copy.t(Copy.CreateGoLive), Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
+                    }
+                    Spacer(Modifier.width(rdp(12)))
+                    Box(
+                        Modifier
+                            .size(rdp(48))
+                            .clip(CircleShape)
+                            .background(
+                                if (beauty) Brush.linearGradient(liveCta)
+                                else Brush.linearGradient(listOf(Color(0xFFC084FC), Color(0xFFA855F7))),
+                            )
+                            .pressable { beauty = !beauty },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CreateIco.Wand(Color.White, rdp(22))
+                    }
+                }
+            } else {
                 Column(
                     Modifier
                         .weight(1f)
@@ -434,7 +562,7 @@ private fun LiveSetupForm(
                         .padding(horizontal = rdp(22)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Spacer(Modifier.height(rdp(36)))
+                    Spacer(Modifier.height(rdp(24)))
                     RoomCover(
                         letter = letter,
                         cover = cover,
@@ -450,98 +578,174 @@ private fun LiveSetupForm(
                 }
                 Box(
                     Modifier
-                        .padding(horizontal = rdp(28), vertical = rdp(16))
+                        .padding(horizontal = rdp(28), vertical = rdp(12))
                         .fillMaxWidth()
-                        .height(rdp(52))
-                        .clip(RoundedCornerShape(rdp(26)))
-                        .background(goldSoft)
+                        .height(rdp(50))
+                        .clip(RoundedCornerShape(rdp(25)))
+                        .background(Brush.horizontalGradient(liveCta))
                         .pressable(enabled = canNextAudio, onClick = onNextSeats),
                     contentAlignment = Alignment.Center,
                 ) {
-                    XaniText("Start live", Type.LabelBold, color = goldInk, fontSizeOverride = 16f)
-                }
-            } else {
-                Spacer(Modifier.weight(1f))
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = rdp(18)),
-                    horizontalArrangement = Arrangement.spacedBy(rdp(36), Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CreateIco.Users(Color.White, rdp(26))
-                    Box(Modifier.pressable(onClick = onFlipCam)) { CreateIco.FlipCam(Color.White, rdp(26)) }
-                    Box(Modifier.pressable { beauty = !beauty }) { CreateIco.Beauty(Color.White, rdp(26)) }
-                }
-                if (beauty) {
-                    LensTray(
-                        controller = Lens.live,
-                        copy = copy,
-                        compact = true,
-                        initial = LensCatalog.Category.Beauty,
-                        beautyOnly = true,
-                    )
-                }
-                Column(
-                    Modifier
-                        .padding(horizontal = rdp(16))
-                        .clip(RoundedCornerShape(rdp(16)))
-                        .background(Color(0xE62A2A2A))
-                        .padding(rdp(12)),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(rdp(48)).clip(RoundedCornerShape(rdp(12))).background(Color(0xFFF97316)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            XaniText(letter, Type.H2, color = Color.White, fontSizeOverride = 22f)
-                        }
-                        Spacer(Modifier.width(rdp(10)))
-                        Column(Modifier.weight(1f)) {
-                            XaniText(
-                                me.displayName.ifBlank { me.username }.ifBlank { "Host" },
-                                Type.LabelBold,
-                                color = Color.White,
-                                fontSizeOverride = 16f,
-                                maxLines = 1,
-                            )
-                            Spacer(Modifier.height(rdp(4)))
-                            XaniText(
-                                if (announcement.isBlank()) "None   Please enter the room announcement" else announcement,
-                                Type.Caption,
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSizeOverride = 12f,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(rdp(10)))
-                    Row(
-                        Modifier.pressable { agreed = !agreed },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        XaniText(if (agreed) "✓" else "○", Type.LabelBold, color = Color(0xFF22C55E), fontSizeOverride = 14f)
-                        Spacer(Modifier.width(rdp(6)))
-                        XaniText(
-                            "Agree 《User Policy》 and 《Privacy Policy》",
-                            Type.Caption,
-                            color = Color(0xFFF97316),
-                            fontSizeOverride = 13f,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Box(
-                    Modifier
-                        .padding(horizontal = rdp(16), vertical = rdp(12))
-                        .fillMaxWidth()
-                        .height(rdp(48))
-                        .clip(RoundedCornerShape(rdp(24)))
-                        .background(Color(0xFF3A3A3A))
-                        .pressable(enabled = agreed && canGoVideo, onClick = onGoLive),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    XaniText("GO LIVE", Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+                    XaniText(copy.t(Copy.PartyStart), Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
                 }
             }
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = rdp(10), bottom = rdp(6)),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GoLiveTab(copy.t(Copy.TabPartyNav), on = !isVideo) {
+                    beauty = false
+                    onBroadcast(LiveBroadcast.Audio)
+                }
+                Spacer(Modifier.width(rdp(28)))
+                GoLiveTab(copy.t(Copy.TabLive), on = isVideo) {
+                    onBroadcast(LiveBroadcast.Video)
+                }
+            }
+        }
+        if (moreOpen) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f))
+                    .pressable(pressedScale = 1f) { moreOpen = false },
+            )
+            Column(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = rdp(52), end = rdp(14))
+                    .width(rdp(168))
+                    .clip(RoundedCornerShape(rdp(14)))
+                    .background(Color(0xF21A1A1A))
+                    .padding(vertical = rdp(6)),
+            ) {
+                listOf(
+                    LiveAudience.Public to copy.t(Copy.CreateAudiencePublic),
+                    LiveAudience.Friends to copy.t(Copy.CreateAudienceFriends),
+                ).forEach { (kind, label) ->
+                    XaniText(
+                        label,
+                        if (audience == kind) Type.LabelBold else Type.Label,
+                        color = Color.White,
+                        fontSizeOverride = 14f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pressable {
+                                onAudience(kind)
+                                moreOpen = false
+                            }
+                            .padding(horizontal = rdp(14), vertical = rdp(10)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoundTool(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .size(rdp(36))
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.22f))
+            .pressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun GoLiveTab(label: String, on: Boolean, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.pressable(onClick = onClick).padding(horizontal = rdp(8), vertical = rdp(4)),
+    ) {
+        XaniText(
+            label,
+            if (on) Type.LabelBold else Type.Label,
+            color = if (on) Color.White else Color.White.copy(alpha = 0.55f),
+            fontSizeOverride = 15f,
+        )
+        Spacer(Modifier.height(rdp(4)))
+        Box(
+            Modifier
+                .width(rdp(18))
+                .height(rdp(3))
+                .clip(RoundedCornerShape(rdp(2)))
+                .background(if (on) Color(0xFFF472B6) else Color.Transparent),
+        )
+    }
+}
+
+@Composable
+private fun CoverTitleCard(
+    copy: Copy,
+    title: String,
+    onTitle: (String) -> Unit,
+    cover: LiveCoverStore.State,
+    onPickCover: () -> Unit,
+) {
+    Row(
+        Modifier
+            .padding(horizontal = rdp(16))
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(Color.White.copy(alpha = 0.22f))
+            .padding(rdp(10)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(rdp(56))
+                .clip(RoundedCornerShape(rdp(12)))
+                .background(Brush.linearGradient(listOf(Color(0xFFC084FC), Color(0xFF7C3AED))))
+                .pressable(onClick = onPickCover),
+            contentAlignment = Alignment.Center,
+        ) {
+            val preview = cover.preview
+            if (preview != null) {
+                Image(
+                    painter = BitmapPainter(preview.asImageBitmap()),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CreateIco.CoverGlyph(Color.White, rdp(20))
+                    XaniText(copy.t(Copy.CreateCoverChip), Type.Micro, color = Color.White, fontSizeOverride = 10f)
+                }
+            }
+        }
+        Spacer(Modifier.width(rdp(12)))
+        Box(
+            Modifier
+                .weight(1f)
+                .height(rdp(56)),
+        ) {
+            BasicTextField(
+                value = title,
+                onValueChange = onTitle,
+                textStyle = Type.LabelBold.copy(color = Color.White),
+                cursorBrush = SolidColor(Color.White),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.CenterStart)
+                    .padding(end = rdp(40)),
+            )
+            XaniText(
+                "${title.length}/30",
+                Type.Micro,
+                color = Color.White.copy(alpha = 0.55f),
+                fontSizeOverride = 11f,
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
         }
     }
 }

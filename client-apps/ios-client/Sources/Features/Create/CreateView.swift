@@ -12,6 +12,7 @@ private enum ShootMode: CaseIterable { case fiveMin, sixty, fifteen, photo }
 struct CreateView: View {
     var active: Bool
     var onClose: () -> Void
+    @ObservedObject private var entry = CreateLiveEntry.shared
     @State private var lane = CreateLane.post
     @State private var closing = false
     @State private var slide: CGFloat = 1
@@ -20,7 +21,7 @@ struct CreateView: View {
         GeometryReader { geo in
             ZStack {
                 if lane == .live {
-                    CreateLiveFlow(active: active && !closing, onPost: { lane = .post })
+                    CreateLiveFlow(active: active && !closing, onPost: dismiss)
                 } else {
                     PostStudio(active: active && !closing, onClose: dismiss, onLive: { lane = .live })
                 }
@@ -29,8 +30,9 @@ struct CreateView: View {
             .opacity(0.9 + 0.1 * (1 - Double(slide)))
         }
         .ignoresSafeArea()
-        .onAppear { if active { enter() } }
-        .onChange(of: active) { on in if on { enter() } }
+        .onAppear { if active { enter(); lane = .live } }
+        .onChange(of: active) { on in if on { enter(); lane = .live } }
+        .onChange(of: entry.gen) { _ in lane = .live }
     }
 
     private func enter() {

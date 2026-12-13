@@ -455,6 +455,61 @@ enum ChatIco {
             ], viewport: 26, side: side))
         }
     }
+
+    static func houseFill(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M4 11.2L12 4.4l8 6.8V20h-5.6v-5.4H9.6V20H4z", .fill(tint)),
+        ], viewport: 24, side: side)
+    }
+
+    static func teamMark(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M5.2 10.6L12 4.8l6.8 5.8V13H16V11.4h-8V13H5.2z", .fill(tint)),
+            .circle(8.6, 15.2, 2, .fill(tint)),
+            .circle(15.4, 15.2, 2, .fill(tint)),
+            .data("M5.2 21c.4-2.2 1.8-3.4 3.4-3.4s3 1.2 3.4 3.4", .fill(tint)),
+            .data("M12 21c.4-2.2 1.8-3.4 3.4-3.4S18.4 18.8 18.8 21", .fill(tint)),
+        ], viewport: 24, side: side)
+    }
+
+    static func heartFill(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M12 20.2C6.4 15.6 3.8 12.9 3.8 9.4C3.8 6.9 5.7 5.1 8.1 5.1C9.6 5.1 11 5.9 12 7.3C13 5.9 14.4 5.1 15.9 5.1C18.3 5.1 20.2 6.9 20.2 9.4C20.2 12.9 17.6 15.6 12 20.2Z", .fill(tint)),
+        ], viewport: 24, side: side)
+    }
+
+    static func flagFill(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M6.2 3.4v17.2", .stroke(tint, 2)),
+            .data("M6.6 4h11.4l-2.6 4.4 2.6 4.4H6.6z", .fill(tint)),
+        ], viewport: 24, side: side)
+    }
+
+    static func bellFill(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M7.2 10.2c0-2.7 2.1-4.8 4.8-4.8s4.8 2.1 4.8 4.8V16H7.2z", .fill(tint)),
+            .data("M6 16h12", .stroke(tint, 1.8)),
+            .data("M10.4 17.6c.4 1.2 1.2 1.8 1.6 1.8s1.2-.6 1.6-1.8", .stroke(tint, 1.6)),
+        ], viewport: 24, side: side)
+    }
+
+    static func gearOutline(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M12 3.4L20.2 8v8L12 20.6 3.8 16V8z", .stroke(tint, 1.7)),
+            .circle(12, 12, 3.2, .stroke(tint, 1.7)),
+        ], viewport: 24, side: side)
+    }
+
+    static func filterSliders(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .line(4, 7, 20, 7, .stroke(tint, 1.7)),
+            .circle(8.5, 7, 2.1, .fill(tint)),
+            .line(4, 12, 20, 12, .stroke(tint, 1.7)),
+            .circle(15.5, 12, 2.1, .fill(tint)),
+            .line(4, 17, 20, 17, .stroke(tint, 1.7)),
+            .circle(11, 17, 2.1, .fill(tint)),
+        ], viewport: 24, side: side)
+    }
 }
 
 struct VanishProgressRing: View {

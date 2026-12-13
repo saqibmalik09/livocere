@@ -221,7 +221,7 @@ fun ProfileScreen(
                 when {
                     drawer || accountSheet || statusSheet || photoSheet -> true
                     route == ProfileRoute.Home && viewing == null && acting == null &&
-                        editing == null && !pictureOpen -> false
+                        editing == null && !pictureOpen -> true
                     route == ProfileRoute.Frames || route == ProfileRoute.Nobel -> false
                     else -> true
                 },
@@ -305,7 +305,7 @@ fun ProfileScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(MeProfile.Canvas)
+            .background(Color.White)
             // Edge swipe opens the drawer, the same gesture that closes it.
             .pointerInput(homeIdle) {
                 if (!homeIdle) return@pointerInput
@@ -373,6 +373,10 @@ fun ProfileScreen(
                     route = ProfileRoute.Face
                 },
                 faceEpoch = faceEpoch,
+                onRecharge = { act("recharge") },
+                onWithdraw = { act("diamonds") },
+                onHelp = { act("help") },
+                onFindFriends = { act("find_friends") },
             )
         }
 

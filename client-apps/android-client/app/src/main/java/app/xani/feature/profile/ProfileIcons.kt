@@ -1,10 +1,14 @@
 package app.xani.feature.profile
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
+import app.xani.R
 import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
@@ -159,6 +163,24 @@ internal object ProfileIco {
         ),
         viewport = 24f,
         modifier = Modifier.size(size),
+    )
+
+    /** Gold coin used on the Me wallet and gifting/sending totals. */
+    @Composable
+    fun ProfileCoin(size: Dp = rdp(22)) = Image(
+        painter = painterResource(R.drawable.profile_coin),
+        contentDescription = null,
+        modifier = Modifier.size(size),
+        contentScale = ContentScale.Fit,
+    )
+
+    /** Pink gem used wherever receiving / earnings diamonds are shown. */
+    @Composable
+    fun ReceiveDiamond(size: Dp = rdp(22)) = Image(
+        painter = painterResource(R.drawable.receive_diamond),
+        contentDescription = null,
+        modifier = Modifier.size(size),
+        contentScale = ContentScale.Fit,
     )
 
     /** Wallet row: brilliant-cut gem — crown, girdle, pavilion to a point. */
@@ -450,6 +472,171 @@ internal object ProfileIco {
         shapes = listOf(VShape.D(HeartPath, stroke(tint, 1.6f))),
         viewport = 24f,
         modifier = Modifier.size(rdp(22)),
+    )
+
+    /** Me colorful grid: Task / Rewards. */
+    @Composable
+    fun MeCalendar(size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(4.2f, 6.2f, 15.6f, 13.6f, 2.8f, fill(Color.White)),
+            VShape.Box(8.2f, 3.4f, 1.8f, 4.4f, 0.8f, fill(Color.White)),
+            VShape.Box(14f, 3.4f, 1.8f, 4.4f, 0.8f, fill(Color.White)),
+            VShape.Box(7.2f, 12.2f, 3.2f, 2.4f, 0.6f, fill(Color(0x33FFFFFF))),
+            VShape.Box(11.4f, 12.2f, 3.2f, 2.4f, 0.6f, fill(Color(0x33FFFFFF))),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeGem(size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(VShape.D("M12 3.2L20.4 12 12 20.8 3.6 12z", fill(Color.White))),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeHeart(size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(VShape.D(HeartPath, fill(Color.White))),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MePad(size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(2.8f, 9f, 18.4f, 9.2f, 4.4f, fill(Color.White)),
+            VShape.Circle(8.2f, 13.6f, 1.3f, fill(Color(0x332563EB))),
+            VShape.Circle(16.4f, 12.4f, 1.1f, fill(Color(0x332563EB))),
+            VShape.Circle(18.2f, 14.4f, 1.1f, fill(Color(0x332563EB))),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MePack(size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(6f, 7.6f, 12f, 13.2f, 3.2f, fill(Color.White)),
+            VShape.D("M9.2 7.6V6.2C9.2 4.6 10.4 3.6 12 3.6s2.8 1 2.8 2.6v1.4", stroke(Color.White, 1.8f)),
+            VShape.Box(10.4f, 12.2f, 3.2f, 4.4f, 1f, fill(Color(0x337C3AED))),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeShop(size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M3.6 10.2L12 4.2l8.4 6H3.6z", fill(Color.White)),
+            VShape.Box(5.6f, 10.2f, 12.8f, 10.2f, 1.6f, fill(Color.White)),
+            VShape.Box(10.2f, 14.4f, 3.6f, 6f, 0.8f, fill(Color(0x330EA5E9))),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeHost(size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(11.2f, 8f, 3.4f, fill(Color.White)),
+            VShape.D("M4.6 20c.6-3.6 3.4-5.6 6.6-5.6s6 2 6.6 5.6H4.6z", fill(Color.White)),
+            VShape.D("M17.6 5.2l.9 1.8 2 .3-1.4 1.4.3 2-1.8-1-1.8 1 .3-2-1.4-1.4 2-.3z", fill(Color.White)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeFlag(size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M6.4 3.6v16.8", stroke(Color.White, 2f)),
+            VShape.D("M6.8 4.2h11.2l-2.4 4.2 2.4 4.2H6.8z", fill(Color.White)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeMedal(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M8.2 3.4h7.6L14 10H10z", stroke(tint, 1.6f)),
+            VShape.Circle(12f, 15.2f, 5f, stroke(tint, 1.6f)),
+            VShape.D("M12 12.8l1 2 2.2.3-1.6 1.5.4 2.1L12 17.6l-2 1.1.4-2.1-1.6-1.5 2.2-.3z", stroke(tint, 1.3f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeShield(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M12 3.4l8 3.2v6.4c0 4.6-3.4 7.4-8 9-4.6-1.6-8-4.4-8-9V6.6z", stroke(tint, 1.7f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeJoin(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(3.6f, 5.2f, 9.6f, 13.6f, 1.8f, stroke(tint, 1.6f)),
+            VShape.D("M13.6 12h6.4m0 0l-2.4-2.4M20 12l-2.4 2.4", stroke(tint, 1.7f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeSmile(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(12f, 12f, 7.4f, stroke(tint, 1.6f)),
+            VShape.Circle(9.2f, 10.2f, 0.9f, fill(tint)),
+            VShape.Circle(14.8f, 10.2f, 0.9f, fill(tint)),
+            VShape.D("M8.6 14.2c1 1.6 2.6 2.4 3.4 2.4s2.4-.8 3.4-2.4", stroke(tint, 1.5f)),
+            VShape.D("M17.6 5.4l.6 1.2 1.3.2-1 1 .2 1.3-1.1-.6-1.1.6.2-1.3-1-1 1.3-.2z", fill(tint)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeHelp(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(12f, 12f, 8f, stroke(tint, 1.6f)),
+            VShape.D("M9.4 9.2c.4-1.6 1.8-2.5 3.4-2.5 1.8 0 3.2 1.1 3.2 2.8 0 1.6-1.2 2.3-2.4 2.9-1 .5-1.4 1-1.4 2", stroke(tint, 1.6f)),
+            VShape.Circle(12.2f, 17.4f, 0.9f, fill(tint)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeHeadset(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M5.2 13.2V12A6.8 6.8 0 0112 5.2 6.8 6.8 0 0118.8 12v1.2", stroke(tint, 1.7f)),
+            VShape.Box(3.4f, 12.4f, 3.8f, 6.2f, 1.6f, stroke(tint, 1.6f)),
+            VShape.Box(16.8f, 12.4f, 3.8f, 6.2f, 1.6f, stroke(tint, 1.6f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeHex(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(VShape.D("M12 3.4L20.2 8v8L12 20.6 3.8 16V8z", stroke(tint, 1.7f))),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun MeDevice(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(3.4f, 4.8f, 17.2f, 11.6f, 2f, stroke(tint, 1.6f)),
+            VShape.D("M8.4 19.4h7.2M12 16.4v3", stroke(tint, 1.6f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
     )
 }
 
